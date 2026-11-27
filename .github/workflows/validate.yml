@@ -1,0 +1,84 @@
+name: Build C3 project
+
+on:
+  push:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Project checks (${{ matrix.os }})
+    continue-on-error: ${{ !(github.ref == 'refs/heads/main' || github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main') }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup
+        run: ./setup.sh
+      - name: Run tests
+        run: |
+          mkdir -p build/debug/test-obj
+          .c3/c3c test --build-dir build/debug/test-obj --output-dir build/debug
+      - name: Warn about failed validation
+        if: failure()
+        run: echo "::warning::Project validation failed. Fix failures before merging into main."
+
+  editors:
+    name: Editor extensions
+    continue-on-error: ${{ !(github.ref == 'refs/heads/main' || github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main') }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: .dev/editors/lmp/c3-vscode-integration/package-lock.json
+      - name: Add WASM target
+        run: rustup target add wasm32-wasip1
+      - name: Check Zed extension
+        run: cargo check --manifest-path .dev/editors/lmp/c3-zed-integration/Cargo.toml --target wasm32-wasip1
+      - name: Install VS Code extension dependencies
+        run: npm ci --prefix .dev/editors/lmp/c3-vscode-integration
+      - name: Unit-test VS Code path resolver
+        run: npm run test:unit --prefix .dev/editors/lmp/c3-vscode-integration
+      - name: Build VS Code extension
+        run: npm run build --prefix .dev/editors/lmp/c3-vscode-integration
+      - name: Upload VSIX
+        uses: actions/upload-artifact@v4
+        with:
+          name: c3-vscode-integration
+          path: .dev/editors/lmp/c3-vscode-integration/c3-vscode-integration.vsix
+
+  required-validation:
+    name: Required validation
+    if: always()
+    needs: [build, editors]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Enforce main branch validation
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          EDITORS_RESULT: ${{ needs.editors.result }}
+          REQUIRE_SUCCESS: ${{ github.ref == 'refs/heads/main' || github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main' }}
+        run: |
+          if [ "$BUILD_RESULT" != success ] || [ "$EDITORS_RESULT" != success ]; then
+            if [ "$REQUIRE_SUCCESS" = true ]; then
+              echo "::error::All validation jobs must pass before merging into main."
+              exit 1
+            fi
+            echo "::warning::Validation failed on a development branch; continuing."
+          fi
