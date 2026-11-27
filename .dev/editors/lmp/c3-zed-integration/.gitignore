@@ -1,0 +1,5 @@
+grammars/
+/target
+extension.wasm
+main
+main.dSYM/

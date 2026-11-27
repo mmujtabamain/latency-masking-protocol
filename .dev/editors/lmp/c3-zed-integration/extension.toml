@@ -1,0 +1,15 @@
+id = "lmp-c3-zed-integration"
+name = "LMP C3 (Zed)"
+version = "0.1.0"
+schema_version = 1
+authors = ["LMP"]
+description = "C3 language support for Zed using the repository-local c3_ls and c3c binaries."
+repository = "https://github.com/lmp/c3-zed-integration"
+
+[language_servers.c3]
+name = "C3 Language Server"
+languages = ["C3"]
+
+[grammars.c3]
+repository = "https://github.com/c3lang/tree-sitter-c3"
+rev = "3d673a303116418866490ca2cb74551bd13f53d6"
