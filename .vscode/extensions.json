@@ -1,0 +1,4 @@
+{
+  "recommendations": ["lmp.c3-vscode-integration"],
+  "unwantedRecommendations": ["c3.vscode-c3"]
+}

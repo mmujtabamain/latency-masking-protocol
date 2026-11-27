@@ -1,0 +1,55 @@
+[
+  {
+    "label": "Build (debug)",
+    "command": "/bin/sh",
+    "args": [
+      "-c",
+      "mkdir -p build/debug && exec .c3/c3c build -O0 -g -q --build-dir build/debug/obj --output-dir build/debug"
+    ],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "tags": ["build"]
+  },
+  {
+    "label": "Build (release)",
+    "command": "/bin/sh",
+    "args": [
+      "-c",
+      "mkdir -p build/release && exec .c3/c3c build -O3 -q --build-dir build/release/obj --output-dir build/release"
+    ],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "tags": ["build"]
+  },
+  {
+    "label": "Run (debug)",
+    "command": "./run.sh",
+    "args": ["debug"],
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "Run (release)",
+    "command": "./run.sh",
+    "args": ["release"],
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "Test",
+    "command": "/bin/sh",
+    "args": [
+      "-c",
+      "mkdir -p build/debug && exec .c3/c3c test --build-dir build/debug/test-obj --output-dir build/debug"
+    ],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "tags": ["test"]
+  },
+  {
+    "label": "Format current file",
+    "command": ".c3/c3fmt",
+    "args": ["--in-place", "$ZED_FILE"],
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "Setup",
+    "command": "./setup.sh",
+    "cwd": "$ZED_WORKTREE_ROOT"
+  }
+]

@@ -1,0 +1,10 @@
+[
+  {
+    "label": "Debug latency-masking-protocol",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/build/debug/latency-masking-protocol",
+    "cwd": "$ZED_WORKTREE_ROOT/build/debug",
+    "build": "Build (debug)"
+  }
+]

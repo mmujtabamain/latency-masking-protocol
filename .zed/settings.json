@@ -1,0 +1,21 @@
+{
+  "languages": {
+    "C3": {
+      "format_on_save": "on",
+      "formatter": {
+        "external": {
+          "command": "/bin/sh",
+          "arguments": [
+            "-c",
+            "buffer=$1; dir=${buffer:-$PWD}; [ -d \"$dir\" ] || dir=$(dirname \"$dir\"); while [ \"$dir\" != \"/\" ] && [ ! -x \"$dir/.c3/c3fmt\" ]; do dir=$(dirname \"$dir\"); done; if [ ! -x \"$dir/.c3/c3fmt\" ]; then echo \".c3/c3fmt not found for $buffer; run ./setup.sh\" >&2; exit 1; fi; if [ -n \"$buffer\" ]; then exec \"$dir/.c3/c3fmt\" --stdin --stdout --stdin-filepath=\"$buffer\"; else exec \"$dir/.c3/c3fmt\" --stdin --stdout; fi",
+            "c3fmt",
+            "{buffer_path}"
+          ]
+        }
+      },
+      "tab_size": 4,
+      "hard_tabs": true,
+      "semantic_tokens": "combined"
+    }
+  }
+}

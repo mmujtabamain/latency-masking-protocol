@@ -1,0 +1,16 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "c3",
+      "request": "launch",
+      "name": "Debug latency-masking-protocol",
+      "program": "${workspaceFolder}/build/debug/latency-masking-protocol",
+      "args": [],
+      "cwd": "${workspaceFolder}/build/debug",
+      "stopOnEntry": false,
+      "backend": "auto",
+      "preLaunchTask": "Build (debug)"
+    }
+  ]
+}

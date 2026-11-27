@@ -1,0 +1,14 @@
+{
+  "c3.lsp.enable": true,
+  "c3.lsp.path": "${workspaceFolder}/.c3/c3_ls",
+  "c3.lsp.compilerPath": "${workspaceFolder}/.c3/c3c",
+  "c3.format.enable": true,
+  "c3.format.path": "${workspaceFolder}/.c3/c3fmt",
+  "c3.tools.checkForUpdate": false,
+  "[c3]": {
+    "editor.formatOnSave": true,
+    "editor.tabSize": 4,
+    "editor.insertSpaces": false,
+    "editor.detectIndentation": false
+  }
+}

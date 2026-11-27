@@ -1,0 +1,92 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build (debug)",
+      "type": "shell",
+      "command": "/bin/sh",
+      "args": [
+        "-c",
+        "mkdir -p build/debug && exec .c3/c3c build -O0 -g -q --build-dir build/debug/obj --output-dir build/debug"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Build (release)",
+      "type": "shell",
+      "command": "/bin/sh",
+      "args": [
+        "-c",
+        "mkdir -p build/release && exec .c3/c3c build -O3 -q --build-dir build/release/obj --output-dir build/release"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Run (debug)",
+      "type": "shell",
+      "command": "./run.sh",
+      "args": ["debug"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Run (release)",
+      "type": "shell",
+      "command": "./run.sh",
+      "args": ["release"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Test",
+      "type": "shell",
+      "command": "/bin/sh",
+      "args": [
+        "-c",
+        "mkdir -p build/debug && exec .c3/c3c test --build-dir build/debug/test-obj --output-dir build/debug"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Format current file",
+      "type": "shell",
+      "command": ".c3/c3fmt",
+      "args": ["--in-place", "${file}"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Setup",
+      "type": "shell",
+      "command": "./setup.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    }
+  ]
+}
