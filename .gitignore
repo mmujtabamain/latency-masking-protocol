@@ -1,0 +1,39 @@
+# build
+/build/
+*.dSYM/
+*.pdb
+*.exe
+*.dll
+*.dylib
+*.so
+*.a
+*.lib
+*.o
+*.obj
+
+# c3 toolchain
+/.c3/
+/.c3.tmp/
+/.c3_ls.preserve
+/c3-macos.zip
+/c3-macos.zip.tmp
+/c3-linux-static.tar.gz
+/c3-linux-static.tar.gz.tmp
+/c3_ls-*.tar.gz
+/c3_ls-*.tar.gz.tmp
+
+# editor extensions
+/.dev/editors/*/*/node_modules/
+/.dev/editors/*/*/target/
+/.dev/editors/*/*/*.vsix
+/.dev/editors/*/*/dist/
+
+# OS / editor noise
+.DS_Store
+.idea/
+.fleet/
+*.swp
+*~
+
+# local scratch
+/.tmp/
