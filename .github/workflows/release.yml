@@ -5,6 +5,11 @@ on:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      rebuild_tag:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -54,9 +59,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Read project version
         id: version
+        env:
+          REBUILD_TAG: ${{ inputs.rebuild_tag }}
         run: |
           version=$(sed -nE 's/^[[:space:]]*"version":[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*$/\1/p' project.json)
           if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -66,6 +74,10 @@ jobs:
           if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
             echo "::error::Tag $GITHUB_REF_NAME must match project version v$version."
             exit 1
+          fi
+          if [[ -n $REBUILD_TAG ]]; then
+            test "$REBUILD_TAG" = "v$version"
+            git diff --exit-code "refs/tags/$REBUILD_TAG" HEAD -- bindings src test assets project.json LICENSE
           fi
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
@@ -92,31 +104,65 @@ jobs:
           sudo apt-get install --yes \
             clang cmake gcc g++ pkg-config \
             libasound2-dev libfontconfig-dev libssl-dev libstdc++-14-dev \
-            libvulkan1 libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev
+            libvulkan1 libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev \
+            imagemagick mesa-vulkan-drivers openbox xauth xdotool xvfb
 
-      - name: Build GPUI native host
-        run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-          ./native/build_host.sh
-
-      - name: Build and test
+      - name: Build executables
         run: |
           mkdir -p build/release/test build/release/obj/{server,client,test}
-          release_flags=(-O3 -q)
+          release_flags=(-O3)
           if [[ $RUNNER_OS == Windows ]]; then
             release_flags+=(--wincrt=static)
           fi
           for target in server client; do
-            "$C3_COMPILER" build "$target" "${release_flags[@]}" \
-              --build-dir "build/release/obj/$target" --output-dir build/release
+            if ! "$C3_COMPILER" build "$target" "${release_flags[@]}" \
+              --build-dir "build/release/obj/$target" --output-dir build/release > build/compile.log 2>&1; then
+              tail -20 build/compile.log | sed 's/^/::error::/'
+              exit 1
+            fi
+            cat build/compile.log
           done
 
+      - uses: actions/cache/restore@v4
+        id: native
+        with:
+          key: gpui-host-${{ matrix.runner }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('native/build_host.sh', 'native/patches/**', 'tools/patch_macho.py', 'assets/fonts/**') }}
+          path: |
+            native/prebuilt/${{ matrix.platform }}/${{ matrix.library }}
+            vendor/gpui-dotnet/LICENSE
+            vendor/gpui-dotnet/NOTICE
+
+      - name: Build GPUI native host
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          ./native/build_host.sh
+
+      - uses: actions/cache/save@v4
+        if: steps.native.outputs.cache-hit != 'true'
+        with:
+          key: ${{ steps.native.outputs.cache-primary-key }}
+          path: |
+            native/prebuilt/${{ matrix.platform }}/${{ matrix.library }}
+            vendor/gpui-dotnet/LICENSE
+            vendor/gpui-dotnet/NOTICE
+
+      - name: Run unit tests
+        run: |
+          test_flags=()
           GPUI_DOTNET_LIB="$PWD/native/prebuilt/$PLATFORM/$HOST_LIBRARY"
           if [[ $RUNNER_OS == Windows ]]; then
             GPUI_DOTNET_LIB=$(cygpath -w "$GPUI_DOTNET_LIB")
+            test_flags+=(--wincrt=static)
           fi
           export GPUI_DOTNET_LIB
-          "$C3_COMPILER" test --build-dir build/release/obj/test --output-dir build/release/test
+          if ! "$C3_COMPILER" test "${test_flags[@]}" --test-quiet \
+            --build-dir build/release/obj/test --output-dir build/release/test > build/test.log 2>&1; then
+            cat build/test.log
+            tail -20 build/test.log | sed 's/^/::error::/'
+            exit 1
+          fi
+          cat build/test.log
 
       - name: Package executables
         id: package
@@ -146,9 +192,21 @@ jobs:
           path: ${{ steps.package.outputs.archive }}
           if-no-files-found: error
 
+      - name: Smoke-test the extracted archive
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: bash tools/run-release-smoke.sh "$ARCHIVE" verification
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-build-${{ matrix.platform }}
+          path: verification/
+          if-no-files-found: ignore
+
   publish:
     name: Publish GitHub release
-    if: github.event_name == 'push'
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || inputs.rebuild_tag != ''
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -165,7 +223,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.rebuild_tag || github.ref_name }}
         run: |
           assets=(
             "release-assets/latency-masking-protocol-$RELEASE_TAG-linux-x86_64.tar.gz"

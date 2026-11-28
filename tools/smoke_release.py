@@ -112,16 +112,25 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
 
-    port = available_port()
-    with launch(bundle, "server", ["--headless", "--port", port], output / "headless.log") as server:
-        wait_for("headless server health", lambda: request(port, "health") == "ok", server)
-        if request(port, "state") != "0":
-            raise RuntimeError("Expected the headless server to start with an empty world")
-        print("Packaged headless server passed /health and /state.")
+    try:
+        port = available_port()
+        with launch(bundle, "server", ["--headless", "--port", port], output / "headless.log") as server:
+            wait_for("headless server health", lambda: request(port, "health") == "ok", server)
+            if request(port, "state") != "0":
+                raise RuntimeError("Expected the headless server to start with an empty world")
+            print("Packaged headless server passed /health and /state.")
 
-    if args.gui:
-        test_gui(bundle, output)
+        if args.gui:
+            test_gui(bundle, output)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        print(f"::error::{error}", file=sys.stderr)
+        for log in sorted(output.glob("*.log")):
+            lines = [line for line in log.read_text(errors="replace").splitlines() if "render revision" not in line]
+            for line in lines[-10:]:
+                print(f"::error::{log.name}: {line}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
