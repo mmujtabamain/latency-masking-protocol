@@ -7,7 +7,7 @@
       "command": "/bin/sh",
       "args": [
         "-c",
-        "mkdir -p build/debug && exec .c3/c3c build -O0 -g -q --build-dir build/debug/obj --output-dir build/debug"
+        "mkdir -p build/debug && .c3/c3c build server -O0 -g -q --build-dir build/debug/obj/server --output-dir build/debug && .c3/c3c build client -O0 -g -q --build-dir build/debug/obj/client --output-dir build/debug"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -24,7 +24,7 @@
       "command": "/bin/sh",
       "args": [
         "-c",
-        "mkdir -p build/release && exec .c3/c3c build -O3 -q --build-dir build/release/obj --output-dir build/release"
+        "mkdir -p build/release && .c3/c3c build server -O3 -q --build-dir build/release/obj/server --output-dir build/release && .c3/c3c build client -O3 -q --build-dir build/release/obj/client --output-dir build/release"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -33,20 +33,40 @@
       "problemMatcher": []
     },
     {
-      "label": "Run (debug)",
+      "label": "Run Server (debug)",
       "type": "shell",
       "command": "./run.sh",
-      "args": ["debug"],
+      "args": ["server", "debug"],
       "options": {
         "cwd": "${workspaceFolder}"
       },
       "problemMatcher": []
     },
     {
-      "label": "Run (release)",
+      "label": "Run Client (debug)",
       "type": "shell",
       "command": "./run.sh",
-      "args": ["release"],
+      "args": ["client", "debug"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Run Server (release)",
+      "type": "shell",
+      "command": "./run.sh",
+      "args": ["server", "release"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Run Client (release)",
+      "type": "shell",
+      "command": "./run.sh",
+      "args": ["client", "release"],
       "options": {
         "cwd": "${workspaceFolder}"
       },

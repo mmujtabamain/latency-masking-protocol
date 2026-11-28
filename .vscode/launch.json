@@ -4,8 +4,19 @@
     {
       "type": "c3",
       "request": "launch",
-      "name": "Debug latency-masking-protocol",
-      "program": "${workspaceFolder}/build/debug/latency-masking-protocol",
+      "name": "Debug server",
+      "program": "${workspaceFolder}/build/debug/server",
+      "args": [],
+      "cwd": "${workspaceFolder}/build/debug",
+      "stopOnEntry": false,
+      "backend": "auto",
+      "preLaunchTask": "Build (debug)"
+    },
+    {
+      "type": "c3",
+      "request": "launch",
+      "name": "Debug client",
+      "program": "${workspaceFolder}/build/debug/client",
       "args": [],
       "cwd": "${workspaceFolder}/build/debug",
       "stopOnEntry": false,

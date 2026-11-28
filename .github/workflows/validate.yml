@@ -42,6 +42,11 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           ./native/build_host.sh
+      - name: Build targets
+        run: |
+          mkdir -p build/debug
+          .c3/c3c build server -O0 -g -q --build-dir build/debug/obj/server --output-dir build/debug
+          .c3/c3c build client -O0 -g -q --build-dir build/debug/obj/client --output-dir build/debug
       - name: Run tests
         env:
           GPUI_DOTNET_LIB: ${{ github.workspace }}/${{ matrix.host_library }}
