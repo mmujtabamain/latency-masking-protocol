@@ -13,18 +13,38 @@ jobs:
   build:
     name: Project checks (${{ matrix.os }})
     continue-on-error: ${{ !(github.ref == 'refs/heads/main' || github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main') }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        include:
+          - os: macos-latest
+            host_library: native/prebuilt/macos-aarch64/libgpui_dotnet.dylib
+          - os: ubuntu-latest
+            host_library: native/prebuilt/linux-x86_64/libgpui_dotnet.so
     runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v4
       - name: Setup
         run: ./setup.sh
+      - name: Install Linux native build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            clang cmake gcc g++ pkg-config \
+            libasound2-dev libfontconfig-dev libssl-dev libstdc++-14-dev \
+            libvulkan1 libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev
+      - name: Build GPUI native host
+        env:
+          RUSTUP_TOOLCHAIN: '1.98.0'
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          ./native/build_host.sh
       - name: Run tests
+        env:
+          GPUI_DOTNET_LIB: ${{ github.workspace }}/${{ matrix.host_library }}
         run: |
           mkdir -p build/debug/test-obj
           .c3/c3c test --build-dir build/debug/test-obj --output-dir build/debug
