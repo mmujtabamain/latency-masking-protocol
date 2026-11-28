@@ -6,7 +6,7 @@ import std::net;
 import std::net::tcp;
 import std::time;
 
-const int MAX_HEADER = 8192;
+const int MAX_HEADER      = 8192;
 const int READ_TIMEOUT_MS = 5000;
 
 struct Request
@@ -58,9 +58,7 @@ fn int find_bytes(char* data, int length, String needle, int start = 0)
 fn int read_more(tcp::TcpSocket* socket, char[] buffer, int length)
 {
 	if (length >= (int)buffer.len) return -1;
-	net::Poll[1] polls = {
-		{ .socket = socket.sock, .events = net::PollSubscribe.READ }
-	};
+	net::Poll[1] polls = { { .socket = socket.sock, .events = net::PollSubscribe.READ } };
 	ulong? ready = net::poll_ms(polls[..], READ_TIMEOUT_MS);
 	if (catch err = ready) return -1;
 	if (ready == 0) return -1;
@@ -127,7 +125,7 @@ fn bool parse_request_head(String line, Request* request)
 
 fn bool read_request(tcp::TcpSocket* socket, char[] buffer, Request* request)
 {
-	int length = 0;
+	int length     = 0;
 	int header_end = 0;
 	if (!read_headers(socket, buffer, &length, &header_end)) return false;
 
@@ -151,7 +149,7 @@ fn bool read_request(tcp::TcpSocket* socket, char[] buffer, Request* request)
 
 fn bool read_response(tcp::TcpSocket* socket, char[] buffer, Response* response)
 {
-	int length = 0;
+	int length     = 0;
 	int header_end = 0;
 	if (!read_headers(socket, buffer, &length, &header_end)) return false;
 
@@ -198,6 +196,7 @@ fn String reason_for(int status)
 		case 400: return "Bad Request";
 		case 404: return "Not Found";
 		case 405: return "Method Not Allowed";
+		case 503: return "Service Unavailable";
 		default: return "Error";
 	}
 }

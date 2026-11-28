@@ -33,7 +33,7 @@ fn void world_init()
 fn void spawn_position(int slot, int* x, int* y)
 {
 	int column = slot % 8;
-	int row = slot / 8;
+	int row    = slot / 8;
 	*x = 70 + column * 105;
 	*y = 80 + row * 110;
 }

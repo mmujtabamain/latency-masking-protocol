@@ -11,8 +11,9 @@ import std::net::tcp;
 import std::thread;
 
 bool g_headless;
-String g_bind = shared::DEFAULT_HOST;
-int g_port = shared::DEFAULT_PORT;
+bool g_accepting = true;
+String g_bind    = shared::DEFAULT_HOST;
+int g_port       = shared::DEFAULT_PORT;
 tcp::TcpServerSocket g_listener;
 
 struct ConnectionArg
@@ -43,7 +44,6 @@ fn bool parse_args(String[] args)
 				if (g_port <= 0 || g_port > 65535) return false;
 			case "--help":
 			case "-h":
-				usage();
 				return false;
 			default:
 				io::eprintfn("Unknown argument: %s", arg);
@@ -56,7 +56,7 @@ fn bool parse_args(String[] args)
 fn void handle_request(tcp::TcpSocket* socket, http::Request* request)
 {
 	WorldState state;
-	DString body = {};
+	DString body = { };
 
 	if (request.method == "POST" && request.path == "/join")
 	{
@@ -115,7 +115,7 @@ fn int connection_thread(void* argument)
 {
 	@pool_init(mem, 1 << 16)
 	{
-		ConnectionArg* arg = (ConnectionArg*)argument;
+		ConnectionArg* arg    = (ConnectionArg*)argument;
 		tcp::TcpSocket socket = arg.socket;
 		mem::free(arg);
 
@@ -131,14 +131,25 @@ fn int connection_thread(void* argument)
 	return 0;
 }
 
+fn int tick_thread(void* argument)
+{
+	while (g_accepting)
+	{
+		(void)thread::sleep_ms(1000);
+		if (!g_headless) (void)gpui::notify();
+	}
+	return 0;
+}
+
 fn int accept_loop(void* argument)
 {
-	while (true)
+	while (g_accepting)
 	{
 		tcp::TcpSocket? accepted = tcp::accept(&g_listener);
 		if (catch err = accepted)
 		{
 			io::eprintfn("accept failed (%d)", (int)(iptr)err);
+			(void)thread::sleep_ms(100);
 			continue;
 		}
 
@@ -165,9 +176,7 @@ fn gpui::Element render()
 	gpui::Element[shared::MAX_CLIENTS + 1] children;
 	int count = 0;
 
-	children[count++] = gpui::textf("Server  %s:%d  ·  %d client(s)", g_bind, g_port, state.count)
-		.absolute()
-		.left(16)
+	children[count++] = gpui::textf("Server  %s:%d  ·  %d client(s)", g_bind, g_port, state.count).absolute().left(16)
 		.top(12)
 		.text_size(14)
 		.text_color(0xA1A1AAFF);
@@ -175,13 +184,9 @@ fn gpui::Element render()
 	for (int i = 0; i < state.count; i++)
 	{
 		BoxState* box = &state.boxes[i];
-		float left = (float)(box.x - shared::BOX_SIZE / 2);
-		float top = (float)(box.y - shared::BOX_SIZE / 2);
-		children[count++] = gpui::div()
-			.absolute()
-			.left(left)
-			.top(top)
-			.size(shared::BOX_SIZE, shared::BOX_SIZE)
+		float left    = (float)(box.x - shared::BOX_SIZE / 2);
+		float top     = (float)(box.y - shared::BOX_SIZE / 2);
+		children[count++] = gpui::div().absolute().left(left).top(top).size(shared::BOX_SIZE, shared::BOX_SIZE)
 			.rounded(9)
 			.bg(box.color)
 			.flex()
@@ -233,10 +238,19 @@ fn void main(String[] args)
 	}
 	(void)acceptor.detach();
 
+	Thread ticker;
+	if (catch err = ticker.create(&tick_thread, null))
+	{
+		io::eprintfn("Could not start the repaint thread (%d).", (int)(iptr)err);
+		return;
+	}
+	(void)ticker.detach();
+
 	if (g_headless)
 	{
 		while (true) (void)thread::sleep_ms(1000);
 	}
 
 	(void)run_gui();
+	g_accepting = false;
 }

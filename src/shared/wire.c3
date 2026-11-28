@@ -2,14 +2,14 @@ module shared;
 
 import std::core::dstring;
 
-const int MAX_CLIENTS = 32;
-const int WORLD_WIDTH = 900;
-const int WORLD_HEIGHT = 560;
-const int BOX_SIZE = 42;
-const int MOVE_STEP = 7;
+const int MAX_CLIENTS        = 32;
+const int WORLD_WIDTH        = 900;
+const int WORLD_HEIGHT       = 560;
+const int BOX_SIZE           = 42;
+const int MOVE_STEP          = 7;
 const long CLIENT_TIMEOUT_MS = 5000;
-const String DEFAULT_HOST = "127.0.0.1";
-const int DEFAULT_PORT = 8080;
+const String DEFAULT_HOST    = "127.0.0.1";
+const int DEFAULT_PORT       = 8080;
 
 struct BoxState
 {
