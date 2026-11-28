@@ -6,9 +6,8 @@
   "c3.format.path": "${workspaceFolder}/.c3/c3fmt",
   "c3.tools.checkForUpdate": false,
   "[c3]": {
-    "editor.formatOnSave": true,
     "editor.tabSize": 4,
-    "editor.insertSpaces": false,
-    "editor.detectIndentation": false
+    "editor.insertSpaces": true,
+    "editor.detectIndentation": true
   }
 }

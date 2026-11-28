@@ -2,6 +2,30 @@
 
 C3 executable with the `project.json` target `latency-masking-protocol`.
 
+## GPUI bindings
+
+The `gpui` module under `bindings/gpui/` provides a fluent C3 API over the
+vendored GPUI.NET native host. The acceptance example in `src/main.c3` opens a
+native window, renders a dark background, and centers a rounded blue box.
+
+Build the native host once with `./native/build_host.sh`, then run the
+application with `./run.sh`.
+
+- [docs/architecture.md](docs/architecture.md)
+- [docs/abi.md](docs/abi.md)
+- [docs/packaging.md](docs/packaging.md)
+- [docs/performance.md](docs/performance.md)
+
+Runnable examples live under `examples/`:
+
+- `dashboard` — cards, text, borders, padding, and gaps.
+- `counter` — click callbacks, state, and explicit invalidation.
+- `input` — retained text input with change dispatch.
+- `scroll` — retained scrolling with a scrollbar.
+- `list` — a 10,000-item virtualized list with batch rendering.
+- `windows` — opening and closing a second native window.
+- `package` — a clean project that depends on `dist/gpui.c3l`.
+
 ## Toolchain
 
 The project-local compiler, formatter, and language server live in `.c3/`:

@@ -1,9 +1,21 @@
-module latency_masking_protocol;
+module app;
 
-import std::io;
+import gpui;
 
-fn int main(String[] args)
+fn gpui::Element render()
 {
-	io::printn("Hello from Latency Masking Protocol!");
-	return 0;
+	return gpui::div().size_full().flex().items_center().justify_center().bg(0x18181BFF)
+		.child(gpui::div().size(100, 100).rounded(12).bg(0x3B82F6FF));
+}
+
+fn void main()
+{
+	gpui::run(
+		{
+			.title = "My Application",
+			.width = 800,
+			.height = 600,
+			.render = &render,
+		}
+	);
 }
