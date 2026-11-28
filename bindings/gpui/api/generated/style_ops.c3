@@ -106,6 +106,24 @@ fn Element Element.flex_shrink(Element self, float value)
 	return self;
 }
 
+fn Element Element.flex_basis_percent(Element self, float value)
+{
+	protocol::op_f32(self, abi::OP_FLEX_BASIS_PERCENT, value);
+	return self;
+}
+
+fn Element Element.flex_basis_px(Element self, float value)
+{
+	protocol::op_f32(self, abi::OP_FLEX_BASIS_PX, value);
+	return self;
+}
+
+fn Element Element.flex_wrap(Element self, uint mode)
+{
+	protocol::op_u32(self, abi::OP_FLEX_WRAP, mode);
+	return self;
+}
+
 fn Element Element.items_center(Element self)
 {
 	protocol::op_none(self, abi::OP_ITEMS_CENTER);
