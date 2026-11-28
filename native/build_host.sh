@@ -6,8 +6,26 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 host_repo="$root/vendor/gpui-dotnet"
 host_commit=d27731929f559a2524e8cd8dad7b0a98ad983641
 host_manifest=crates/gpui-dotnet/hosts/default/Cargo.toml
-built_library="$host_repo/crates/gpui-dotnet/target/release/libgpui_dotnet.dylib"
-destination="$root/native/prebuilt/macos-aarch64/libgpui_dotnet.dylib"
+host_os=$(uname -s)
+host_arch=$(uname -m)
+
+case "$host_os:$host_arch" in
+    Darwin:arm64)
+        platform=macos-aarch64
+        library=libgpui_dotnet.dylib
+        ;;
+    Linux:x86_64)
+        platform=linux-x86_64
+        library=libgpui_dotnet.so
+        ;;
+    *)
+        echo "error: unsupported GPUI host platform: $host_os $host_arch" >&2
+        exit 1
+        ;;
+esac
+
+built_library="$host_repo/crates/gpui-dotnet/target/release/$library"
+destination="$root/native/prebuilt/$platform/$library"
 
 if [ ! -d "$host_repo/.git" ]; then
     mkdir -p "$root/vendor"
@@ -32,13 +50,13 @@ sh eng/build-native.sh "$host_manifest" release
 
 mkdir -p "$(dirname -- "$destination")"
 
-# ld-27106 on macOS 27 can emit an unaligned LC_SYMTAB string pool, which dyld
-# rejects. Patch the build output and the copied library, then re-sign both.
-codesign --remove-signature "$built_library"
-python3 "$root/tools/patch_macho.py" "$built_library" "$built_library"
-codesign --force --sign - "$built_library"
+if [ "$host_os" = Darwin ]; then
+    # ld-27106 can emit an unaligned LC_SYMTAB string pool, which dyld rejects.
+    codesign --remove-signature "$built_library"
+    python3 "$root/tools/patch_macho.py" "$built_library" "$built_library"
+    codesign --force --sign - "$built_library"
+fi
 
 cp "$built_library" "$destination"
-codesign --force --sign - "$destination"
 
 echo "built $destination"
