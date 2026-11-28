@@ -22,6 +22,7 @@ Runnable examples live under `examples/`:
 - `counter` — click callbacks, state, and explicit invalidation.
 - `input` — retained text input with change dispatch.
 - `scroll` — retained scrolling with a scrollbar.
+- `list` — a 10,000-item virtualized list with batch rendering.
 - `windows` — opening and closing a second native window.
 - `package` — a clean project that depends on `dist/gpui.c3l`.
 

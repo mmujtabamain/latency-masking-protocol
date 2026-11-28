@@ -102,6 +102,9 @@ cross-window callback ordering until the registry is split per window.
   placeholder fields; `on_change` and `on_submit` bind control events.
 - `scroll(key)` creates a retained Scroll resource; `scroll_x`, `scroll_y`,
   `scroll_both`, scrollbar, and scroll command helpers are available.
+- `list(key, item_count, item_renderer)` registers a virtualized list renderer.
+  The host requests item batches through `list_render_range`, and each batch is
+  submitted as a normal render arena with a nonzero artifact ID.
 - `image(source)` creates a native Image node with object-fit and grayscale
   operations.
 
@@ -119,9 +122,10 @@ which lays out text but rasterizes no glyphs.
 
 - Per-window callback registries are not implemented; the callback set is
   global.
-- Virtualized lists and tables are not exposed yet. The native
-  `list_render_range`, `release_artifact`, and `accept_artifact` callbacks are
-  still stubs.
+- Virtualized lists are supported. Item callbacks are not yet registered
+  independently per batch, so list items should not rely on `.on_click` or
+  `.on_change` until the artifact callback registry is split.
+- Virtualized tables are not exposed yet.
 - Text input is uncontrolled after creation; use `set_input_value` for explicit
   writes. Focus/selection/IME are retained by the host keyed on the input key.
 - Accessibility is delegated to the host and has not been independently tested.
