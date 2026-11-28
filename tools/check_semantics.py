@@ -10,6 +10,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SEMANTIC = ROOT / "vendor/gpui-dotnet/crates/gpui-dotnet/src/semantic.g.rs"
 SOURCES = [
+    ROOT / "bindings/gpui/api/generated/style_ops.c3",
     ROOT / "bindings/gpui/api/style.c3",
     ROOT / "bindings/gpui/api/element.c3",
 ]

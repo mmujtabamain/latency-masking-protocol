@@ -1,0 +1,15 @@
+{
+  "langrev": "1",
+  "warnings": [ "no-unused" ],
+  "dependency-search-paths": [ "../../lib" ],
+  "sources": [ "../../src/example3_dashboard.c3", "../../bindings/**" ],
+  "build-dir": "build",
+  "output": "build",
+  "targets": {
+    "dashboard": {
+      "type": "executable",
+    },
+  },
+  "single-module": true,
+  "opt": "O0",
+}

@@ -19,6 +19,11 @@ fn Element text(String value)
 	return element;
 }
 
+fn Element textf(String format, args...) @format(0)
+{
+	return text(string::tformat(format, ...args));
+}
+
 fn Element Element.child(Element self, Element child)
 {
 	protocol::append_child(self, child);
