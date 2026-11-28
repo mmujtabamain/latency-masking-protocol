@@ -97,7 +97,7 @@ fn int join_locked(WorldState* state)
 	return client.id;
 }
 
-fn bool input_locked(int id, int dx, int dy, WorldState* state)
+fn bool input_locked(int id, MoveInput[] inputs, WorldState* state)
 {
 	Time now = time::now();
 	expire_locked(now);
@@ -119,13 +119,7 @@ fn bool input_locked(int id, int dx, int dy, WorldState* state)
 	}
 
 	client.last_seen = now;
-	client.x += dx * shared::MOVE_STEP;
-	client.y += dy * shared::MOVE_STEP;
-	int half = shared::BOX_SIZE / 2;
-	if (client.x < half) client.x = half;
-	if (client.x > shared::WORLD_WIDTH - half) client.x = shared::WORLD_WIDTH - half;
-	if (client.y < half) client.y = half;
-	if (client.y > shared::WORLD_HEIGHT - half) client.y = shared::WORLD_HEIGHT - half;
+	foreach (input : inputs) shared::apply_movement(&client.x, &client.y, input);
 
 	state.self_id = client.id;
 	snapshot_locked(state);
@@ -148,11 +142,11 @@ fn int world_join(WorldState* state)
 	return join_locked(state);
 }
 
-fn bool world_input(int id, int dx, int dy, WorldState* state)
+fn bool world_input(int id, MoveInput[] inputs, WorldState* state)
 {
 	g_world_mutex.lock()!!;
 	defer g_world_mutex.unlock();
-	return input_locked(id, dx, dy, state);
+	return input_locked(id, inputs, state);
 }
 
 fn void world_leave(int id)

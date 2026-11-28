@@ -87,7 +87,7 @@ client ID, followed by one `id x y color` line per box.
 | Request | Body | Response |
 | --- | --- | --- |
 | `POST /join` | empty | world with the new client ID |
-| `POST /input` | `id dx dy`, each move component `-1..1` | updated world |
+| `POST /input` | `id dx dy [dx dy ...]`, up to 256 ordered moves with components `-1..1` | world after applying the batch |
 | `POST /leave` | `id` | `ok` |
 | `GET /state` | — | world with client ID `0` |
 | `GET /health` | — | `ok` |

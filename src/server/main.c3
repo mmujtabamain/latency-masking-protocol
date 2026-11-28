@@ -81,14 +81,14 @@ fn void handle_world_request(tcp::TcpSocket* socket, http::Request* request)
 	else
 	{
 		int id;
-		int dx;
-		int dy;
-		if (!shared::wire_decode_input(request.body, &id, &dx, &dy))
+		MoveInput[shared::MAX_INPUT_BATCH] inputs;
+		int count = shared::wire_decode_input(request.body, &id, inputs[..]);
+		if (count == 0)
 		{
 			status = 400;
 			body = "bad input\n";
 		}
-		else if (!world_input(id, dx, dy, &state))
+		else if (!world_input(id, inputs[:count], &state))
 		{
 			status = 404;
 			body = "unknown client\n";

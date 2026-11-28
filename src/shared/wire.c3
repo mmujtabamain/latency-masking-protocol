@@ -7,6 +7,8 @@ const int WORLD_WIDTH        = 1000;
 const int WORLD_HEIGHT       = 1000;
 const int BOX_SIZE           = 42;
 const int MOVE_STEP          = 7;
+const int INPUT_STEP_MS      = 33;
+const int MAX_INPUT_BATCH    = 256;
 const long CLIENT_TIMEOUT_MS = 5000;
 const String DEFAULT_HOST    = "127.0.0.1";
 const int DEFAULT_PORT       = 8080;
@@ -24,6 +26,23 @@ struct WorldState
 	int self_id;
 	int count;
 	BoxState[MAX_CLIENTS] boxes;
+}
+
+struct MoveInput
+{
+	int dx;
+	int dy;
+}
+
+fn void apply_movement(int* x, int* y, MoveInput input)
+{
+	int half = BOX_SIZE / 2;
+	*x += input.dx * MOVE_STEP;
+	*y += input.dy * MOVE_STEP;
+	if (*x < half) *x = half;
+	if (*x > WORLD_WIDTH - half) *x = WORLD_WIDTH - half;
+	if (*y < half) *y = half;
+	if (*y > WORLD_HEIGHT - half) *y = WORLD_HEIGHT - half;
 }
 
 fn uint box_color(int id)
@@ -79,20 +98,30 @@ fn bool wire_decode_state(String body, WorldState* state)
 	return true;
 }
 
-fn bool wire_decode_input(String body, int* id, int* dx, int* dy)
+fn int wire_decode_input(String body, int* id, MoveInput[] inputs)
 {
 	String[] parts = body.tsplit(" ", 0, true);
-	if (parts.len != 3) return false;
+	if (parts.len < 3 || parts.len % 2 == 0) return 0;
+	sz count = (parts.len - 1) / 2;
+	if (count > inputs.len || count > MAX_INPUT_BATCH) return 0;
 
 	*id = parts[0].to_int() ?? -1;
-	*dx = parts[1].to_int() ?? 0;
-	*dy = parts[2].to_int() ?? 0;
-	if (*id <= 0) return false;
-	if (*dx < -1 || *dx > 1 || *dy < -1 || *dy > 1) return false;
-	return true;
+	if (*id <= 0) return 0;
+	for (sz i = 0; i < count; i++)
+	{
+		int dx = parts[2 * i + 1].to_int() ?? 2;
+		int dy = parts[2 * i + 2].to_int() ?? 2;
+		if (dx < -1 || dx > 1 || dy < -1 || dy > 1) return 0;
+		inputs[i] = { dx, dy };
+	}
+	return (int)count;
 }
 
-fn String wire_encode_input(int id, int dx, int dy)
+fn String wire_encode_input(int id, MoveInput[] inputs)
 {
-	return string::tformat("%d %d %d", id, dx, dy);
+	if (inputs.len == 0) return string::tformat("%d 0 0", id);
+	DString body = {};
+	(void)body.appendf("%d", id);
+	foreach (input : inputs) (void)body.appendf(" %d %d", input.dx, input.dy);
+	return body.str_view();
 }

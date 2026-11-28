@@ -326,7 +326,8 @@ fn int network_thread(void* argument)
 			int dx;
 			int dy;
 			input_direction(&dx, &dy);
-			String body = shared::wire_encode_input(self_id, dx, dy);
+			MoveInput[1] inputs = { { dx, dy } };
+			String body = shared::wire_encode_input(self_id, inputs[..]);
 			if (!send_world_request(&socket, "/input", body, buffer[..], &response, attempt))
 			{
 				set_error("Connection to the server was lost.", attempt);
