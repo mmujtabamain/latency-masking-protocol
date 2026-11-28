@@ -11,7 +11,7 @@ fn void state_round_trips_over_the_wire() @test
 	state.boxes[0] = { .id = 3, .x = 120, .y = 80, .color = 0x3B82F6FF };
 	state.boxes[1] = { .id = 7, .x = 300, .y = 200, .color = 0xEF4444FF };
 
-	DString body = {};
+	DString body = { };
 	shared::wire_encode_state(&state, &body);
 
 	WorldState decoded;

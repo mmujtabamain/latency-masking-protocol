@@ -133,8 +133,8 @@ fn void focus_key_and_offsets_validate() @test
 
 	protocol::begin();
 	runtime::callbacks_begin();
-	Element world = gpui::div().size_full().focus_target("world").focus_tab_stop(true)
-		.on_key_down(&record_key).on_key_up(&record_key)
+	Element world = gpui::div().size_full().focus_target("world").focus_tab_stop(true).on_key_down(&record_key)
+		.on_key_up(&record_key)
 		.child(gpui::div().absolute().left(12).top(34).size(20, 20));
 	Element root = gpui::div().size(400, 300).child(world);
 	assert(protocol::valid(root));
@@ -149,8 +149,8 @@ fn void focus_key_and_offsets_validate() @test
 	assert(find_op(&arena, abi::OP_ON_KEY_UP) != 0);
 
 	bool found_focus = false;
-	bool found_left = false;
-	bool found_top = false;
+	bool found_left  = false;
+	bool found_top   = false;
 	for (int i = 0; i < arena.op_length; i++)
 	{
 		if (arena.ops[i].code == abi::OP_FOCUS_TARGET) found_focus = true;
