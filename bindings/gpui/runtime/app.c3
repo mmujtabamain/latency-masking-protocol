@@ -5,18 +5,74 @@ import gpui::protocol;
 import std::io;
 import std::os::env;
 
+const int MAX_WINDOWS = 16;
+
+struct WindowState
+{
+	ulong id;
+	AppOptions options;
+	bool open;
+}
+
 struct RuntimeState
 {
 	abi::GpuiDotnetApiV3* api;
-	AppOptions options;
 	ulong application_id;
-	ulong window_id;
+	ulong active_window_id;
 	bool running;
 	bool trace;
 	ulong frames;
+	int window_count;
+	ulong next_window_id;
+	WindowState[MAX_WINDOWS] windows;
 }
 
 RuntimeState g_state;
+
+fn WindowState* find_window(ulong id)
+{
+	for (int i = 0; i < MAX_WINDOWS; i++)
+	{
+		if (g_state.windows[i].open && g_state.windows[i].id == id) return &g_state.windows[i];
+	}
+	return null;
+}
+
+fn WindowState* alloc_window()
+{
+	for (int i = 0; i < MAX_WINDOWS; i++)
+	{
+		if (!g_state.windows[i].open) return &g_state.windows[i];
+	}
+	return null;
+}
+
+fn WindowState* active_window()
+{
+	if (g_state.active_window_id == 0) return null;
+	return find_window(g_state.active_window_id);
+}
+
+fn int dispatch_open(WindowState* window, ulong application_id)
+{
+	String title = window.options.title;
+	if (title.len == 0) title = "GPUI";
+
+	abi::NativeApplicationCommand command = {
+		.window_id = window.id,
+		.command = 1,
+		.flags = 2,
+		.reserved = 0,
+		.title = title.ptr,
+		.title_length = (int)title.len,
+		.reserved2 = 0,
+		.left = 0,
+		.top = 0,
+		.width = window.options.width,
+		.height = window.options.height,
+	};
+	return g_state.api.dispatch_application_command(application_id, &command);
+}
 
 fn int run(AppOptions options)
 {
@@ -46,14 +102,26 @@ fn int run(AppOptions options)
 	}
 
 	g_state.api = api;
-	g_state.options = options;
 	g_state.application_id = 1;
-	g_state.window_id = 1;
+	g_state.active_window_id = 1;
 	g_state.running = false;
 	g_state.frames = 0;
 	g_state.trace = false;
+	g_state.window_count = 0;
+	g_state.next_window_id = 1;
+	for (int i = 0; i < MAX_WINDOWS; i++)
+	{
+		g_state.windows[i].open = false;
+	}
+
 	String? trace = env::tget_var("GPUI_TRACE");
 	if (try value = trace) g_state.trace = value.len > 0;
+
+	WindowState* initial = &g_state.windows[0];
+	initial.id = g_state.next_window_id++;
+	initial.options = options;
+	initial.open = true;
+	g_state.window_count = 1;
 
 	abi::ManagedCallbacks callbacks = {
 		.struct_size = (uint)abi::ManagedCallbacks::size,
@@ -81,20 +149,81 @@ fn int run(AppOptions options)
 	return status;
 }
 
-fn int notify()
+fn int open_window(AppOptions options)
 {
 	if (!g_state.api || !g_state.running) return -1;
-	return g_state.api.notify_view(g_state.window_id);
+	if (!options.render || !(options.width > 0) || !(options.height > 0)) return -2;
+
+	WindowState* window = alloc_window();
+	if (!window) return -3;
+
+	window.id = g_state.next_window_id++;
+	window.options = options;
+	window.open = true;
+	g_state.window_count++;
+
+	int status = dispatch_open(window, g_state.application_id);
+	if (status != 0)
+	{
+		window.open = false;
+		g_state.window_count--;
+		return status;
+	}
+
+	g_state.active_window_id = window.id;
+	return 0;
+}
+
+
+fn int close_window(ulong window_id)
+{
+	if (!g_state.api || !g_state.running) return -1;
+	abi::NativeApplicationCommand command = {
+		.window_id = window_id,
+		.command = 2,
+		.flags = 0,
+		.reserved = 0,
+		.title = null,
+		.title_length = 0,
+		.reserved2 = 0,
+		.left = 0,
+		.top = 0,
+		.width = 0,
+		.height = 0,
+	};
+	return g_state.api.dispatch_application_command(g_state.application_id, &command);
+}
+
+fn int close_active_window()
+{
+	WindowState* window = active_window();
+	if (!window) return -1;
+	return close_window(window.id);
+}
+
+fn int notify()
+{
+	WindowState* window = active_window();
+	if (!window) return -1;
+	return g_state.api.notify_view(window.id);
+}
+
+fn int notify_window(ulong window_id)
+{
+	WindowState* window = find_window(window_id);
+	if (!window) return -1;
+	return g_state.api.notify_view(window.id);
 }
 
 fn int render_callback(ulong session_id, abi::RenderArena* arena, uint* root, ulong* revision)
 {
 	if (!arena || !root || !revision) return -1;
-	if (session_id != g_state.window_id) return -2;
+	WindowState* window = find_window(session_id);
+	if (!window) return -2;
 
 	protocol::begin();
 	callbacks_begin();
-	Element element = g_state.options.render();
+	Element element = window.options.render();
 	if (!protocol::valid(element)) return -3;
 
 	protocol::finalize(arena, revision);
@@ -113,7 +242,8 @@ fn int render_callback(ulong session_id, abi::RenderArena* arena, uint* root, ul
 	if (g_state.trace)
 	{
 		io::eprintfn(
-			"gpui: submitted frame %d (nodes=%d, ops=%d, children=%d, utf8=%d).",
+			"gpui: window %d submitted frame %d (nodes=%d, ops=%d, children=%d, utf8=%d).",
+			window.id,
 			g_state.frames,
 			arena.node_length,
 			arena.op_length,
@@ -128,11 +258,11 @@ fn int render_completed_callback(ulong session_id, ulong revision, int status)
 {
 	if (status != 0)
 	{
-		io::eprintfn("gpui: render revision %d failed with status %d.", revision, status);
+		io::eprintfn("gpui: window %d render revision %d failed with status %d.", session_id, revision, status);
 	}
 	else if (g_state.trace)
 	{
-		io::eprintfn("gpui: render revision %d accepted.", revision);
+		io::eprintfn("gpui: window %d render revision %d accepted.", session_id, revision);
 	}
 	return 0;
 }
@@ -194,36 +324,43 @@ fn int window_placement_callback(ulong application_id, ulong window_id, abi::Nat
 
 fn int application_started_callback(ulong application_id)
 {
-	String title = g_state.options.title;
-	if (title.len == 0) title = "GPUI";
-
-	abi::NativeApplicationCommand command = {
-		.window_id = g_state.window_id,
-		.command = 1,
-		.flags = 2,
-		.reserved = 0,
-		.title = title.ptr,
-		.title_length = (int)title.len,
-		.reserved2 = 0,
-		.left = 0,
-		.top = 0,
-		.width = g_state.options.width,
-		.height = g_state.options.height,
-	};
-
-	return g_state.api.dispatch_application_command(application_id, &command);
+	for (int i = 0; i < MAX_WINDOWS; i++)
+	{
+		if (!g_state.windows[i].open) continue;
+		int status = dispatch_open(&g_state.windows[i], application_id);
+		if (status != 0) return status;
+	}
+	return 0;
 }
 
 fn int window_opened_callback(ulong application_id, ulong window_id)
 {
-	g_state.window_id = window_id;
+	WindowState* window = find_window(window_id);
+	if (!window) return 0;
+	g_state.active_window_id = window_id;
 	g_state.running = true;
 	return 0;
 }
 
 fn int window_closed_callback(ulong application_id, ulong window_id, int status)
 {
-	if (window_id == g_state.window_id) g_state.running = false;
+	WindowState* window = find_window(window_id);
+	if (!window) return 0;
+	window.open = false;
+	if (g_state.window_count > 0) g_state.window_count--;
+	if (g_state.active_window_id == window_id)
+	{
+		g_state.active_window_id = 0;
+		for (int i = 0; i < MAX_WINDOWS; i++)
+		{
+			if (g_state.windows[i].open)
+			{
+				g_state.active_window_id = g_state.windows[i].id;
+				break;
+			}
+		}
+	}
+	if (g_state.window_count == 0) g_state.running = false;
 	return 0;
 }
 

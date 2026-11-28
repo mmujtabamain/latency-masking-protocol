@@ -13,6 +13,8 @@ fn int dispatch_resource_command(
 )
 {
 	if (!g_state.api || !g_state.running) return -1;
+	WindowState* window = active_window();
+	if (!window) return -1;
 	abi::NativeResourceCommand record = {
 		.owner_view = owner_view,
 		.resource_kind = kind,
@@ -25,7 +27,7 @@ fn int dispatch_resource_command(
 		.a = a,
 		.b = b,
 	};
-	return g_state.api.dispatch_command(g_state.window_id, &record);
+	return g_state.api.dispatch_command(window.id, &record);
 }
 
 fn int dispatch_input_command(String key, ushort command, String data)

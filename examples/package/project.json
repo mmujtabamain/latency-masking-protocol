@@ -1,0 +1,15 @@
+{
+  "langrev": "1",
+  "dependency-search-paths": [ "../../dist" ],
+  "dependencies": [ "gpui" ],
+  "sources": [ "src/**" ],
+  "build-dir": "build",
+  "output": "build",
+  "targets": {
+    "package_demo": {
+      "type": "executable",
+    },
+  },
+  "single-module": true,
+  "opt": "O0",
+}
