@@ -53,7 +53,11 @@ func listWindows(includeAll: Bool = false) -> [WindowInfo] {
             return nil
         }
 
-        if let sharing = w[kCGWindowSharingState as String] as? Int,
+        // GPUI's macOS windows report CGWindowSharingNone even though they can
+        // be captured and driven. Only skip that state when the caller did not
+        // ask for all windows.
+        if !includeAll,
+           let sharing = w[kCGWindowSharingState as String] as? Int,
            sharing == Int(CGWindowSharingType.none.rawValue) {
             return nil
         }
@@ -1387,7 +1391,7 @@ func drawOverlay(into ctx: CGContext, t: Double, telemetry: TelemetryExport, sty
 
 // MARK: - Video Writers (App Layer, Transparent Overlay Layer, Compositor)
 
-func makeVideoWriter(url: URL, width: Int, height: Int, fps: Int, codec: AVVideoCodecType, isAlpha: Bool) throws
+func makeVideoWriter(url: URL, width: Int, height: Int, fps: Int, codec: AVVideoCodecType, isAlpha: Bool, realTime: Bool = true) throws
     -> (AVAssetWriter, AVAssetWriterInput, AVAssetWriterInputPixelBufferAdaptor)
 {
     try? FileManager.default.removeItem(at: url)
@@ -1412,7 +1416,7 @@ func makeVideoWriter(url: URL, width: Int, height: Int, fps: Int, codec: AVVideo
     }
 
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-    input.expectsMediaDataInRealTime = !isAlpha
+    input.expectsMediaDataInRealTime = realTime && !isAlpha
     let attrs: [String: Any] = [
         kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA),
         kCVPixelBufferWidthKey as String: width,
@@ -1439,7 +1443,7 @@ func finishWriter(_ writer: AVAssetWriter, input: AVAssetWriterInput) throws {
 
 func renderOverlayVideo(url: URL, pixelWidth: Int, pixelHeight: Int, frameCount: Int, fps: Int,
                         codec: AVVideoCodecType, telemetry: TelemetryExport, style: OverlayStyle) throws {
-    let (writer, input, adaptor) = try makeVideoWriter(url: url, width: pixelWidth, height: pixelHeight, fps: fps, codec: codec, isAlpha: true)
+    let (writer, input, adaptor) = try makeVideoWriter(url: url, width: pixelWidth, height: pixelHeight, fps: fps, codec: codec, isAlpha: true, realTime: false)
     let colorSpace = CGColorSpaceCreateDeviceRGB()
     let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
     let scale = CGFloat(telemetry.scale)
@@ -1486,8 +1490,7 @@ func compositeOverlayOntoVideo(appURL: URL, outputURL: URL, pixelWidth: Int, pix
     reader.add(trackOutput)
     reader.startReading()
 
-    let (writer, input, adaptor) = try makeVideoWriter(url: outputURL, width: pixelWidth, height: pixelHeight, fps: fps, codec: .h264, isAlpha: false)
-    input.expectsMediaDataInRealTime = false
+    let (writer, input, adaptor) = try makeVideoWriter(url: outputURL, width: pixelWidth, height: pixelHeight, fps: fps, codec: .h264, isAlpha: false, realTime: false)
 
     let colorSpace = CGColorSpaceCreateDeviceRGB()
     let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
