@@ -1,0 +1,112 @@
+name: Repair v0.1.0 Linux archive
+
+on:
+  push:
+    branches: [staging]
+    paths:
+      - '.github/workflows/repair-linux-v0.1.0.yml'
+      - 'native/patches/gpui-dotnet-linux.patch'
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: write
+    env:
+      RUSTUP_TOOLCHAIN: '1.98.0'
+      BUNDLE: latency-masking-protocol-v0.1.0-linux-x86_64
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.1.0
+          path: release-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: release-tools
+          persist-credentials: false
+
+      - name: Install native build and display dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            clang cmake gcc g++ pkg-config \
+            libasound2-dev libfontconfig-dev libssl-dev libstdc++-14-dev \
+            libvulkan1 libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev \
+            imagemagick mesa-vulkan-drivers openbox xauth xdotool xvfb
+
+      - name: Build tagged sources with Linux window support
+        working-directory: release-source
+        run: |
+          cp ../release-tools/native/patches/gpui-dotnet-linux.patch native/patches/
+          mkdir -p .c3
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/c3lang/c3c/releases/download/v0.8.6/c3-linux-static.tar.gz \
+            --output .c3/compiler.tar.gz
+          tar -xzf .c3/compiler.tar.gz -C .c3
+          compiler=$(find .c3 -type f -name c3c -print)
+          "$compiler" --version
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          ./native/build_host.sh
+
+          mkdir -p build/release/test build/release/obj/{server,client,test}
+          for target in server client; do
+            "$compiler" build "$target" -O3 -q \
+              --build-dir "build/release/obj/$target" --output-dir build/release
+          done
+          GPUI_DOTNET_LIB="$PWD/native/prebuilt/linux-x86_64/libgpui_dotnet.so" \
+            "$compiler" test --build-dir build/release/obj/test --output-dir build/release/test
+
+          mkdir "$BUNDLE"
+          cp build/release/{server,client} native/prebuilt/linux-x86_64/libgpui_dotnet.so LICENSE "$BUNDLE/"
+          cp vendor/gpui-dotnet/LICENSE "$BUNDLE/GPUI-NET-LICENSE"
+          cp vendor/gpui-dotnet/NOTICE "$BUNDLE/GPUI-NET-NOTICE"
+          cp -R assets "$BUNDLE/"
+          tar -czf "../$BUNDLE.tar.gz" "$BUNDLE"
+
+      - name: Test the corrected archive before publishing
+        run: |
+          mkdir extracted
+          tar -xzf "$BUNDLE.tar.gz" -C extracted
+          unset WAYLAND_DISPLAY
+          drivers=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          test -f "${drivers[0]}"
+          export VK_DRIVER_FILES="${drivers[0]}"
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash -e -c '
+            openbox &
+            manager=$!
+            trap "kill $manager 2>/dev/null || true" EXIT
+            python "$@"
+          ' bash release-tools/tools/smoke_release.py "extracted/$BUNDLE" verification --gui
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-rebuild-verification
+          path: verification/
+          if-no-files-found: warn
+
+      - name: Replace the Linux archive on v0.1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for attempt in {1..60}; do
+            if published=$(gh release view v0.1.0 --json isDraft --jq '.isDraft' 2>/dev/null) &&
+              [[ $published == false ]]; then
+              gh release upload v0.1.0 "$BUNDLE.tar.gz" --clobber
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::The original v0.1.0 release did not publish."
+          exit 1
+
+  verify:
+    needs: rebuild
+    uses: ./.github/workflows/verify-release.yml
