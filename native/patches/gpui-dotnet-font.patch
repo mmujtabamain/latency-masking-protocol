@@ -1,0 +1,58 @@
+diff --git a/crates/gpui-dotnet/Cargo.lock b/crates/gpui-dotnet/Cargo.lock
+index 14e2d9d..8b6e481 100644
+--- a/crates/gpui-dotnet/Cargo.lock
++++ b/crates/gpui-dotnet/Cargo.lock
+@@ -2548,6 +2548,7 @@ dependencies = [
+  "smallvec",
+  "strum",
+  "uuid",
++ "zed-font-kit",
+ ]
+ 
+ [[package]]
+diff --git a/crates/gpui-dotnet/Cargo.toml b/crates/gpui-dotnet/Cargo.toml
+index 29caeba..6d7cd25 100644
+--- a/crates/gpui-dotnet/Cargo.toml
++++ b/crates/gpui-dotnet/Cargo.toml
+@@ -47,6 +47,7 @@ unicode-segmentation = "1.13.3"
+ # Xcode's standalone `metal` compiler executable.
+ gpui_platform = { package = "gpui-pre-platform", version = "0.3.1", features = [
+     "runtime_shaders",
++    "font-kit",
+ ] }
+ 
+ [target.'cfg(target_os = "windows")'.dependencies]
+diff --git a/crates/gpui-dotnet/src/app_host.rs b/crates/gpui-dotnet/src/app_host.rs
+index 916e856..14fc1de 100644
+--- a/crates/gpui-dotnet/src/app_host.rs
++++ b/crates/gpui-dotnet/src/app_host.rs
+@@ -698,6 +698,7 @@ impl Render for ManagedView {
+             .size_full()
+             .bg(rgba(theme.background))
+             .text_color(rgba(theme.text))
++            .font_family("Inter")
+             .child(content)
+             .child(crate::item_tooltip::frame_end(
+                 self.resources.item_tooltips.clone(),
+@@ -810,6 +811,13 @@ fn native_workload_measurements_dynamic_discovery() {
+     }
+ }
+ 
++fn install_fonts(cx: &mut App) {
++    let bytes: &'static [u8] = include_bytes!("../../../../../assets/fonts/Inter-Regular.ttf");
++    if let Err(error) = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(bytes)]) {
++        eprintln!("gpui-dotnet: failed to register Inter: {error}");
++    }
++}
++
+ pub fn run(application_id: u64, callbacks: ManagedCallbacks) -> i32 {
+     trace::init_from_env();
+     let (sender, receiver) = async_channel::bounded(INGRESS_CAPACITY);
+@@ -835,6 +843,7 @@ pub fn run(application_id: u64, callbacks: ManagedCallbacks) -> i32 {
+         .with_assets(crate::extension::NativeExtensionAssets)
+         .run(move |cx: &mut App| {
+             gpui_base::init(cx);
++            install_fonts(cx);
+             crate::input::init(cx);
+             let windows: ManagedWindows = Rc::new(RefCell::new(HashMap::new()));
+             let initial_theme = NativeTheme::default();

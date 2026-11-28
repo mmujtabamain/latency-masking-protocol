@@ -58,6 +58,16 @@ record a machine-specific install name. The search order is:
 Entries 6 and 7 are relative to `build/debug/` or `build/release/`, which is the
 working directory used by `run.sh`.
 
+## Text rendering
+
+The pinned host does not enable GPUI's `font-kit` feature by default. Without
+it, `gpui_macos` constructs `NoopTextSystem`: it lays out text and returns
+synthetic advances but rasterizes no glyphs. `native/patches/gpui-dotnet-font.patch`
+enables the feature, embeds `assets/fonts/Inter-Regular.ttf`, registers it
+before the first window, and sets Inter as the default font family.
+`native/build_host.sh` applies the patch idempotently after cloning the pinned
+host.
+
 ## Repository hygiene
 
 `.gitignore` excludes `build/`, `.c3/`, `vendor/`, `native/prebuilt/`, compiled

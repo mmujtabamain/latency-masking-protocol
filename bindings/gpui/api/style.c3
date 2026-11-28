@@ -33,3 +33,8 @@ fn Element Element.style(Element self, StyleFn style)
 {
 	return style(self);
 }
+fn Element Element.font_family(Element self, String family)
+{
+	protocol::op_data(self, abi::OP_FONT_FAMILY, family);
+	return self;
+}

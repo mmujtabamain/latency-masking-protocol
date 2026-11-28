@@ -3,11 +3,30 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+host_repo="$root/vendor/gpui-dotnet"
+host_commit=d27731929f559a2524e8cd8dad7b0a98ad983641
 host_manifest=crates/gpui-dotnet/hosts/default/Cargo.toml
-built_library="$root/vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.dylib"
+patch="$root/native/patches/gpui-dotnet-font.patch"
+built_library="$host_repo/crates/gpui-dotnet/target/release/libgpui_dotnet.dylib"
 destination="$root/native/prebuilt/macos-aarch64/libgpui_dotnet.dylib"
 
-cd "$root/vendor/gpui-dotnet"
+if [ ! -d "$host_repo/.git" ]; then
+    mkdir -p "$root/vendor"
+    git clone https://github.com/akeit0/gpui-dotnet.git "$host_repo"
+    git -C "$host_repo" checkout "$host_commit"
+    git -C "$host_repo" submodule update --init --recursive
+fi
+
+if git -C "$host_repo" apply --reverse --check "$patch" 2>/dev/null; then
+    :
+elif git -C "$host_repo" apply --check "$patch"; then
+    git -C "$host_repo" apply "$patch"
+else
+    echo "error: could not apply $patch; expected $host_commit without local changes" >&2
+    exit 1
+fi
+
+cd "$host_repo"
 sh eng/build-native.sh "$host_manifest" release
 
 mkdir -p "$(dirname -- "$destination")"
