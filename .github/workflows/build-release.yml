@@ -42,6 +42,11 @@ jobs:
       PLATFORM: ${{ matrix.platform }}
       HOST_LIBRARY: ${{ matrix.library }}
       EXE_SUFFIX: ${{ matrix.suffix }}
+      MSYS2_ARG_CONV_EXCL: /manifest
+      # GPUI imports TaskDialogIndirect, which requires Common Controls v6.
+      WINDOWS_COMMON_CONTROLS: >-
+        type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0'
+        processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'
 
     steps:
       - uses: actions/checkout@v4
@@ -93,7 +98,7 @@ jobs:
           mkdir -p build/release/test build/release/obj/{server,client,test}
           release_flags=(-O3)
           if [[ $RUNNER_OS == Windows ]]; then
-            release_flags+=(--wincrt=dynamic)
+            release_flags+=(--wincrt=dynamic -z /manifest:embed -z "/manifestdependency:$WINDOWS_COMMON_CONTROLS")
           fi
           for target in server client; do
             if ! "$C3_COMPILER" build "$target" "${release_flags[@]}" \
@@ -129,55 +134,22 @@ jobs:
             vendor/gpui-dotnet/NOTICE
 
       - name: Run unit tests
-        id: unit
         run: |
           test_flags=()
           if [[ $RUNNER_OS == Windows ]]; then
-            test_flags+=(--wincrt=dynamic)
+            test_flags+=(--wincrt=dynamic -z /manifest:embed -z "/manifestdependency:$WINDOWS_COMMON_CONTROLS")
           fi
           "$C3_COMPILER" test "${test_flags[@]}" --suppress-run \
             --build-dir build/release/obj/test --output-dir build/release/test
           cp "native/prebuilt/$PLATFORM/$HOST_LIBRARY" build/release/test/
           unset GPUI_DOTNET_LIB
           cd build/release/test
-          if [[ $RUNNER_OS == Windows ]]; then
-            if ! python -c 'import ctypes, pathlib; host = ctypes.WinDLL(str(pathlib.Path("gpui_dotnet.dll").resolve())); api = host.gpui_dotnet_get_api; api.restype = ctypes.c_void_p; assert api(11), "GPUI ABI 11 unavailable"' > host-check.log 2>&1; then
-              sed 's/^/::error::/' host-check.log
-              exit 1
-            fi
-          fi
           if ! "./testrun$EXE_SUFFIX" --test-quiet > test.log 2>&1; then
             cat test.log
-            awk '/gpui:/ && ++count <= 10 { print "::error::" $0 }' test.log
-            if [[ $RUNNER_OS == Windows ]] && command -v llvm-objdump >/dev/null; then
-              llvm-objdump -p testrun.exe gpui_dotnet.dll | awk '/file format|DLL Name:/ { print "::notice::" $0 }'
-            fi
             tail -20 test.log | sed 's/^/::error::/'
             exit 1
           fi
           cat test.log
-
-      - name: Identify unresolved Windows loader imports
-        if: failure() && runner.os == 'Windows' && steps.unit.conclusion == 'failure'
-        shell: pwsh
-        timeout-minutes: 3
-        working-directory: build/release/test
-        run: |
-          $debuggers = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Debuggers\x64'
-          $cdb = Join-Path $debuggers 'cdb.exe'
-          $gflags = Join-Path $debuggers 'gflags.exe'
-          if (!(Test-Path $cdb) -or !(Test-Path $gflags)) {
-              Write-Host '::notice::The Windows SDK debugger or GFlags is unavailable.'
-              exit 0
-          }
-          & $gflags /i testrun.exe +sls
-          try {
-              & $cdb -g -G -logo loader.log .\testrun.exe --test-filter native_host_is_compatible | Out-Null
-              $failure = Select-String -Path loader.log -Pattern '0xc0000139|0xc0000138| - ERROR:' -CaseSensitive
-              $failure | Select-Object -Last 8 | ForEach-Object { Write-Host "::error::$($_.Line.Trim())" }
-          } finally {
-              & $gflags /i testrun.exe -sls
-          }
 
       - name: Package executables
         id: package
