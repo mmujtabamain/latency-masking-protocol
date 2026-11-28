@@ -247,6 +247,10 @@ The **Release executables** workflow publishes the GitHub release after all
 three platforms build and pass the tests. A manual run builds and uploads
 archives to the workflow run for verification.
 
+On `staging`, changes to release tooling run **Test release packages on
+staging**. Its artifacts include the built archives, logs, and Linux and
+Windows window captures.
+
 The **Verify released executables** workflow downloads the published packages,
 tests the headless server on all three platforms, and runs the GUI client and
 server together on Linux and Windows. Its verification artifacts contain the

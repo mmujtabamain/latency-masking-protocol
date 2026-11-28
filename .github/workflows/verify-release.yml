@@ -2,17 +2,9 @@ name: Verify released executables
 
 on:
   push:
-    branches: [main, staging]
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
-    paths:
-      - '.github/workflows/verify-release.yml'
-      - 'tools/smoke_release.py'
-      - 'tools/run-release-smoke.sh'
-      - 'tools/winshot/winshot-linux.sh'
-      - 'tools/winshot/winshot-windows.ps1'
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
