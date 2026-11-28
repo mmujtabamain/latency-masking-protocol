@@ -53,6 +53,8 @@ Mutex g_state_mutex;
 ClientState g_client;
 Prediction g_prediction;
 Clock g_next_input;
+WorldMotion g_remote_motion;
+Clock g_last_snapshot;
 uint g_attempt;
 uint g_held;
 bool g_stop;
@@ -129,15 +131,22 @@ fn bool set_world(WorldState* world, uint attempt, int acknowledged = 0)
 		return false;
 	}
 	Clock now = clock::now();
+	NanoDuration interpolation = INPUT_INTERVAL;
 	if (g_client.state == UiState.CONNECTED)
 	{
 		g_prediction.reconcile(self.x, self.y, acknowledged, now);
+		// Match the snapshot cadence, including the configured request delays.
+		NanoDuration longest = time::ms(shared::CLIENT_TIMEOUT_MS).to_nano();
+		interpolation = math::clamp(now - g_last_snapshot, INPUT_INTERVAL, longest);
 	}
 	else
 	{
 		g_prediction.reset(self.x, self.y, now);
 		g_next_input = now;
+		g_remote_motion = {};
 	}
+	g_remote_motion.update(world, now, interpolation);
+	g_last_snapshot = now;
 	g_client.world = *world;
 	g_client.state = UiState.CONNECTED;
 	g_state_mutex.unlock();
@@ -309,7 +318,7 @@ fn int animation_thread(void* argument)
 			g_next_input = now + INPUT_INTERVAL - (now - g_next_input) % INPUT_INTERVAL;
 			g_prediction.push(input_direction(g_held), now);
 		}
-		bool redraw = connected && g_prediction.needs_frame(last_frame);
+		bool redraw = connected && (g_prediction.needs_frame(last_frame) || last_frame < g_remote_motion.active_until);
 		g_state_mutex.unlock();
 		if (stop) break;
 		if (redraw) (void)gpui::notify();
@@ -503,7 +512,7 @@ fn MarkerPosition marker_position(float dx, float dy, float half_width, float ha
 	return projected;
 }
 
-fn gpui::Element render_world(WorldState* world, CameraPosition camera)
+fn gpui::Element render_world(WorldState* world, Position camera, Position[] positions)
 {
 	gpui::Element view = gpui::div().size_full().relative().overflow_hidden().focus_target("world").focus_tab_stop(true)
 		.on_key_down(&key_down)
@@ -525,11 +534,12 @@ fn gpui::Element render_world(WorldState* world, CameraPosition camera)
 
 	MarkerPosition[shared::MAX_CLIENTS] markers;
 	int marker_count = 0;
-	foreach (&box : world.boxes[:world.count])
+	for (int i = 0; i < world.count; i++)
 	{
+		BoxState* box = &world.boxes[i];
 		if (box.id == self.id) continue;
-		float dx = (float)box.x - camera.x;
-		float dy = (float)box.y - camera.y;
+		float dx = positions[i].x - camera.x;
+		float dy = positions[i].y - camera.y;
 		float half_box = shared::BOX_SIZE / 2;
 		if (math::abs(dx) < center_x + half_box && math::abs(dy) < center_y + half_box)
 		{
@@ -558,7 +568,10 @@ fn gpui::Element render()
 	g_state_mutex.lock()!!;
 	UiState state = g_client.state;
 	WorldState world = g_client.world;
-	CameraPosition camera = g_prediction.position_at(clock::now());
+	Clock now = clock::now();
+	Position camera = g_prediction.position_at(now);
+	Position[shared::MAX_CLIENTS] positions;
+	for (int i = 0; i < world.count; i++) positions[i] = g_remote_motion.boxes[i].position_at(now);
 	char[256] error_buffer;
 	int error_length = g_client.error_length;
 	if (error_length > 0) mem::copy(&error_buffer, &g_client.error, error_length);
@@ -578,7 +591,7 @@ fn gpui::Element render()
 	if (state == UiState.CONNECTED)
 	{
 		return gpui::div().size_full().relative().overflow_hidden()
-			.child(render_world(&world, camera))
+			.child(render_world(&world, camera, positions[:world.count]))
 			.child(gpui::div().absolute().left(12).bottom(8).padding_x(10).padding_y(6).rounded(6)
 				.bg(0x18181BFF).child(render_sending_delay()));
 	}

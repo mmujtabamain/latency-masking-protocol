@@ -21,7 +21,7 @@ fn void acknowledged_batch_preserves_newer_inputs_and_camera_motion() @test
 	prediction.push({ 1, 0 }, at + client::INPUT_INTERVAL);
 	prediction.push({ -1, 0 }, at + 2 * client::INPUT_INTERVAL);
 	Clock halfway = at + 2 * client::INPUT_INTERVAL + client::INPUT_INTERVAL / 2;
-	CameraPosition before = prediction.position_at(halfway);
+	Position before = prediction.position_at(halfway);
 	assert(before.x > (float)(edge - step) && before.x < (float)edge);
 
 	prediction.reconcile(edge, 100, sent, halfway);
@@ -39,7 +39,7 @@ fn void correction_interpolates_from_the_current_camera_position() @test
 	prediction.reset(100, 100, at);
 	prediction.push({ 1, 0 }, at);
 	Clock halfway = at + client::INPUT_INTERVAL / 2;
-	CameraPosition before = prediction.position_at(halfway);
+	Position before = prediction.position_at(halfway);
 	assert(before.x > 100 && before.x < 100 + shared::MOVE_STEP);
 
 	prediction.reconcile(100, 100, 1, halfway);

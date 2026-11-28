@@ -10,6 +10,8 @@ import std::math;
 import std::net;
 import std::net::tcp;
 import std::thread;
+import std::time;
+import std::time::clock;
 
 bool g_headless;
 bool g_accepting = true;
@@ -20,9 +22,12 @@ tcp::TcpServerSocket g_listener;
 const int VIEW_WIDTH = 720;
 const int VIEW_HEIGHT = 730;
 const int CONTROLS_HEIGHT = 112;
+const NanoDuration MAP_INTERPOLATION = (NanoDuration)(100 * 1_000_000);
 
 int g_processing_delay_ms;
 DelayField g_processing_delay = { .draft[0] = '0', .length = 1 };
+WorldMotion g_map_motion;
+Clock g_map_active_until;
 
 struct ConnectionArg
 {
@@ -161,17 +166,25 @@ fn int connection_thread(void* argument)
 
 fn int tick_thread(void* argument)
 {
-	while (g_accepting)
+	Clock last_frame = clock::now();
+	Clock next_idle_refresh = last_frame + time::sec(1);
+	while (mem::@atomic_load(g_accepting))
 	{
-		(void)thread::sleep_ms(1000);
-		if (!g_headless) (void)gpui::notify();
+		(void)thread::sleep_ms(16);
+		Clock now = clock::now();
+		if (last_frame < mem::@atomic_load(g_map_active_until) || now >= next_idle_refresh)
+		{
+			(void)gpui::notify();
+			next_idle_refresh = now + time::sec(1);
+		}
+		last_frame = now;
 	}
 	return 0;
 }
 
 fn int accept_loop(void* argument)
 {
-	while (g_accepting)
+	while (mem::@atomic_load(g_accepting))
 	{
 		tcp::TcpSocket? accepted = tcp::accept(&g_listener);
 		if (catch err = accepted)
@@ -238,6 +251,9 @@ fn gpui::Element render()
 {
 	WorldState state;
 	world_snapshot(&state);
+	Clock now = clock::now();
+	g_map_motion.update(&state, now, MAP_INTERPOLATION);
+	mem::@atomic_store(g_map_active_until, g_map_motion.active_until);
 	float width = VIEW_WIDTH;
 	float height = VIEW_HEIGHT;
 	gpui::viewport_size(&width, &height);
@@ -247,9 +263,11 @@ fn gpui::Element render()
 	if (size > 0)
 	{
 		map = map.child(shared::grid(size, size, 0, 0, shared::GRID_STEP * scale));
-		foreach (&box : state.boxes[:state.count])
+		for (int i = 0; i < state.count; i++)
 		{
-			map = map.child(shared::player_square(box, box.x * scale, box.y * scale, shared::BOX_SIZE * scale, false));
+			Position position = g_map_motion.boxes[i].position_at(now);
+			map = map.child(shared::player_square(&state.boxes[i], position.x * scale, position.y * scale,
+				shared::BOX_SIZE * scale, false));
 		}
 	}
 	return gpui::div().size_full().flex().flex_col().overflow_hidden().bg(0x0B0B0DFF)
@@ -297,19 +315,18 @@ fn void main(String[] args)
 	}
 	(void)acceptor.detach();
 
+	if (g_headless)
+	{
+		while (true) (void)thread::sleep_ms(1000);
+	}
+
 	Thread ticker;
 	if (catch err = ticker.create(&tick_thread, null))
 	{
 		io::eprintfn("Could not start the repaint thread (%d).", (int)(iptr)err);
 		return;
 	}
-	(void)ticker.detach();
-
-	if (g_headless)
-	{
-		while (true) (void)thread::sleep_ms(1000);
-	}
-
 	(void)run_gui();
-	g_accepting = false;
+	mem::@atomic_store(g_accepting, false);
+	(void)ticker.join();
 }

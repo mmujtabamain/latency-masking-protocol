@@ -74,8 +74,9 @@ Clients are removed after five seconds without a request.
 
 The client predicts its own movement and interpolates the camera between
 movement steps. Server snapshots confirm the sent inputs, and the client
-replays any pending inputs from the confirmed position. Other players use
-their latest server positions.
+replays any pending inputs from the confirmed position. Other players glide
+between received positions at the snapshot cadence. The server window also
+interpolates its display of the simulation.
 
 Each client window has its own **Sending delay**. The client waits that long
 before sending a join or movement request. The server window has one

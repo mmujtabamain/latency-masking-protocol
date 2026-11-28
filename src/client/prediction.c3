@@ -7,12 +7,6 @@ import std::time;
 const int MAX_PENDING_INPUTS = 2 * shared::MAX_INPUT_BATCH;
 const NanoDuration INPUT_INTERVAL = (NanoDuration)(shared::INPUT_STEP_MS * 1_000_000);
 
-struct CameraPosition
-{
-	float x;
-	float y;
-}
-
 struct Prediction
 {
 	MoveInput[MAX_PENDING_INPUTS] pending;
@@ -20,7 +14,7 @@ struct Prediction
 	int count;
 	int x;
 	int y;
-	CameraPosition from;
+	Position from;
 	Clock started;
 }
 
@@ -34,13 +28,9 @@ fn void Prediction.reset(Prediction* self, int x, int y, Clock now)
 	self.started = now;
 }
 
-fn CameraPosition Prediction.position_at(Prediction* self, Clock now)
+fn Position Prediction.position_at(Prediction* self, Clock now)
 {
-	float fraction = math::clamp((float)(now - self.started) / (float)INPUT_INTERVAL, 0.0f, 1.0f);
-	return {
-		self.from.x + ((float)self.x - self.from.x) * fraction,
-		self.from.y + ((float)self.y - self.from.y) * fraction,
-	};
+	return shared::interpolate_position(self.from, self.x, self.y, now - self.started, INPUT_INTERVAL);
 }
 
 fn bool Prediction.needs_frame(Prediction* self, Clock last_frame)
