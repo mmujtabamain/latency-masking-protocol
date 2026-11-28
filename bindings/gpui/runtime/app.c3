@@ -3,9 +3,11 @@ module gpui::runtime;
 import gpui::abi;
 import gpui::protocol;
 import std::io;
+import std::os;
 import std::os::env;
 
 const int MAX_WINDOWS = 16;
+alias ViewportSizeFn = fn void(float* width, float* height);
 
 struct WindowState
 {
@@ -17,6 +19,7 @@ struct WindowState
 struct RuntimeState
 {
 	abi::GpuiDotnetApiV3* api;
+	ViewportSizeFn viewport_size;
 	ulong application_id;
 	ulong active_window_id;
 	bool running;
@@ -102,6 +105,7 @@ fn int run(AppOptions options)
 	}
 
 	g_state.api = api;
+	g_state.viewport_size = (ViewportSizeFn)os::dlsym(abi::g_library, "gpui_dotnet_render_viewport");
 	g_state.application_id = 1;
 	g_state.active_window_id = 1;
 	g_state.running = false;
@@ -214,6 +218,19 @@ fn int notify_window(ulong window_id)
 	WindowState* window = find_window(window_id);
 	if (!window) return -1;
 	return g_state.api.notify_view(window.id);
+}
+
+fn void viewport_size(float* width, float* height)
+{
+	if (!g_state.viewport_size) return;
+	float w;
+	float h;
+	g_state.viewport_size(&w, &h);
+	if (w > 0 && h > 0)
+	{
+		*width = w;
+		*height = h;
+	}
 }
 
 fn int render_callback(ulong session_id, abi::RenderArena* arena, uint* root, ulong* revision)
