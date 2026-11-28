@@ -35,6 +35,12 @@ struct ConnectionArg
 	tcp::TcpSocket socket;
 }
 
+struct WorldFeed
+{
+	WorldState previous;
+	Clock checkpoint;
+}
+
 fn void usage()
 {
 	io::printfn("Usage: server [--headless] [--bind <address>] [--port <port>]");
@@ -67,7 +73,7 @@ fn bool parse_args(String[] args)
 	return true;
 }
 
-fn void handle_world_request(tcp::TcpSocket* socket, http::Request* request)
+fn void handle_world_request(tcp::TcpSocket* socket, http::Request* request, WorldFeed* feed)
 {
 	int delay = mem::@atomic_load(g_processing_delay_ms);
 	if (delay > 0) (void)thread::sleep_ms(delay);
@@ -102,6 +108,7 @@ fn void handle_world_request(tcp::TcpSocket* socket, http::Request* request)
 	}
 	if (status == 200)
 	{
+		if (request.path == "/join") *feed = { state, clock::now() };
 		shared::wire_encode_state(&state, &snapshot);
 		body = snapshot.str_view();
 		if (!g_headless) (void)gpui::notify();
@@ -109,11 +116,46 @@ fn void handle_world_request(tcp::TcpSocket* socket, http::Request* request)
 	(void)http::respond(socket, status, body);
 }
 
-fn void handle_request(tcp::TcpSocket* socket, http::Request* request)
+fn void handle_motion(tcp::TcpSocket* socket, String body, WorldFeed* feed)
 {
+	int id;
+	MoveInput[shared::MAX_INPUT_BATCH] deltas;
+	int count = shared::wire_decode_motion(body, &id, deltas[..]);
+	if (count < 0)
+	{
+		(void)http::respond(socket, 400, "bad movement\n");
+		return;
+	}
+	WorldState state;
+	long applied;
+	int delay = mem::@atomic_load(g_processing_delay_ms);
+	int status = world_motion(id, deltas[:count], delay, &state, &applied);
+	if (status != 200)
+	{
+		(void)http::respond(socket, status, status == 404 ? "unknown client\n" : "movement queue full\n");
+		return;
+	}
+
+	Clock now = clock::now();
+	bool checkpoint = feed.previous.self_id != id || now >= feed.checkpoint + time::ms(shared::CHECKPOINT_MS);
+	DString response = {};
+	shared::wire_encode_update(&state, &feed.previous, applied, checkpoint, &response);
+	feed.previous = state;
+	if (checkpoint) feed.checkpoint = now;
+	(void)http::respond(socket, 200, response.str_view());
+	if (!g_headless) (void)gpui::notify();
+}
+
+fn void handle_request(tcp::TcpSocket* socket, http::Request* request, WorldFeed* feed)
+{
+	if (request.method == "POST" && request.path == "/motion")
+	{
+		handle_motion(socket, request.body, feed);
+		return;
+	}
 	if (request.method == "POST" && (request.path == "/join" || request.path == "/input"))
 	{
-		handle_world_request(socket, request);
+		handle_world_request(socket, request, feed);
 		return;
 	}
 	if (request.method == "POST" && request.path == "/leave")
@@ -151,13 +193,14 @@ fn int connection_thread(void* argument)
 		mem::free(arg);
 
 		char[http::MAX_HEADER * 2] buffer;
+		WorldFeed feed = {};
 		while (true)
 		{
 			http::Request request;
 			if (!http::read_request(&socket, buffer[..], &request)) break;
 			@pool()
 			{
-				handle_request(&socket, &request);
+				handle_request(&socket, &request, &feed);
 			};
 		}
 		(void)socket.close();

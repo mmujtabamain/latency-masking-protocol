@@ -3,6 +3,13 @@ module server;
 import shared;
 import std::thread;
 import std::time;
+import std::time::clock;
+
+struct ScheduledDelta
+{
+	MoveInput delta;
+	Clock due;
+}
 
 struct Client
 {
@@ -12,6 +19,10 @@ struct Client
 	int y;
 	uint color;
 	Time last_seen;
+	ScheduledDelta[shared::MAX_QUEUED_DELTAS] queued;
+	int queue_head;
+	int queue_count;
+	long applied;
 }
 
 struct World
@@ -22,6 +33,23 @@ struct World
 
 World g_world;
 Mutex g_world_mutex;
+
+fn void advance_motion_locked(Clock now)
+{
+	foreach (&client : g_world.clients)
+	{
+		if (!client.active) continue;
+		while (client.queue_count > 0)
+		{
+			ScheduledDelta next = client.queued[client.queue_head];
+			if (next.due > now) break;
+			shared::apply_delta(&client.x, &client.y, next.delta);
+			client.queue_head = (client.queue_head + 1) % shared::MAX_QUEUED_DELTAS;
+			client.queue_count--;
+			client.applied++;
+		}
+	}
+}
 
 fn void world_init()
 {
@@ -86,6 +114,9 @@ fn int join_locked(WorldState* state)
 
 	Client* client = &g_world.clients[slot];
 	client.active = true;
+	client.queue_head = 0;
+	client.queue_count = 0;
+	client.applied = 0;
 	client.id = g_world.next_id++;
 	if (g_world.next_id > 1_000_000) g_world.next_id = 1;
 	spawn_position(slot, &client.x, &client.y);
@@ -139,6 +170,7 @@ fn int world_join(WorldState* state)
 {
 	g_world_mutex.lock()!!;
 	defer g_world_mutex.unlock();
+	advance_motion_locked(clock::now());
 	return join_locked(state);
 }
 
@@ -146,7 +178,46 @@ fn bool world_input(int id, MoveInput[] inputs, WorldState* state)
 {
 	g_world_mutex.lock()!!;
 	defer g_world_mutex.unlock();
+	advance_motion_locked(clock::now());
 	return input_locked(id, inputs, state);
+}
+
+fn int world_motion(int id, MoveInput[] deltas, int delay_ms, WorldState* state, long* applied)
+{
+	g_world_mutex.lock()!!;
+	defer g_world_mutex.unlock();
+	Time seen = time::now();
+	Clock now = clock::now();
+	expire_locked(seen);
+	advance_motion_locked(now);
+
+	foreach (&client : g_world.clients)
+	{
+		if (!client.active || client.id != id) continue;
+		client.last_seen = seen;
+		if ((int)deltas.len > shared::MAX_QUEUED_DELTAS - client.queue_count) return 503;
+
+		Clock due = now + time::ms(delay_ms);
+		int tail = (client.queue_head + client.queue_count) % shared::MAX_QUEUED_DELTAS;
+		if (client.queue_count > 0)
+		{
+			Clock last_due = client.queued[(tail + shared::MAX_QUEUED_DELTAS - 1) % shared::MAX_QUEUED_DELTAS].due;
+			if (due <= last_due) due = last_due + time::ms(shared::INPUT_STEP_MS / 2);
+		}
+		foreach (delta : deltas)
+		{
+			client.queued[tail] = { delta, due };
+			tail = (tail + 1) % shared::MAX_QUEUED_DELTAS;
+			client.queue_count++;
+			due = due + time::ms(shared::INPUT_STEP_MS);
+		}
+		advance_motion_locked(now);
+		state.self_id = id;
+		snapshot_locked(state);
+		*applied = client.applied;
+		return 200;
+	}
+	return 404;
 }
 
 fn void world_leave(int id)
@@ -161,6 +232,7 @@ fn void world_snapshot(WorldState* state)
 	g_world_mutex.lock()!!;
 	defer g_world_mutex.unlock();
 	expire_locked(time::now());
+	advance_motion_locked(clock::now());
 	state.self_id = 0;
 	snapshot_locked(state);
 }

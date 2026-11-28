@@ -211,7 +211,7 @@ fn bool respond(tcp::TcpSocket* socket, int status, String body)
 		reason_for(status),
 		(int)body.len
 	);
-	return write_all(socket, header) && write_all(socket, body);
+	return write_message(socket, header, body);
 }
 
 fn bool request(tcp::TcpSocket* socket, String method, String path, String body, char[] buffer, Response* response)
@@ -224,7 +224,15 @@ fn bool request(tcp::TcpSocket* socket, String method, String path, String body,
 		path,
 		(int)body.len
 	);
-	if (!write_all(socket, header)) return false;
-	if (body.len > 0 && !write_all(socket, body)) return false;
+	if (!write_message(socket, header, body)) return false;
 	return read_response(socket, buffer, response);
+}
+
+fn bool write_message(tcp::TcpSocket* socket, String header, String body)
+{
+	if (body.len == 0) return write_all(socket, header);
+	@pool()
+	{
+		return write_all(socket, string::tformat("%s%s", header, body));
+	};
 }

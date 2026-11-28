@@ -36,9 +36,14 @@ struct MoveInput
 
 fn void apply_movement(int* x, int* y, MoveInput input)
 {
+	apply_delta(x, y, { input.dx * MOVE_STEP, input.dy * MOVE_STEP });
+}
+
+fn void apply_delta(int* x, int* y, MoveInput delta)
+{
 	int half = BOX_SIZE / 2;
-	*x += input.dx * MOVE_STEP;
-	*y += input.dy * MOVE_STEP;
+	*x += delta.dx;
+	*y += delta.dy;
 	if (*x < half) *x = half;
 	if (*x > WORLD_WIDTH - half) *x = WORLD_WIDTH - half;
 	if (*y < half) *y = half;
@@ -98,7 +103,7 @@ fn bool wire_decode_state(String body, WorldState* state)
 	return true;
 }
 
-fn int wire_decode_input(String body, int* id, MoveInput[] inputs)
+fn int wire_decode_input(String body, int* id, MoveInput[] inputs, int limit = 1)
 {
 	String[] parts = body.tsplit(" ", 0, true);
 	if (parts.len < 3 || parts.len % 2 == 0) return 0;
@@ -107,11 +112,12 @@ fn int wire_decode_input(String body, int* id, MoveInput[] inputs)
 
 	*id = parts[0].to_int() ?? -1;
 	if (*id <= 0) return 0;
+	int invalid_delta = limit + 1;
 	for (sz i = 0; i < count; i++)
 	{
-		int dx = parts[2 * i + 1].to_int() ?? 2;
-		int dy = parts[2 * i + 2].to_int() ?? 2;
-		if (dx < -1 || dx > 1 || dy < -1 || dy > 1) return 0;
+		int dx = parts[2 * i + 1].to_int() ?? invalid_delta;
+		int dy = parts[2 * i + 2].to_int() ?? invalid_delta;
+		if (dx < -limit || dx > limit || dy < -limit || dy > limit) return 0;
 		inputs[i] = { dx, dy };
 	}
 	return (int)count;
