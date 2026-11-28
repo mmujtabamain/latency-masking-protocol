@@ -1,0 +1,139 @@
+name: Verify released executables
+
+on:
+  push:
+    branches: [main, staging]
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+    paths:
+      - '.github/workflows/verify-release.yml'
+      - 'tools/smoke_release.py'
+      - 'tools/winshot/winshot-linux.sh'
+      - 'tools/winshot/winshot-windows.ps1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    name: Wait for release downloads
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Find published packages
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            tag=$GITHUB_REF_NAME
+          else
+            tag=$(sed -nE 's/^[[:space:]]*"version":[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*$/v\1/p' project.json)
+          fi
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          for attempt in {1..150}; do
+            if assets=$(gh release view "$tag" --json isDraft,assets --jq 'select(.isDraft == false) | .assets[].name' 2>/dev/null) &&
+              grep -Fxq "latency-masking-protocol-$tag-linux-x86_64.tar.gz" <<< "$assets" &&
+              grep -Fxq "latency-masking-protocol-$tag-macos-aarch64.tar.gz" <<< "$assets" &&
+              grep -Fxq "latency-masking-protocol-$tag-windows-x86_64.zip" <<< "$assets"; then
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Waiting for the three $tag archives (attempt $attempt)."
+            sleep 20
+          done
+          echo "::error::The three release archives for $tag did not become available."
+          exit 1
+
+  smoke:
+    name: Smoke test ${{ matrix.platform }}
+    needs: release
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+            extension: tar.gz
+          - runner: macos-15
+            platform: macos-aarch64
+            extension: tar.gz
+          - runner: windows-2025
+            platform: windows-x86_64
+            extension: zip
+    defaults:
+      run:
+        shell: bash
+    env:
+      BUNDLE: latency-masking-protocol-${{ needs.release.outputs.tag }}-${{ matrix.platform }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download and extract published archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+          ARCHIVE_EXTENSION: ${{ matrix.extension }}
+        run: |
+          archive="$BUNDLE.$ARCHIVE_EXTENSION"
+          gh release download "$RELEASE_TAG" --pattern "$archive"
+          mkdir -p extracted
+          if [[ $ARCHIVE_EXTENSION == zip ]]; then
+            python -m zipfile -e "$archive" extracted
+          else
+            tar -xzf "$archive" -C extracted
+          fi
+
+      - name: Install Linux display and runtime libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            imagemagick mesa-vulkan-drivers openbox xauth xdotool xvfb \
+            libasound2t64 libfontconfig1 libssl3t64 libstdc++6 libvulkan1 \
+            libwayland-client0 libx11-xcb1 libxkbcommon-x11-0 libzstd1
+
+      - name: Run the Linux packages and capture windows
+        if: runner.os == 'Linux'
+        run: |
+          unset WAYLAND_DISPLAY
+          drivers=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          test -f "${drivers[0]}"
+          export VK_DRIVER_FILES="${drivers[0]}"
+          xvfb-run -a -s '-screen 0 1600x1000x24' bash -e -c '
+            openbox &
+            manager=$!
+            trap "kill $manager 2>/dev/null || true" EXIT
+            python "$@"
+          ' bash tools/smoke_release.py "extracted/$BUNDLE" verification --gui
+
+      - name: Run the Windows packages and capture windows
+        if: runner.os == 'Windows'
+        run: python tools/smoke_release.py "extracted/$BUNDLE" verification --gui
+
+      - name: Run the macOS package
+        if: runner.os == 'macOS'
+        run: python3 tools/smoke_release.py "extracted/$BUNDLE" verification
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-${{ matrix.platform }}
+          path: verification/
+          if-no-files-found: warn

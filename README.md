@@ -247,6 +247,11 @@ The **Release executables** workflow publishes the GitHub release after all
 three platforms build and pass the tests. A manual run builds and uploads
 archives to the workflow run for verification.
 
+The **Verify released executables** workflow downloads the published packages,
+tests the headless server on all three platforms, and runs the GUI client and
+server together on Linux and Windows. Its verification artifacts contain the
+two window screenshots for each GUI platform and the process logs.
+
 GitHub Actions validates this project on macOS and Linux. Import
 `.github/rulesets/protect-main.json` in GitHub Settings → Rules → Rulesets
 to require the `Required validation` check before merging into `main`.
