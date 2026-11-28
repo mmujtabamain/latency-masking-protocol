@@ -53,6 +53,12 @@ fn Element Element.on_submit(Element self, SubmitCallback callback)
 	return self;
 }
 
+fn Element Element.on_focus_changed(Element self, FocusChangedCallback callback)
+{
+	protocol::op_callback(self, abi::OP_INPUT_ON_FOCUS_CHANGED, runtime::register_focus_changed(callback));
+	return self;
+}
+
 fn int set_input_value(String key, String value)
 {
 	return runtime::dispatch_input_command(key, abi::COMMAND_INPUT_SET_VALUE, value);

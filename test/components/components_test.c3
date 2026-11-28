@@ -8,6 +8,8 @@ import gpui::runtime;
 int g_changes;
 String g_last_change;
 int g_clicks;
+int g_focus_events;
+bool g_input_focused;
 
 fn void record_change(String value)
 {
@@ -22,6 +24,12 @@ fn void record_click()
 
 fn void record_key(KeyEvent event)
 {
+}
+
+fn void record_focus(bool focused)
+{
+	g_focus_events++;
+	g_input_focused = focused;
 }
 
 fn ulong find_op(abi::RenderArena* arena, ushort code)
@@ -74,6 +82,32 @@ fn void input_encodes_resource_and_change() @test
 	runtime::callbacks_commit();
 	assert(runtime::callbacks_dispatch_control(token, &event) == 0);
 	assert(g_changes == 1);
+}
+
+fn void input_focus_changes_dispatch() @test
+{
+	defer protocol::dispose();
+	defer runtime::callbacks_dispose();
+
+	protocol::begin();
+	runtime::callbacks_begin();
+	Element input = gpui::input("delay").on_focus_changed(&record_focus);
+	abi::RenderArena arena;
+	ulong revision;
+	protocol::finalize(&arena, &revision);
+
+	abi::GpuiDotnetApiV3* api = abi::load_host_default();
+	assert(api && api.validate_render(&arena, input.id) == 0);
+	ulong token = find_op(&arena, abi::OP_INPUT_ON_FOCUS_CHANGED);
+	assert(token != 0);
+	runtime::callbacks_commit();
+
+	abi::NativeControlEvent event = { .kind = abi::EVENT_INPUT_FOCUS_CHANGED, .flags = 1 };
+	assert(runtime::callbacks_dispatch_control(token, &event) == 0);
+	assert(g_focus_events == 1 && g_input_focused);
+	event.flags = 0;
+	assert(runtime::callbacks_dispatch_control(token, &event) == 0);
+	assert(g_focus_events == 2 && !g_input_focused);
 }
 
 fn void scroll_encodes_axis_and_gutter() @test
