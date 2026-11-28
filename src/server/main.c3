@@ -19,7 +19,27 @@ tcp::TcpServerSocket g_listener;
 
 const int VIEW_WIDTH = 720;
 const int VIEW_HEIGHT = 730;
-const int HEADER_HEIGHT = 42;
+const int CONTROLS_HEIGHT = 132;
+// Both directions together must fit inside the connection and player timeouts.
+const int MAX_DELAY_MS = 2000;
+
+struct DelaySettings
+{
+	int to_server_ms;
+	int to_client_ms;
+}
+
+struct DelayField
+{
+	char[16] value;
+	int length;
+}
+
+Mutex g_delay_mutex;
+DelaySettings g_delays;
+DelayField g_to_server = { .value[0] = '0', .length = 1 };
+DelayField g_to_client = { .value[0] = '0', .length = 1 };
+bool g_invalid_delays;
 
 struct ConnectionArg
 {
@@ -58,41 +78,64 @@ fn bool parse_args(String[] args)
 	return true;
 }
 
-fn void handle_request(tcp::TcpSocket* socket, http::Request* request)
+fn DelaySettings delay_settings()
 {
-	WorldState state;
-	DString body = { };
+	g_delay_mutex.lock()!!;
+	defer g_delay_mutex.unlock();
+	return g_delays;
+}
 
-	if (request.method == "POST" && request.path == "/join")
+fn void handle_world_request(tcp::TcpSocket* socket, http::Request* request)
+{
+	DelaySettings delays = delay_settings();
+	if (delays.to_server_ms > 0) (void)thread::sleep_ms(delays.to_server_ms);
+
+	WorldState state;
+	DString snapshot = { };
+	int status = 200;
+	String body;
+	if (request.path == "/join")
 	{
-		int id = world_join(&state);
-		if (id == 0)
+		if (world_join(&state) == 0)
 		{
-			(void)http::respond(socket, 503, "server full\n");
-			return;
+			status = 503;
+			body = "server full\n";
 		}
-		shared::wire_encode_state(&state, &body);
-		(void)http::respond(socket, 200, body.str_view());
 	}
-	else if (request.method == "POST" && request.path == "/input")
+	else
 	{
 		int id;
 		int dx;
 		int dy;
 		if (!shared::wire_decode_input(request.body, &id, &dx, &dy))
 		{
-			(void)http::respond(socket, 400, "bad input\n");
-			return;
+			status = 400;
+			body = "bad input\n";
 		}
-		if (!world_input(id, dx, dy, &state))
+		else if (!world_input(id, dx, dy, &state))
 		{
-			(void)http::respond(socket, 404, "unknown client\n");
-			return;
+			status = 404;
+			body = "unknown client\n";
 		}
-		shared::wire_encode_state(&state, &body);
-		(void)http::respond(socket, 200, body.str_view());
 	}
-	else if (request.method == "POST" && request.path == "/leave")
+	if (status == 200)
+	{
+		shared::wire_encode_state(&state, &snapshot);
+		body = snapshot.str_view();
+		if (!g_headless) (void)gpui::notify();
+	}
+	if (delays.to_client_ms > 0) (void)thread::sleep_ms(delays.to_client_ms);
+	(void)http::respond(socket, status, body);
+}
+
+fn void handle_request(tcp::TcpSocket* socket, http::Request* request)
+{
+	if (request.method == "POST" && (request.path == "/join" || request.path == "/input"))
+	{
+		handle_world_request(socket, request);
+		return;
+	}
+	if (request.method == "POST" && request.path == "/leave")
 	{
 		int id = request.body.trim().to_int() ?? 0;
 		if (id > 0) world_leave(id);
@@ -100,6 +143,8 @@ fn void handle_request(tcp::TcpSocket* socket, http::Request* request)
 	}
 	else if (request.method == "GET" && request.path == "/state")
 	{
+		WorldState state;
+		DString body = { };
 		world_snapshot(&state);
 		shared::wire_encode_state(&state, &body);
 		(void)http::respond(socket, 200, body.str_view());
@@ -129,7 +174,10 @@ fn int connection_thread(void* argument)
 		{
 			http::Request request;
 			if (!http::read_request(&socket, buffer[..], &request)) break;
-			handle_request(&socket, &request);
+			@pool()
+			{
+				handle_request(&socket, &request);
+			};
 		}
 		(void)socket.close();
 	};
@@ -173,6 +221,79 @@ fn int accept_loop(void* argument)
 	return 0;
 }
 
+fn void update_delay_field(DelayField* field, String value)
+{
+	field.length = 0;
+	if (value.len > field.value.len) return;
+	field.length = (int)value.len;
+	if (field.length > 0) mem::copy(&field.value, value.ptr, field.length);
+}
+
+fn void to_server_changed(String value)
+{
+	update_delay_field(&g_to_server, value);
+}
+
+fn void to_client_changed(String value)
+{
+	update_delay_field(&g_to_client, value);
+}
+
+fn int parse_delay_ms(DelayField* field)
+{
+	String value = ((String)field.value[:field.length]).trim();
+	for (sz i = 0; i < value.len; i++)
+	{
+		if (value[i] < '0' || value[i] > '9') return -1;
+	}
+	int delay = value.to_int() ?? -1;
+	return delay <= MAX_DELAY_MS ? delay : -1;
+}
+
+fn void apply_delays()
+{
+	int to_server = parse_delay_ms(&g_to_server);
+	int to_client = parse_delay_ms(&g_to_client);
+	g_invalid_delays = to_server < 0 || to_client < 0;
+	if (!g_invalid_delays)
+	{
+		g_delay_mutex.lock()!!;
+		g_delays = { to_server, to_client };
+		g_delay_mutex.unlock();
+	}
+	(void)gpui::notify();
+}
+
+fn void submit_delays(String value)
+{
+	apply_delays();
+}
+
+fn gpui::Element render_controls(int player_count)
+{
+	DelaySettings delays = delay_settings();
+	gpui::Element status = g_invalid_delays
+		? gpui::textf("Enter a whole number from 0 to %d ms in each field.", MAX_DELAY_MS).text_color(0xFCA5A5FF)
+		: gpui::textf("Applied delays  ·  To server %d ms  ·  To client %d ms", delays.to_server_ms, delays.to_client_ms)
+			.text_color(0xA1A1AAFF);
+	return gpui::div().width_full().height(CONTROLS_HEIGHT).flex_none().flex().flex_col().gap(8)
+		.padding_x(16).padding_y(10).bg(0x18181BFF)
+		.child(gpui::textf("Server %s:%d  ·  %d connected", g_bind, g_port, player_count)
+			.text_size(14).text_color(0xF4F4F5FF))
+		.child(gpui::div().flex().items_end().gap(10)
+			.child(gpui::div().flex_1().flex().flex_col().gap(4)
+				.child(gpui::text("Client → server (ms)").text_size(12).text_color(0xD4D4D8FF))
+				.child(gpui::input("to-server-delay").value((String)g_to_server.value[:g_to_server.length])
+					.on_change(&to_server_changed).on_submit(&submit_delays)))
+			.child(gpui::div().flex_1().flex().flex_col().gap(4)
+				.child(gpui::text("Server → client (ms)").text_size(12).text_color(0xD4D4D8FF))
+				.child(gpui::input("to-client-delay").value((String)g_to_client.value[:g_to_client.length])
+					.on_change(&to_client_changed).on_submit(&submit_delays)))
+			.child(gpui::button("Apply delays").flex_none().padding_x(14).height(34).rounded(6)
+				.bg(0xE4E4E7FF).text_color(0x18181BFF).on_click(&apply_delays)))
+		.child(status.text_size(12));
+}
+
 fn gpui::Element render()
 {
 	WorldState state;
@@ -180,7 +301,7 @@ fn gpui::Element render()
 	float width = VIEW_WIDTH;
 	float height = VIEW_HEIGHT;
 	gpui::viewport_size(&width, &height);
-	float size = math::max(0.0f, math::min(width, height - HEADER_HEIGHT) - 24);
+	float size = math::max(0.0f, math::min(width, height - CONTROLS_HEIGHT) - 24);
 	float scale = size / shared::WORLD_WIDTH;
 	gpui::Element map = gpui::div().relative().size(size, size).flex_none().overflow_hidden();
 	if (size > 0)
@@ -192,9 +313,7 @@ fn gpui::Element render()
 		}
 	}
 	return gpui::div().size_full().flex().flex_col().overflow_hidden().bg(0x0B0B0DFF)
-		.child(gpui::div().height(HEADER_HEIGHT).flex_none().flex().items_center().padding_x(16).bg(0x18181BFF)
-			.child(gpui::textf("Server %s:%d  ·  %d connected", g_bind, g_port, state.count)
-				.text_size(14).text_color(0xF4F4F5FF)))
+		.child(render_controls(state.count))
 		.child(gpui::div().width_full().flex_1().center().child(map));
 }
 
@@ -219,6 +338,7 @@ fn void main(String[] args)
 	}
 
 	world_init();
+	g_delay_mutex.init()!!;
 
 	tcp::TcpServerSocket? listener = tcp::listen(g_bind, g_port, 128, net::SocketOption.REUSEADDR);
 	if (catch err = listener)

@@ -72,6 +72,12 @@ Clients are removed after five seconds without a request.
 - Edge markers show the direction and ID of players outside the view.
 - Close the window to leave.
 
+In the server window, set **Client → server** and **Server → client** to
+whole numbers from 0 to 2000 ms and select **Apply delays**. The first delay
+holds the request before the server applies it. The second holds the reply
+before the client receives it. Both controls apply to joins and movement
+requests, and both start at zero.
+
 ## HTTP API
 
 The server speaks a minimal HTTP/1.1 keep-alive protocol with
