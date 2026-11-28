@@ -130,6 +130,40 @@ fn void set_node_data(Element element, String text)
 	record.data_length = (uint)text.len;
 }
 
+fn String node_data(Element element)
+{
+	if (!valid(element)) return "";
+	abi::NodeRecord* record = &g_nodes[element.id];
+	if (record.data_length == 0) return "";
+	char* start = g_utf8 + record.data_offset;
+	return (String)start[:record.data_length];
+}
+
+fn void copy_bytes(char* buffer, int* cursor, String value)
+{
+	int position = *cursor;
+	if (value.len > 0) mem::copy(buffer + position, value.ptr, value.len);
+	position += (int)value.len;
+	*cursor = position;
+}
+
+fn void set_node_data_parts(Element element, String first, String second, String third)
+{
+	if (!valid(element)) return;
+	int total    = (int)(first.len + second.len + third.len + 2);
+	char* buffer = (char*)mem::malloc(total);
+	int cursor   = 0;
+	copy_bytes(buffer, &cursor, first);
+	buffer[cursor] = 0;
+	cursor += 1;
+	copy_bytes(buffer, &cursor, second);
+	buffer[cursor] = 0;
+	cursor += 1;
+	copy_bytes(buffer, &cursor, third);
+	set_node_data(element, (String)buffer[:total]);
+	mem::free(buffer);
+}
+
 fn void op(Element element, ushort code, ushort value_kind, ulong a, ulong b)
 {
 	if (!valid(element)) return;
