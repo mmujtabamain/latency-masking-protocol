@@ -17,9 +17,9 @@ enum UiState
 	ERROR,
 }
 
-const uint HELD_UP = 1;
-const uint HELD_DOWN = 2;
-const uint HELD_LEFT = 4;
+const uint HELD_UP    = 1;
+const uint HELD_DOWN  = 2;
+const uint HELD_LEFT  = 4;
 const uint HELD_RIGHT = 8;
 
 struct ClientState
@@ -32,8 +32,14 @@ struct ClientState
 	int error_length;
 }
 
+struct WorkerArg
+{
+	uint attempt;
+}
+
 Mutex g_state_mutex;
 ClientState g_client;
+uint g_attempt;
 uint g_held;
 bool g_stop;
 bool g_focus_pending;
@@ -70,9 +76,14 @@ fn bool key_matches(String key, String name)
 	return true;
 }
 
-fn void set_error(String message)
+fn void set_error(String message, uint attempt)
 {
 	g_state_mutex.lock()!!;
+	if (g_attempt != attempt)
+	{
+		g_state_mutex.unlock();
+		return;
+	}
 	g_client.state = UiState.ERROR;
 	g_client.error_length = (int)message.len;
 	if (g_client.error_length > 255) g_client.error_length = 255;
@@ -81,9 +92,14 @@ fn void set_error(String message)
 	(void)gpui::notify();
 }
 
-fn void set_world(WorldState* world)
+fn void set_world(WorldState* world, uint attempt)
 {
 	g_state_mutex.lock()!!;
+	if (g_attempt != attempt)
+	{
+		g_state_mutex.unlock();
+		return;
+	}
 	g_client.state = UiState.CONNECTED;
 	g_client.self_id = world.self_id;
 	g_client.count = world.count;
@@ -92,13 +108,24 @@ fn void set_world(WorldState* world)
 	(void)gpui::notify();
 }
 
-fn void set_connecting()
+fn void set_connecting(uint attempt)
 {
 	g_state_mutex.lock()!!;
-	g_client.state = UiState.CONNECTING;
-	g_client.error_length = 0;
+	if (g_attempt == attempt)
+	{
+		g_client.state = UiState.CONNECTING;
+		g_client.error_length = 0;
+	}
 	g_state_mutex.unlock();
 	(void)gpui::notify();
+}
+
+fn bool attempt_is_current(uint attempt)
+{
+	g_state_mutex.lock()!!;
+	bool current = g_attempt == attempt;
+	g_state_mutex.unlock();
+	return current;
 }
 
 fn void host_changed(String value)
@@ -122,17 +149,29 @@ fn void connect_clicked()
 	g_connect_port = ((String)g_port[:g_port_length]).to_int() ?? 0;
 	if (g_connect_host_length == 0 || g_connect_port <= 0 || g_connect_port > 65535)
 	{
-		set_error("Enter a valid host and port.");
+		g_state_mutex.lock()!!;
+		g_attempt++;
+		uint attempt = g_attempt;
+		g_state_mutex.unlock();
+		set_error("Enter a valid host and port.", attempt);
 		return;
 	}
 
 	g_stop = false;
-	set_connecting();
+	g_state_mutex.lock()!!;
+	g_attempt++;
+	g_held = 0;
+	uint attempt = g_attempt;
+	g_state_mutex.unlock();
+	set_connecting(attempt);
 
+	WorkerArg* arg = (WorkerArg*)mem::malloc(WorkerArg::size);
+	arg.attempt = attempt;
 	Thread worker;
-	if (catch err = worker.create(&network_thread, null))
+	if (catch err = worker.create(&network_thread, arg))
 	{
-		set_error("Could not start the network thread.");
+		mem::free(arg);
+		set_error("Could not start the network thread.", attempt);
 		return;
 	}
 	(void)worker.detach();
@@ -179,6 +218,10 @@ fn int network_thread(void* argument)
 {
 	@pool_init(mem, 1 << 16)
 	{
+		WorkerArg* worker_arg = (WorkerArg*)argument;
+		uint attempt          = worker_arg.attempt;
+		mem::free(worker_arg);
+
 		tcp::TcpSocket? connected = tcp::connect(
 			(String)g_connect_host[:g_connect_host_length],
 			g_connect_port,
@@ -186,7 +229,7 @@ fn int network_thread(void* argument)
 		);
 		if (catch err = connected)
 		{
-			set_error("Could not connect to the server.");
+			set_error("Could not connect to the server.", attempt);
 			return 0;
 		}
 		tcp::TcpSocket socket = connected;
@@ -195,7 +238,7 @@ fn int network_thread(void* argument)
 		http::Response response;
 		if (!http::request(&socket, "POST", "/join", "", buffer[..], &response) || response.status != 200)
 		{
-			set_error("The server rejected the join request.");
+			set_error("The server rejected the join request.", attempt);
 			(void)socket.close();
 			return 0;
 		}
@@ -203,15 +246,15 @@ fn int network_thread(void* argument)
 		WorldState world;
 		if (!shared::wire_decode_state(response.body, &world) || world.self_id == 0)
 		{
-			set_error("The server returned an invalid world.");
+			set_error("The server returned an invalid world.", attempt);
 			(void)socket.close();
 			return 0;
 		}
 
 		int self_id = world.self_id;
-		set_world(&world);
+		set_world(&world, attempt);
 
-		while (!g_stop)
+		while (!g_stop && attempt_is_current(attempt))
 		{
 			int dx;
 			int dy;
@@ -219,27 +262,27 @@ fn int network_thread(void* argument)
 			String body = shared::wire_encode_input(self_id, dx, dy);
 			if (!http::request(&socket, "POST", "/input", body, buffer[..], &response))
 			{
-				set_error("Connection to the server was lost.");
+				set_error("Connection to the server was lost.", attempt);
 				break;
 			}
 			if (response.status != 200 || !shared::wire_decode_state(response.body, &world))
 			{
-				set_error("The server returned an invalid world.");
+				set_error("The server returned an invalid world.", attempt);
 				break;
 			}
-			set_world(&world);
+			set_world(&world, attempt);
 			(void)thread::sleep_ms(33);
 		}
 
 		(void)socket.close();
-		if (!g_stop) set_error("Connection to the server was lost.");
+		if (!g_stop) set_error("Connection to the server was lost.", attempt);
 	};
 	return 0;
 }
 
 fn gpui::Element render_form(UiState state, String error)
 {
-	gpui::Element status = gpui::div();
+	gpui::Element status;
 	if (state == UiState.ERROR && error.len > 0)
 	{
 		status = gpui::text(error).text_size(13).text_color(0xFCA5A5FF);
@@ -258,17 +301,16 @@ fn gpui::Element render_form(UiState state, String error)
 	button = button.padding(12).rounded(8).bg(0x3B82F6FF).text_color(0xFFFFFFFF);
 
 	return gpui::div().size_full().flex().items_center().justify_center().bg(0x0B0B0FFF)
-		.child(
-			gpui::div().width(380).flex().flex_col().gap(10).padding(24).rounded(14).bg(0x18181BFF)
-				.border(1).border_color(0x3F3F46FF)
-				.child(gpui::text("Connect to server").text_size(24).text_color(0xFFFFFFFF))
-				.child(gpui::text("Host").text_size(13).text_color(0xD4D4D8FF))
-				.child(gpui::input("host").value((String)g_host[:g_host_length]).on_change(&host_changed))
-				.child(gpui::text("Port").text_size(13).text_color(0xD4D4D8FF))
-				.child(gpui::input("port").value((String)g_port[:g_port_length]).on_change(&port_changed).on_submit(&connect_submitted))
-				.child(button)
-				.child(status)
-		);
+		.child(gpui::div().width(380).flex().flex_col().gap(10).padding(24).rounded(14).bg(0x18181BFF).border(1)
+			.border_color(0x3F3F46FF)
+			.child(gpui::text("Connect to server").text_size(24).text_color(0xFFFFFFFF))
+			.child(gpui::text("Host").text_size(13).text_color(0xD4D4D8FF))
+			.child(gpui::input("host").value((String)g_host[:g_host_length]).on_change(&host_changed))
+			.child(gpui::text("Port").text_size(13).text_color(0xD4D4D8FF))
+			.child(gpui::input("port").value((String)g_port[:g_port_length]).on_change(&port_changed)
+				.on_submit(&connect_submitted))
+			.child(button)
+			.child(status));
 }
 
 fn gpui::Element render_world(WorldState* world)
@@ -286,14 +328,10 @@ fn gpui::Element render_world(WorldState* world)
 	for (int i = 0; i < world.count; i++)
 	{
 		BoxState* box = &world.boxes[i];
-		bool own = box.id == world.self_id;
-		float left = (float)(box.x - shared::BOX_SIZE / 2);
-		float top = (float)(box.y - shared::BOX_SIZE / 2);
-		gpui::Element element = gpui::div()
-			.absolute()
-			.left(left)
-			.top(top)
-			.size(shared::BOX_SIZE, shared::BOX_SIZE)
+		bool own      = box.id == world.self_id;
+		float left    = (float)(box.x - shared::BOX_SIZE / 2);
+		float top     = (float)(box.y - shared::BOX_SIZE / 2);
+		gpui::Element element = gpui::div().absolute().left(left).top(top).size(shared::BOX_SIZE, shared::BOX_SIZE)
 			.rounded(9)
 			.bg(box.color)
 			.flex()
@@ -304,10 +342,7 @@ fn gpui::Element render_world(WorldState* world)
 		children[count++] = element;
 	}
 
-	gpui::Element world_view = gpui::div()
-		.size_full()
-		.focus_target("world")
-		.focus_tab_stop(false)
+	gpui::Element world_view = gpui::div().size_full().focus_target("world").focus_tab_stop(false)
 		.on_key_down(&key_down)
 		.on_key_up(&key_up)
 		.children(children[:count]);
@@ -344,12 +379,30 @@ fn void main(String[] args)
 	g_state_mutex.init()!!;
 	g_client.state = UiState.DISCONNECTED;
 
-	String host = shared::DEFAULT_HOST;
-	String port = string::tformat("%d", shared::DEFAULT_PORT);
-	if (args.len > 1) host = args[1];
-	if (args.len > 2) port = args[2];
+	String host       = shared::DEFAULT_HOST;
+	String port       = string::tformat("%d", shared::DEFAULT_PORT);
+	bool auto_connect = false;
+	int positional    = 0;
+	for (int i = 1; i < (int)args.len; i++)
+	{
+		if (args[i] == "--connect")
+		{
+			auto_connect = true;
+			continue;
+		}
+		if (positional == 0)
+		{
+			host = args[i];
+		}
+		else if (positional == 1)
+		{
+			port = args[i];
+		}
+		positional++;
+	}
 	copy_buffer(g_host[..], &g_host_length, host);
 	copy_buffer(g_port[..], &g_port_length, port);
+	if (auto_connect) connect_clicked();
 
 	(void)gpui::run(
 		{
