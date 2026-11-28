@@ -2,8 +2,7 @@ name: Release executables
 
 on:
   push:
-    tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -11,21 +10,57 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  cancel-in-progress: false
 
 jobs:
+  version:
+    name: Check the main release tag
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Match the project version to the main commit
+        id: version
+        run: |
+          tag=$(sed -nE 's/^[[:space:]]*"version":[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*$/v\1/p' project.json)
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ $(git rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null) == "$GITHUB_SHA" ]]; then
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          elif [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            echo "::error::Tag $tag must point to the selected main commit."
+            exit 1
+          else
+            echo "No release tag points to this main commit."
+          fi
+
   build:
+    needs: version
+    if: needs.version.outputs.tag != ''
     uses: ./.github/workflows/build-release.yml
 
   publish:
     name: Publish GitHub release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build
+    if: github.ref == 'refs/heads/main'
+    needs: [version, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
 
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck the release tag
+        env:
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          test "$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -36,7 +71,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
         run: |
           assets=(
             "release-assets/latency-masking-protocol-$RELEASE_TAG-linux-x86_64.tar.gz"
@@ -60,3 +95,7 @@ jobs:
             gh release create "$RELEASE_TAG" "${assets[@]}" \
               --verify-tag --title "$RELEASE_TAG" --generate-notes
           fi
+
+  verify:
+    needs: publish
+    uses: ./.github/workflows/verify-release.yml

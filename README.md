@@ -235,17 +235,17 @@ those directories. Source files and `.git` remain intact. Use
 
 ## Git
 
-Push a version tag from the commit you want to release once it includes the
-release workflow. The tag must match the version in `project.json`.
+Releases are built from `main`. From the main commit you want to release,
+create a tag that matches the version in `project.json`.
 
 ```sh
 git tag -a v0.1.0 -m "Release v0.1.0"
-git push origin v0.1.0
+git push --atomic origin main v0.1.0
 ```
 
-The **Release executables** workflow publishes the GitHub release after all
-three platforms build and pass the tests. A manual run builds and uploads
-archives to the workflow run for verification.
+If the commit is already on GitHub, push the tag and run **Release executables**
+on `main` from the Actions tab. The workflow publishes the GitHub release
+after all three platforms build and pass the tests.
 
 On `staging`, changes to release tooling run **Test release packages on
 staging**. Its artifacts include the built archives, logs, and Linux and
