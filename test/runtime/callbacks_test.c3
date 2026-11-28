@@ -71,3 +71,24 @@ fn void change_events_dispatch_utf8_values() @test
 	assert(g_last_value[1] == (char)0xC3);
 	assert(g_last_value[2] == (char)0xA9);
 }
+ulong g_payload;
+int g_payload_count;
+
+fn void record_payload(ulong payload)
+{
+	g_payload = payload;
+	g_payload_count++;
+}
+
+fn void payload_callbacks_dispatch() @test
+{
+	defer runtime::callbacks_dispose();
+
+	runtime::callbacks_begin();
+	ulong token = runtime::register_click_payload(&record_payload, 4242);
+	runtime::callbacks_commit();
+
+	assert(runtime::callbacks_dispatch_click(token) == 0);
+	assert(g_payload_count == 1);
+	assert(g_payload == 4242);
+}

@@ -6,9 +6,8 @@ fn bool is_click_component(ushort component)
 		|| component == abi::COMPONENT_RADIO;
 }
 
-fn Element Element.on_click(Element self, ClickCallback callback)
+fn Element emit_click(Element self, ulong id)
 {
-	ulong id         = runtime::register_click(callback);
 	ushort component = protocol::component(self);
 	if (is_click_component(component))
 	{
@@ -22,6 +21,16 @@ fn Element Element.on_click(Element self, ClickCallback callback)
 		protocol::op_callback(self, abi::OP_ON_MOUSE_DOWN, id);
 	}
 	return self;
+}
+
+fn Element Element.on_click(Element self, ClickCallback callback)
+{
+	return emit_click(self, runtime::register_click(callback));
+}
+
+fn Element Element.on_click_payload(Element self, ClickPayloadCallback callback, ulong payload)
+{
+	return emit_click(self, runtime::register_click_payload(callback, payload));
 }
 
 fn Element Element.on_mouse_down(Element self, ClickCallback callback)

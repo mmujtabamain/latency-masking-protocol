@@ -4,12 +4,14 @@ import gpui::abi;
 import std::core::mem;
 
 alias ClickCallback = fn void();
+alias ClickPayloadCallback = fn void(ulong payload);
 alias ChangeCallback = fn void(String value);
 alias SubmitCallback = fn void(String value);
 
 enum CallbackKind : ushort
 {
 	CLICK,
+	CLICK_PAYLOAD,
 	CHANGE,
 	SUBMIT,
 }
@@ -17,6 +19,7 @@ enum CallbackKind : ushort
 union CallbackFn
 {
 	ClickCallback click;
+	ClickPayloadCallback click_payload;
 	ChangeCallback change;
 	SubmitCallback submit;
 }
@@ -26,6 +29,7 @@ struct CallbackEntry
 	ulong id;
 	CallbackKind kind;
 	CallbackFn callback;
+	ulong payload;
 }
 
 CallbackEntry* g_pending;
@@ -73,11 +77,11 @@ fn void ensure_callbacks(int needed)
 	g_pending_capacity = capacity;
 }
 
-fn ulong register_callback(CallbackKind kind, CallbackFn callback)
+fn ulong register_callback(CallbackKind kind, CallbackFn callback, ulong payload = 0)
 {
 	ensure_callbacks(g_pending_length + 1);
 	ulong id = g_next_callback_id++;
-	g_pending[g_pending_length] = { .id = id, .kind = kind, .callback = callback };
+	g_pending[g_pending_length] = { .id = id, .kind = kind, .callback = callback, .payload = payload };
 	g_pending_length++;
 	return id;
 }
@@ -85,6 +89,11 @@ fn ulong register_callback(CallbackKind kind, CallbackFn callback)
 fn ulong register_click(ClickCallback callback)
 {
 	return register_callback(CallbackKind.CLICK, { .click = callback });
+}
+
+fn ulong register_click_payload(ClickPayloadCallback callback, ulong payload)
+{
+	return register_callback(CallbackKind.CLICK_PAYLOAD, { .click_payload = callback }, payload);
 }
 
 fn ulong register_change(ChangeCallback callback)
@@ -116,8 +125,14 @@ fn int callbacks_dispatch_click(ulong token)
 	int index = find_live(token);
 	if (index < 0) return 0;
 	CallbackEntry* entry = &g_live[index];
-	if (entry.kind != CallbackKind.CLICK) return 0;
-	entry.callback.click();
+	switch (entry.kind)
+	{
+		case CallbackKind.CLICK:
+			entry.callback.click();
+		case CallbackKind.CLICK_PAYLOAD:
+			entry.callback.click_payload(entry.payload);
+		default:
+	}
 	return 0;
 }
 
