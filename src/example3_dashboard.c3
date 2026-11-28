@@ -13,7 +13,8 @@ fn gpui::Element card(String title, String description)
 		.children(
 			{
 				gpui::text(title)
-			.text_size(20), gpui::text(description).text_size(14).text_color(0xA1A1AAFF), });
+			.text_size(20)
+			.text_color(0xFFFFFFFF), gpui::text(description).text_size(14).text_color(0xA1A1AAFF), });
 }
 
 fn gpui::Element render()
