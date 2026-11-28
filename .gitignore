@@ -37,3 +37,14 @@
 
 # local scratch
 /.tmp/
+
+# gpui
+/vendor/
+
+# native host artifacts
+/native/prebuilt/
+
+# python tooling
+__pycache__/
+*.py[cod]
+.venv/
