@@ -1,0 +1,14 @@
+diff --git a/crates/gpui-dotnet/src/materializer.rs b/crates/gpui-dotnet/src/materializer.rs
+index a0a4af8..3449f49 100644
+--- a/crates/gpui-dotnet/src/materializer.rs
++++ b/crates/gpui-dotnet/src/materializer.rs
+@@ -306,6 +306,9 @@ impl ManagedView {
+         }
+ 
+         let bindings = key_mouse_bindings(node, snapshot);
++        // Plain divs need a stable element id before key/mouse observers are
++        // attached; otherwise GPUI has no hitbox to route the event through.
++        let element = element.id(interactive_element_id(node_id, node, snapshot));
+         let element = attach_key_mouse(element, &bindings, cx);
+         if let Some(key) = crate::resources::focus_target_key(snapshot, node) {
+             let tab_stop = last_op(snapshot, node, crate::semantic::OP_FOCUS_TAB_STOP)

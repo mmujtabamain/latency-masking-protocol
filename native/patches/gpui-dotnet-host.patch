@@ -23,7 +23,7 @@ index 29caeba..6d7cd25 100644
  
  [target.'cfg(target_os = "windows")'.dependencies]
 diff --git a/crates/gpui-dotnet/src/app_host.rs b/crates/gpui-dotnet/src/app_host.rs
-index 916e856..14fc1de 100644
+index 916e856..8c01010 100644
 --- a/crates/gpui-dotnet/src/app_host.rs
 +++ b/crates/gpui-dotnet/src/app_host.rs
 @@ -698,6 +698,7 @@ impl Render for ManagedView {
@@ -56,3 +56,11 @@ index 916e856..14fc1de 100644
              crate::input::init(cx);
              let windows: ManagedWindows = Rc::new(RefCell::new(HashMap::new()));
              let initial_theme = NativeTheme::default();
+@@ -1027,6 +1036,7 @@ fn apply_application_command(
+             );
+             match result {
+                 Ok(()) => {
++                    cx.activate(true);
+                     let status = unsafe {
+                         callbacks
+                             .window_opened

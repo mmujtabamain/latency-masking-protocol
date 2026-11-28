@@ -6,7 +6,6 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 host_repo="$root/vendor/gpui-dotnet"
 host_commit=d27731929f559a2524e8cd8dad7b0a98ad983641
 host_manifest=crates/gpui-dotnet/hosts/default/Cargo.toml
-patch="$root/native/patches/gpui-dotnet-font.patch"
 built_library="$host_repo/crates/gpui-dotnet/target/release/libgpui_dotnet.dylib"
 destination="$root/native/prebuilt/macos-aarch64/libgpui_dotnet.dylib"
 
@@ -17,14 +16,16 @@ if [ ! -d "$host_repo/.git" ]; then
     git -C "$host_repo" submodule update --init --recursive
 fi
 
-if git -C "$host_repo" apply --reverse --check "$patch" 2>/dev/null; then
-    :
-elif git -C "$host_repo" apply --check "$patch"; then
-    git -C "$host_repo" apply "$patch"
-else
-    echo "error: could not apply $patch; expected $host_commit without local changes" >&2
-    exit 1
-fi
+for patch in "$root"/native/patches/*.patch; do
+    if git -C "$host_repo" apply --reverse --check "$patch" 2>/dev/null; then
+        :
+    elif git -C "$host_repo" apply --check "$patch"; then
+        git -C "$host_repo" apply "$patch"
+    else
+        echo "error: could not apply $patch; expected $host_commit without local changes" >&2
+        exit 1
+    fi
+done
 
 cd "$host_repo"
 sh eng/build-native.sh "$host_manifest" release
