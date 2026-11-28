@@ -18,6 +18,10 @@ case "$host_os:$host_arch" in
         platform=linux-x86_64
         library=libgpui_dotnet.so
         ;;
+    MINGW*:x86_64|MSYS*:x86_64)
+        platform=windows-x86_64
+        library=gpui_dotnet.dll
+        ;;
     *)
         echo "error: unsupported GPUI host platform: $host_os $host_arch" >&2
         exit 1
@@ -46,7 +50,11 @@ for patch in "$root"/native/patches/*.patch; do
 done
 
 cd "$host_repo"
-sh eng/build-native.sh "$host_manifest" release
+if [ "$platform" = windows-x86_64 ]; then
+    pwsh -NoProfile -File eng/build-native.ps1 -ManifestPath "$host_manifest" -Configuration release
+else
+    sh eng/build-native.sh "$host_manifest" release
+fi
 
 mkdir -p "$(dirname -- "$destination")"
 

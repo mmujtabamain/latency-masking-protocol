@@ -28,20 +28,34 @@ preset_opt_flag() {
     esac
 }
 
-build_development_project() {
-    project_root=$1
+build_target() {
+    target=$1
     preset=$2
     opt_flag=$(preset_opt_flag "$preset")
     build_dir="$project_root/build/$preset"
 
-    printf '%s\n' "-- Building latency-masking-protocol ($preset)"
-    mkdir -p "$build_dir/obj" "$project_root/lib"
-    "$project_root/.c3/c3c" build "$opt_flag" -q \
-        --build-dir "$build_dir/obj" \
+    printf '%s\n' "-- Building $target ($preset)"
+    mkdir -p "$build_dir/obj/$target" "$project_root/lib"
+    "$project_root/.c3/c3c" build "$target" "$opt_flag" -q \
+        --build-dir "$build_dir/obj/$target" \
         --output-dir "$build_dir"
+}
 
+build_development_project() {
+    project_root=$1
+    preset=$2
+    target=${3:-all}
+
+    if [ "$target" = "all" ]; then
+        build_target server "$preset"
+        build_target client "$preset"
+    else
+        build_target "$target" "$preset"
+    fi
+
+    build_dir="$project_root/build/$preset"
     if [ -d "$project_root/assets" ]; then
-        printf '%s\n' "-- Copying assets beside the executable"
+        printf '%s\n' "-- Copying assets beside the executables"
         rm -rf "$build_dir/assets"
         mkdir -p "$build_dir/assets"
         cp -R "$project_root/assets/." "$build_dir/assets/"

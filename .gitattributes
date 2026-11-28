@@ -1,6 +1,7 @@
 # auto line ending for all files
 * text=auto
 
-# use only "lf" for shell scripts and githooks
+# Use LF for shell scripts, patches, and Git hooks.
 *.sh text eol=lf
+*.patch text eol=lf
 .github/hooks/* text eol=lf

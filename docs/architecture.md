@@ -8,7 +8,9 @@ painting, and platform windowing.
 ## Layers
 
 ```
-src/main.c3                     application
+src/shared/                     HTTP and wire protocol shared by both binaries
+src/server/                     authoritative world, HTTP listener, server window
+src/client/                     connect form, network worker, client window
 bindings/gpui/include.c3        public module entry (`import gpui;`)
 bindings/gpui/api/              fluent Element API
 bindings/gpui/protocol/         render arena encoder
@@ -66,9 +68,13 @@ releases them when the application exits.
 ## Threading
 
 `run_application` owns the main thread and runs the platform event loop. The
-render and lifecycle callbacks run on the host's thread. `notify()` calls
-`notify_view` and must not be treated as a general-purpose cross-thread channel
-without additional synchronization.
+render and lifecycle callbacks run on the host's thread.
+
+The server runs its HTTP listener on a background thread and one worker per
+connection. The client runs its HTTP join/input loop on a background thread.
+Both sides protect shared state with a mutex and call `notify()` only to request
+a repaint after updating that state. `notify_view` queues an invalidation on the
+host's view channel, then the render callback reads the latest snapshot.
 
 ## Error handling
 
@@ -100,6 +106,11 @@ cross-window callback ordering until the registry is split per window.
 - `button(label)` creates a native Button with a text child.
 - `input(key)` creates a retained Input resource with key, initial value, and
   placeholder fields; `on_change` and `on_submit` bind control events.
+- `focus_target(key)` makes a Div focusable; `focus(key)` and `blur(key)`
+  dispatch focus commands.
+- `on_key_down(cb)` and `on_key_up(cb)` bind keyboard observers; the callback
+  receives the normalized key name, modifiers, and repeat state.
+- `left`, `top`, `right`, and `bottom` set absolute offsets in pixels.
 - `scroll(key)` creates a retained Scroll resource; `scroll_x`, `scroll_y`,
   `scroll_both`, scrollbar, and scroll command helpers are available.
 - `list(key, item_count, item_renderer)` registers a virtualized list renderer.

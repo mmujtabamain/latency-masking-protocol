@@ -7,6 +7,18 @@ alias ClickCallback = fn void();
 alias ClickPayloadCallback = fn void(ulong payload);
 alias ChangeCallback = fn void(String value);
 alias SubmitCallback = fn void(String value);
+alias FocusChangedCallback = fn void(bool focused);
+alias KeyCallback = fn void(KeyEvent event);
+
+struct KeyEvent
+{
+	String key;
+	bool ctrl;
+	bool alt;
+	bool shift;
+	bool cmd;
+	bool is_held;
+}
 
 enum CallbackKind : ushort
 {
@@ -14,6 +26,8 @@ enum CallbackKind : ushort
 	CLICK_PAYLOAD,
 	CHANGE,
 	SUBMIT,
+	KEY,
+	FOCUS_CHANGED,
 }
 
 union CallbackFn
@@ -22,6 +36,8 @@ union CallbackFn
 	ClickPayloadCallback click_payload;
 	ChangeCallback change;
 	SubmitCallback submit;
+	KeyCallback key;
+	FocusChangedCallback focus_changed;
 }
 
 struct CallbackEntry
@@ -106,6 +122,16 @@ fn ulong register_submit(SubmitCallback callback)
 	return register_callback(CallbackKind.SUBMIT, { .submit = callback });
 }
 
+fn ulong register_key(KeyCallback callback)
+{
+	return register_callback(CallbackKind.KEY, { .key = callback });
+}
+
+fn ulong register_focus_changed(FocusChangedCallback callback)
+{
+	return register_callback(CallbackKind.FOCUS_CHANGED, { .focus_changed = callback });
+}
+
 fn void callbacks_commit()
 {
 	CallbackEntry* previous_live = g_live;
@@ -142,6 +168,21 @@ fn String control_text(abi::NativeControlEvent* event)
 	return (String)event.data[:event.data_length];
 }
 
+fn void dispatch_key(CallbackEntry* entry, abi::NativeControlEvent* event, bool pressed)
+{
+	if (entry.kind != CallbackKind.KEY) return;
+	ushort flags = event.flags;
+	KeyEvent key = {
+		.key = control_text(event),
+		.ctrl = (flags & 0x01) != 0,
+		.alt = (flags & 0x02) != 0,
+		.shift = (flags & 0x04) != 0,
+		.cmd = (flags & 0x08) != 0,
+		.is_held = pressed && (flags & 0x20) != 0,
+	};
+	entry.callback.key(key);
+}
+
 fn int callbacks_dispatch_control(ulong token, abi::NativeControlEvent* event)
 {
 	if (event.kind == abi::EVENT_MOUSE_DOWN || event.kind == abi::EVENT_MOUSE_UP)
@@ -152,6 +193,17 @@ fn int callbacks_dispatch_control(ulong token, abi::NativeControlEvent* event)
 	int index = find_live(token);
 	if (index < 0) return 0;
 	CallbackEntry* entry = &g_live[index];
+
+	if (event.kind == abi::EVENT_KEY_DOWN)
+	{
+		dispatch_key(entry, event, true);
+		return 0;
+	}
+	if (event.kind == abi::EVENT_KEY_UP)
+	{
+		dispatch_key(entry, event, false);
+		return 0;
+	}
 
 	switch (event.kind)
 	{
@@ -164,6 +216,11 @@ fn int callbacks_dispatch_control(ulong token, abi::NativeControlEvent* event)
 			if (entry.kind == CallbackKind.SUBMIT)
 			{
 				entry.callback.submit(control_text(event));
+			}
+		case abi::EVENT_INPUT_FOCUS_CHANGED:
+			if (entry.kind == CallbackKind.FOCUS_CHANGED)
+			{
+				entry.callback.focus_changed((event.flags & 1) != 0);
 			}
 		default:
 	}

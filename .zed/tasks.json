@@ -4,7 +4,7 @@
     "command": "/bin/sh",
     "args": [
       "-c",
-      "mkdir -p build/debug && exec .c3/c3c build -O0 -g -q --build-dir build/debug/obj --output-dir build/debug"
+      "mkdir -p build/debug && .c3/c3c build server -O0 -g -q --build-dir build/debug/obj/server --output-dir build/debug && .c3/c3c build client -O0 -g -q --build-dir build/debug/obj/client --output-dir build/debug"
     ],
     "cwd": "$ZED_WORKTREE_ROOT",
     "tags": ["build"]
@@ -14,21 +14,33 @@
     "command": "/bin/sh",
     "args": [
       "-c",
-      "mkdir -p build/release && exec .c3/c3c build -O3 -q --build-dir build/release/obj --output-dir build/release"
+      "mkdir -p build/release && .c3/c3c build server -O3 -q --build-dir build/release/obj/server --output-dir build/release && .c3/c3c build client -O3 -q --build-dir build/release/obj/client --output-dir build/release"
     ],
     "cwd": "$ZED_WORKTREE_ROOT",
     "tags": ["build"]
   },
   {
-    "label": "Run (debug)",
+    "label": "Run Server (debug)",
     "command": "./run.sh",
-    "args": ["debug"],
+    "args": ["server", "debug"],
     "cwd": "$ZED_WORKTREE_ROOT"
   },
   {
-    "label": "Run (release)",
+    "label": "Run Client (debug)",
     "command": "./run.sh",
-    "args": ["release"],
+    "args": ["client", "debug"],
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "Run Server (release)",
+    "command": "./run.sh",
+    "args": ["server", "release"],
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "Run Client (release)",
+    "command": "./run.sh",
+    "args": ["client", "release"],
     "cwd": "$ZED_WORKTREE_ROOT"
   },
   {

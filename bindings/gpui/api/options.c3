@@ -39,3 +39,9 @@ fn int notify_window(ulong window_id)
 {
 	return runtime::notify_window(window_id);
 }
+
+// The native host reports the current size during a render callback.
+fn void viewport_size(float* width, float* height)
+{
+	runtime::viewport_size(width, height);
+}

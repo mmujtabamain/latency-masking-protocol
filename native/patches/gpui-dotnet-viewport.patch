@@ -1,0 +1,84 @@
+diff --git a/crates/gpui-dotnet/src/app_host.rs b/crates/gpui-dotnet/src/app_host.rs
+--- a/crates/gpui-dotnet/src/app_host.rs
++++ b/crates/gpui-dotnet/src/app_host.rs
+@@ -33,6 +33,14 @@
+ 
+ const INGRESS_CAPACITY: usize = 4096;
+ 
++thread_local! {
++    static RENDER_VIEWPORT: Cell<(f32, f32)> = const { Cell::new((0.0, 0.0)) };
++}
++
++pub(crate) fn render_viewport() -> (f32, f32) {
++    RENDER_VIEWPORT.get()
++}
++
+ pub(crate) struct ManagedView {
+     pub(crate) view_id: u64,
+     pub(crate) callbacks: ManagedCallbacks,
+@@ -42,6 +50,7 @@
+     has_snapshot: bool,
+     pub(crate) snapshot_revision: u64,
+     dirty: bool,
++    viewport: (f32, f32),
+     pub(crate) error: Option<String>,
+     pub(crate) resources: Rc<ResourceStore>,
+     presence: Arc<Mutex<ResourcePresence>>,
+@@ -383,6 +392,7 @@
+             has_snapshot: false,
+             snapshot_revision: 0,
+             dirty: true,
++            viewport: (0.0, 0.0),
+             error: None,
+             resources: Rc::new(ResourceStore::new(view_id, callbacks, theme.clone())),
+             presence,
+@@ -620,7 +630,15 @@
+ 
+ impl Render for ManagedView {
+     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++        let size = window.viewport_size();
++        let viewport = (f32::from(size.width), f32::from(size.height));
++        if viewport != self.viewport {
++            self.viewport = viewport;
++            self.dirty = true;
++        }
++        RENDER_VIEWPORT.set(viewport);
+         self.refresh_if_dirty();
++        RENDER_VIEWPORT.set((0.0, 0.0));
+         self.overlay_stack.begin_frame();
+         self.resources.item_menus.begin_frame(window, cx);
+         self.resources.item_tooltips.begin_frame();
+diff --git a/crates/gpui-dotnet/src/lib.rs b/crates/gpui-dotnet/src/lib.rs
+--- a/crates/gpui-dotnet/src/lib.rs
++++ b/crates/gpui-dotnet/src/lib.rs
+@@ -3,6 +3,10 @@
+ #[cfg(all(test, feature = "allocation-tracking"))]
+ mod allocation_tracking;
+ mod app_host;
++
++pub fn render_viewport() -> (f32, f32) {
++    app_host::render_viewport()
++}
+ mod arena;
+ mod collections;
+ mod components;
+diff --git a/crates/gpui-dotnet/hosts/default/src/lib.rs b/crates/gpui-dotnet/hosts/default/src/lib.rs
+--- a/crates/gpui-dotnet/hosts/default/src/lib.rs
++++ b/crates/gpui-dotnet/hosts/default/src/lib.rs
+@@ -4,3 +4,16 @@
+ pub extern "C" fn gpui_dotnet_get_api(requested_version: u32) -> *const GpuiDotnetApiV3 {
+     gpui_dotnet::api(requested_version)
+ }
++
++/// Returns the dimensions of the window currently invoking a render callback.
++///
++/// # Safety
++/// Both pointers must be valid for writing one f32.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn gpui_dotnet_render_viewport(width: *mut f32, height: *mut f32) {
++    let (w, h) = gpui_dotnet::render_viewport();
++    unsafe {
++        width.write(w);
++        height.write(h);
++    }
++}

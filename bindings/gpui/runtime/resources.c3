@@ -39,3 +39,8 @@ fn int dispatch_scroll_command(String key, ushort command, ulong a, ulong b)
 {
 	return dispatch_resource_command(1, abi::RESOURCE_SCROLL, command, key, "", a, b);
 }
+
+fn int dispatch_focus_command(String key, ushort command)
+{
+	return dispatch_resource_command(1, abi::RESOURCE_FOCUS, command, key, "", 0, 0);
+}

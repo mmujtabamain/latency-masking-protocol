@@ -58,6 +58,11 @@ record a machine-specific install name. The search order is:
 Entries 6 and 7 are relative to `build/debug/` or `build/release/`, which is the
 working directory used by `run.sh`.
 
+Linux follows the same search order with `libgpui_dotnet.so` and the
+`linux-x86_64` prebuilt directory. On Windows, the packaged executables load
+`gpui_dotnet.dll` from the application directory. On all three platforms,
+`GPUI_DOTNET_LIB` can point to a different native host.
+
 ## Text rendering
 
 The pinned host does not enable GPUI's `font-kit` feature by default. Without
@@ -79,8 +84,8 @@ build inputs, not tracked source.
 The acceptance application is built and run with:
 
 ```sh
-./run.sh debug
-GPUI_TRACE=1 ./build/debug/latency-masking-protocol
+./run.sh server
+GPUI_TRACE=1 ./build/debug/server
 ```
 
 A successful frame logs:
@@ -116,7 +121,7 @@ A clean C3 project can depend on the package without referencing `bindings/**`:
 ```
 
 Set `GPUI_DOTNET_LIB` to the packaged dylib or place it in the loader search
-paths. `examples/package/` is a complete working example.
+paths. `dist/README.md` shows the minimal project shape.
 
 The host is built with GPUI's `font-kit` feature and embeds
 `assets/fonts/Inter-Regular.ttf`; the package therefore does not need a

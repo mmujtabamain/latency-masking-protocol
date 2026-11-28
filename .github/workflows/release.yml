@@ -1,0 +1,62 @@
+name: Release executables
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-release.yml
+
+  publish:
+    name: Publish GitHub release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish executables
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          assets=(
+            "release-assets/latency-masking-protocol-$RELEASE_TAG-linux-x86_64.tar.gz"
+            "release-assets/latency-masking-protocol-$RELEASE_TAG-macos-aarch64.tar.gz"
+            "release-assets/latency-masking-protocol-$RELEASE_TAG-windows-x86_64.zip"
+          )
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+          done
+
+          if release=$(gh release view "$RELEASE_TAG" --json isDraft,assets); then
+            for asset in "${assets[@]}"; do
+              if ! jq -e --arg name "${asset##*/}" '.assets | any(.name == $name)' <<< "$release" >/dev/null; then
+                gh release upload "$RELEASE_TAG" "$asset"
+              fi
+            done
+            if jq -e '.isDraft' <<< "$release" >/dev/null; then
+              gh release edit "$RELEASE_TAG" --draft=false
+            fi
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --verify-tag --title "$RELEASE_TAG" --generate-notes
+          fi

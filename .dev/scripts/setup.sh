@@ -39,5 +39,5 @@ printf '%s\n' "-- Checking C3 toolchain ($preset)"
 printf '%s\n' "-- Checking C3 dependencies"
 "$project_root/.c3/c3c" project fetch >/dev/null
 
-build_development_project "$project_root" "$preset"
+build_development_project "$project_root" "$preset" all
 printf '%s\n' "-- Setup complete ($preset)"
