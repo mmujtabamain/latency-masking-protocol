@@ -144,6 +144,11 @@ fn String control_text(abi::NativeControlEvent* event)
 
 fn int callbacks_dispatch_control(ulong token, abi::NativeControlEvent* event)
 {
+	if (event.kind == abi::EVENT_MOUSE_DOWN || event.kind == abi::EVENT_MOUSE_UP)
+	{
+		return callbacks_dispatch_click(token);
+	}
+
 	int index = find_live(token);
 	if (index < 0) return 0;
 	CallbackEntry* entry = &g_live[index];
@@ -159,12 +164,6 @@ fn int callbacks_dispatch_control(ulong token, abi::NativeControlEvent* event)
 			if (entry.kind == CallbackKind.SUBMIT)
 			{
 				entry.callback.submit(control_text(event));
-			}
-		case abi::EVENT_MOUSE_DOWN:
-		case abi::EVENT_MOUSE_UP:
-			if (entry.kind == CallbackKind.CLICK)
-			{
-				entry.callback.click();
 			}
 		default:
 	}
