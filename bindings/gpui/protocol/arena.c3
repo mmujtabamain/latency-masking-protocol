@@ -112,6 +112,12 @@ fn Element node(ushort component)
 	return { .id = id, .generation = g_generation };
 }
 
+fn ushort component(Element element)
+{
+	if (!valid(element)) return 0;
+	return g_nodes[element.id].component;
+}
+
 fn void set_node_data(Element element, String text)
 {
 	if (!valid(element)) return;
@@ -146,6 +152,11 @@ fn void op_none(Element element, ushort code)
 fn void op_u32(Element element, ushort code, uint value)
 {
 	op(element, code, abi::VALUE_U32, (ulong)value, 0);
+}
+
+fn void op_callback(Element element, ushort code, ulong callback_id)
+{
+	op(element, code, abi::VALUE_CALLBACK, callback_id, 0);
 }
 
 fn void op_f32(Element element, ushort code, float value)

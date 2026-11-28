@@ -77,6 +77,7 @@ fn int run(AppOptions options)
 	status = api.run_application(g_state.application_id, &callbacks);
 	g_state.running = false;
 	protocol::dispose();
+	callbacks_dispose();
 	return status;
 }
 
@@ -92,6 +93,7 @@ fn int render_callback(ulong session_id, abi::RenderArena* arena, uint* root, ul
 	if (session_id != g_state.window_id) return -2;
 
 	protocol::begin();
+	callbacks_begin();
 	Element element = g_state.options.render();
 	if (!protocol::valid(element)) return -3;
 
@@ -104,6 +106,8 @@ fn int render_callback(ulong session_id, abi::RenderArena* arena, uint* root, ul
 		io::eprintfn("gpui: render arena validation failed with status %d.", validation);
 		return validation;
 	}
+
+	callbacks_commit();
 
 	g_state.frames++;
 	if (g_state.trace)
@@ -133,9 +137,9 @@ fn int render_completed_callback(ulong session_id, ulong revision, int status)
 	return 0;
 }
 
-fn int click_callback(ulong session_id, ulong view_id, ulong payload, abi::NativeClickEvent* event)
+fn int click_callback(ulong session_id, ulong token, ulong payload, abi::NativeClickEvent* event)
 {
-	return 0;
+	return callbacks_dispatch_click(token);
 }
 
 fn int list_render_range_callback(
@@ -152,9 +156,10 @@ fn int list_render_range_callback(
 	return -1;
 }
 
-fn int control_event_callback(ulong session_id, ulong view_id, abi::NativeControlEvent* event)
+fn int control_event_callback(ulong session_id, ulong token, abi::NativeControlEvent* event)
 {
-	return 0;
+	if (!event) return 0;
+	return callbacks_dispatch_control(token, event);
 }
 
 fn int dynamic_frame_callback(ulong session_id, uint owner_view)
