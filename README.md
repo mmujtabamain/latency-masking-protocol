@@ -1,8 +1,8 @@
 # Latency Masking Protocol
 
 A small C3 client/server world built on the `gpui` bindings. The server owns
-one box per connected client; every client renders all boxes and moves its own
-box with WASD or the arrow keys.
+one box per connected client in a 1000 × 1000 world. The client camera follows
+its own box as it moves with WASD or the arrow keys.
 
 ## Targets
 
@@ -68,7 +68,8 @@ Clients are removed after five seconds without a request.
 ## Controls
 
 - `W` / up, `S` / down, `A` / left, `D` / right move the client's own box.
-- The own box has a white border.
+- The local box stays centered with a white border as the grid scrolls.
+- Edge markers show the direction and ID of players outside the view.
 - Close the window to leave.
 
 ## HTTP API

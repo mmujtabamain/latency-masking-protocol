@@ -6,6 +6,7 @@ import shared::http;
 import std::core::dstring;
 import std::core::mem;
 import std::io;
+import std::math;
 import std::net;
 import std::net::tcp;
 import std::thread;
@@ -15,6 +16,10 @@ bool g_accepting = true;
 String g_bind    = shared::DEFAULT_HOST;
 int g_port       = shared::DEFAULT_PORT;
 tcp::TcpServerSocket g_listener;
+
+const int VIEW_WIDTH = 720;
+const int VIEW_HEIGHT = 730;
+const int HEADER_HEIGHT = 42;
 
 struct ConnectionArg
 {
@@ -172,30 +177,25 @@ fn gpui::Element render()
 {
 	WorldState state;
 	world_snapshot(&state);
-
-	gpui::Element[shared::MAX_CLIENTS + 1] children;
-	int count = 0;
-
-	children[count++] = gpui::textf("Server  %s:%d  ·  %d client(s)", g_bind, g_port, state.count).absolute().left(16)
-		.top(12)
-		.text_size(14)
-		.text_color(0xA1A1AAFF);
-
-	for (int i = 0; i < state.count; i++)
+	float width = VIEW_WIDTH;
+	float height = VIEW_HEIGHT;
+	gpui::viewport_size(&width, &height);
+	float size = math::max(0.0f, math::min(width, height - HEADER_HEIGHT) - 24);
+	float scale = size / shared::WORLD_WIDTH;
+	gpui::Element map = gpui::div().relative().size(size, size).flex_none().overflow_hidden();
+	if (size > 0)
 	{
-		BoxState* box = &state.boxes[i];
-		float left    = (float)(box.x - shared::BOX_SIZE / 2);
-		float top     = (float)(box.y - shared::BOX_SIZE / 2);
-		children[count++] = gpui::div().absolute().left(left).top(top).size(shared::BOX_SIZE, shared::BOX_SIZE)
-			.rounded(9)
-			.bg(box.color)
-			.flex()
-			.items_center()
-			.justify_center()
-			.child(gpui::textf("%d", box.id).text_size(13).text_color(0xFFFFFFFF));
+		map = map.child(shared::grid(size, size, 0, 0, shared::GRID_STEP * scale));
+		foreach (&box : state.boxes[:state.count])
+		{
+			map = map.child(shared::player_square(box, box.x * scale, box.y * scale, shared::BOX_SIZE * scale, false));
+		}
 	}
-
-	return gpui::div().size_full().bg(0x0B0B0FFF).children(children[:count]);
+	return gpui::div().size_full().flex().flex_col().overflow_hidden().bg(0x0B0B0DFF)
+		.child(gpui::div().height(HEADER_HEIGHT).flex_none().flex().items_center().padding_x(16).bg(0x18181BFF)
+			.child(gpui::textf("Server %s:%d  ·  %d connected", g_bind, g_port, state.count)
+				.text_size(14).text_color(0xF4F4F5FF)))
+		.child(gpui::div().width_full().flex_1().center().child(map));
 }
 
 fn int run_gui()
@@ -203,8 +203,8 @@ fn int run_gui()
 	return gpui::run(
 		{
 			.title = "LMP Server",
-			.width = shared::WORLD_WIDTH,
-			.height = shared::WORLD_HEIGHT + 40,
+			.width = VIEW_WIDTH,
+			.height = VIEW_HEIGHT,
 			.render = &render,
 		}
 	);

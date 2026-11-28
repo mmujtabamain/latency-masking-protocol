@@ -5,6 +5,7 @@ import shared;
 import shared::http;
 import std::core::mem;
 import std::io;
+import std::math;
 import std::net::tcp;
 import std::thread;
 import std::time;
@@ -21,6 +22,17 @@ const uint HELD_UP    = 1;
 const uint HELD_DOWN  = 2;
 const uint HELD_LEFT  = 4;
 const uint HELD_RIGHT = 8;
+
+const int VIEW_WIDTH    = 900;
+const int VIEW_HEIGHT   = 600;
+const int MARKER_WIDTH  = 64;
+const int MARKER_HEIGHT = 24;
+
+struct MarkerPosition
+{
+	float x;
+	float y;
+}
 
 struct ClientState
 {
@@ -313,41 +325,104 @@ fn gpui::Element render_form(UiState state, String error)
 			.child(status));
 }
 
+fn String marker_direction(float x, float y)
+{
+	float horizontal = math::abs(x);
+	float vertical = math::abs(y);
+	if (vertical < horizontal * 0.414) return x < 0 ? "←" : "→";
+	if (horizontal < vertical * 0.414) return y < 0 ? "↑" : "↓";
+	if (y < 0) return x < 0 ? "↖" : "↗";
+	return x < 0 ? "↙" : "↘";
+}
+
+fn bool marker_overlaps(MarkerPosition point, MarkerPosition[] placed)
+{
+	foreach (other : placed)
+	{
+		if (math::abs(point.x - other.x) < MARKER_WIDTH + 4 &&
+			math::abs(point.y - other.y) < MARKER_HEIGHT + 4) return true;
+	}
+	return false;
+}
+
+fn MarkerPosition marker_position(float dx, float dy, float half_width, float half_height, MarkerPosition[] placed)
+{
+	float edge_x = math::max(0.0f, half_width - MARKER_WIDTH / 2 - 10);
+	float edge_y = math::max(0.0f, half_height - MARKER_HEIGHT / 2 - 32);
+	if (edge_x == 0 || edge_y == 0) return { };
+
+	float horizontal = math::abs(dx) / edge_x;
+	float vertical = math::abs(dy) / edge_y;
+	bool side_edge = horizontal >= vertical;
+	MarkerPosition projected = side_edge
+		? { dx < 0 ? -edge_x : edge_x, dy / horizontal }
+		: { dx / vertical, dy < 0 ? -edge_y : edge_y };
+	float spacing = side_edge ? MARKER_HEIGHT + 4 : MARKER_WIDTH + 4;
+	float limit = side_edge ? edge_y : edge_x;
+	for (int offset = 0; offset <= (int)placed.len; offset++)
+	{
+		for (int sign = 1; sign >= -1; sign -= 2)
+		{
+			MarkerPosition point = projected;
+			float* along_edge = side_edge ? &point.y : &point.x;
+			*along_edge += spacing * (float)(sign * offset);
+			if (math::abs(*along_edge) <= limit && !marker_overlaps(point, placed)) return point;
+		}
+	}
+	return projected;
+}
+
 fn gpui::Element render_world(WorldState* world)
 {
-	gpui::Element[shared::MAX_CLIENTS + 1] children;
-	int count = 0;
+	gpui::Element view = gpui::div().size_full().relative().overflow_hidden().focus_target("world").focus_tab_stop(false)
+		.on_key_down(&key_down)
+		.on_key_up(&key_up);
 
-	children[count++] = gpui::textf("Client %d  ·  %d box(es)  ·  WASD / arrows", world.self_id, world.count)
-		.absolute()
-		.left(16)
-		.top(12)
-		.text_size(14)
-		.text_color(0xA1A1AAFF);
-
-	for (int i = 0; i < world.count; i++)
+	BoxState* self = null;
+	foreach (&box : world.boxes[:world.count])
 	{
-		BoxState* box = &world.boxes[i];
-		bool own      = box.id == world.self_id;
-		float left    = (float)(box.x - shared::BOX_SIZE / 2);
-		float top     = (float)(box.y - shared::BOX_SIZE / 2);
-		gpui::Element element = gpui::div().absolute().left(left).top(top).size(shared::BOX_SIZE, shared::BOX_SIZE)
-			.rounded(9)
-			.bg(box.color)
-			.flex()
-			.items_center()
-			.justify_center()
-			.child(gpui::textf("%d", box.id).text_size(13).text_color(0xFFFFFFFF));
-		if (own) element = element.border(3).border_color(0xFFFFFFFF);
-		children[count++] = element;
+		if (box.id == world.self_id) self = box;
+	}
+	if (!self) return view;
+
+	float width = VIEW_WIDTH;
+	float height = VIEW_HEIGHT;
+	gpui::viewport_size(&width, &height);
+	float center_x = width / 2;
+	float center_y = height / 2;
+	float origin_x = center_x - (float)self.x;
+	float origin_y = center_y - (float)self.y;
+	view = view.child(shared::grid(width, height, origin_x, origin_y, shared::GRID_STEP))
+		.child(gpui::div().absolute().left(origin_x).top(origin_y).size(shared::WORLD_WIDTH, shared::WORLD_HEIGHT)
+			.border(1).border_color(0x57575EFF));
+
+	MarkerPosition[shared::MAX_CLIENTS] markers;
+	int marker_count = 0;
+	foreach (&box : world.boxes[:world.count])
+	{
+		if (box.id == self.id) continue;
+		float dx = (float)box.x - (float)self.x;
+		float dy = (float)box.y - (float)self.y;
+		float half_box = shared::BOX_SIZE / 2;
+		if (math::abs(dx) < center_x + half_box && math::abs(dy) < center_y + half_box)
+		{
+			view = view.child(shared::player_square(box, center_x + dx, center_y + dy, shared::BOX_SIZE, false));
+			continue;
+		}
+
+		MarkerPosition point = marker_position(dx, dy, center_x, center_y, markers[:marker_count]);
+		markers[marker_count++] = point;
+		view = view.child(gpui::div().absolute()
+			.left(center_x + point.x - MARKER_WIDTH / 2).top(center_y + point.y - MARKER_HEIGHT / 2)
+			.size(MARKER_WIDTH, MARKER_HEIGHT).rounded(5).bg(shared::FIELD_BACKGROUND)
+			.border(1).border_color(box.color).center()
+			.child(gpui::textf("%s %d", marker_direction(dx, dy), box.id).text_size(11).text_color(0xFFFFFFFF)));
 	}
 
-	gpui::Element world_view = gpui::div().size_full().focus_target("world").focus_tab_stop(false)
-		.on_key_down(&key_down)
-		.on_key_up(&key_up)
-		.children(children[:count]);
-
-	return gpui::div().size_full().bg(0x0B0B0FFF).child(world_view);
+	return view.child(shared::player_square(self, center_x, center_y, shared::BOX_SIZE, true))
+		.child(gpui::div().absolute().left(12).top(10).padding_x(8).padding_y(4).rounded(5).bg(shared::FIELD_BACKGROUND)
+			.child(gpui::textf("Client %d  ·  %d connected  ·  WASD / arrows", self.id, world.count)
+				.text_size(12).text_color(0xD4D4D8FF)));
 }
 
 fn gpui::Element render()
@@ -407,8 +482,8 @@ fn void main(String[] args)
 	(void)gpui::run(
 		{
 			.title = "LMP Client",
-			.width = shared::WORLD_WIDTH,
-			.height = shared::WORLD_HEIGHT + 40,
+			.width = VIEW_WIDTH,
+			.height = VIEW_HEIGHT,
 			.render = &render,
 		}
 	);
