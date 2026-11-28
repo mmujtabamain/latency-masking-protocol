@@ -16,6 +16,7 @@ SOURCES = [
     ROOT / "bindings/gpui/components/button.c3",
     ROOT / "bindings/gpui/components/image.c3",
     ROOT / "bindings/gpui/components/input.c3",
+    ROOT / "bindings/gpui/components/list.c3",
     ROOT / "bindings/gpui/components/scroll.c3",
 ]
 

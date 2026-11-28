@@ -146,6 +146,7 @@ fn int run(AppOptions options)
 	g_state.running = false;
 	protocol::dispose();
 	callbacks_dispose();
+	lists_dispose();
 	return status;
 }
 
@@ -283,7 +284,7 @@ fn int list_render_range_callback(
 	ulong* artifact_id
 )
 {
-	return -1;
+	return render_list_range(renderer_token, start, count, arena, root, artifact_id);
 }
 
 fn int control_event_callback(ulong session_id, ulong token, abi::NativeControlEvent* event)

@@ -24,6 +24,8 @@ fn Element textf(String format, args...) @format(0)
 	return text(string::tformat(format, ...args));
 }
 
+alias ListItemFn = fn Element(uint index);
+
 fn Element Element.child(Element self, Element child)
 {
 	protocol::append_child(self, child);
