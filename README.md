@@ -4,6 +4,22 @@ A small C3 client/server world built on the `gpui` bindings. The server owns
 one box per connected client in a 1000 × 1000 world. The client camera follows
 its own box as it moves with WASD or the arrow keys.
 
+## Runnable executables
+
+Download the archive for your platform from the [v0.1.0 release](https://github.com/mmujtabamain/latency-masking-protocol/releases/tag/v0.1.0).
+GitHub Actions builds archives for Linux x86-64 (Ubuntu 24.04), macOS on Apple
+Silicon, and Windows x86-64. Each archive contains the server, client, and
+their GPUI runtime. Open two terminals in the extracted folder and start the
+server in one and the client in the other.
+
+```sh
+./server --headless
+./client
+```
+
+On Windows, use `./server.exe --headless` and `./client.exe` in PowerShell.
+Omit `--headless` to open the server window.
+
 ## Targets
 
 - `server` — authoritative HTTP server. Opens a GPUI window by default and
@@ -218,6 +234,18 @@ those directories. Source files and `.git` remain intact. Use
 `./setup.sh release --clean` for a clean release setup.
 
 ## Git
+
+Push a version tag from the commit you want to release once it includes the
+release workflow. The tag must match the version in `project.json`.
+
+```sh
+git tag -a v0.1.0 -m "Release v0.1.0"
+git push origin v0.1.0
+```
+
+The **Release executables** workflow publishes the GitHub release after all
+three platforms build and pass the tests. A manual run builds and uploads
+archives to the workflow run for verification.
 
 GitHub Actions validates this project on macOS and Linux. Import
 `.github/rulesets/protect-main.json` in GitHub Settings → Rules → Rulesets

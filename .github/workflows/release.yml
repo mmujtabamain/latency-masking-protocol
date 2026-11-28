@@ -1,0 +1,191 @@
+name: Release executables
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+            compiler_archive: c3-linux-static.tar.gz
+            library: libgpui_dotnet.so
+            suffix: ''
+            extension: tar.gz
+          - runner: macos-15
+            platform: macos-aarch64
+            compiler_archive: c3-macos.zip
+            library: libgpui_dotnet.dylib
+            suffix: ''
+            extension: tar.gz
+          - runner: windows-2025
+            platform: windows-x86_64
+            compiler_archive: c3-windows.zip
+            library: gpui_dotnet.dll
+            suffix: .exe
+            extension: zip
+    defaults:
+      run:
+        shell: bash
+    env:
+      C3_VERSION: v0.8.6
+      RUSTUP_TOOLCHAIN: '1.98.0'
+      PLATFORM: ${{ matrix.platform }}
+      HOST_LIBRARY: ${{ matrix.library }}
+      EXE_SUFFIX: ${{ matrix.suffix }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Read project version
+        id: version
+        run: |
+          version=$(sed -nE 's/^[[:space:]]*"version":[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*$/\1/p' project.json)
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a single numeric release version in project.json."
+            exit 1
+          fi
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME must match project version v$version."
+            exit 1
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install C3 compiler
+        env:
+          C3_ARCHIVE: ${{ matrix.compiler_archive }}
+        run: |
+          mkdir -p .c3
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/c3lang/c3c/releases/download/$C3_VERSION/$C3_ARCHIVE" \
+            --output ".c3/$C3_ARCHIVE"
+          case "$C3_ARCHIVE" in
+            *.zip) unzip -q ".c3/$C3_ARCHIVE" -d .c3 ;;
+            *.tar.gz) tar -xzf ".c3/$C3_ARCHIVE" -C .c3 ;;
+          esac
+          compiler=$(find .c3 -type f -name "c3c$EXE_SUFFIX" -print)
+          "$compiler" --version
+          echo "C3_COMPILER=$compiler" >> "$GITHUB_ENV"
+
+      - name: Install Linux native build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            clang cmake gcc g++ pkg-config \
+            libasound2-dev libfontconfig-dev libssl-dev libstdc++-14-dev \
+            libvulkan1 libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev
+
+      - name: Build GPUI native host
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          ./native/build_host.sh
+
+      - name: Build and test
+        run: |
+          mkdir -p build/release/test build/release/obj/{server,client,test}
+          release_flags=(-O3 -q)
+          if [[ $RUNNER_OS == Windows ]]; then
+            release_flags+=(--wincrt=static)
+          fi
+          for target in server client; do
+            "$C3_COMPILER" build "$target" "${release_flags[@]}" \
+              --build-dir "build/release/obj/$target" --output-dir build/release
+          done
+
+          GPUI_DOTNET_LIB="$PWD/native/prebuilt/$PLATFORM/$HOST_LIBRARY"
+          if [[ $RUNNER_OS == Windows ]]; then
+            GPUI_DOTNET_LIB=$(cygpath -w "$GPUI_DOTNET_LIB")
+          fi
+          export GPUI_DOTNET_LIB
+          "$C3_COMPILER" test --build-dir build/release/obj/test --output-dir build/release/test
+
+      - name: Package executables
+        id: package
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          ARCHIVE_EXTENSION: ${{ matrix.extension }}
+        run: |
+          bundle="latency-masking-protocol-$RELEASE_TAG-$PLATFORM"
+          stage="build/packages/$bundle"
+          mkdir -p "$stage"
+          cp "build/release/server$EXE_SUFFIX" "build/release/client$EXE_SUFFIX" "$stage/"
+          cp "native/prebuilt/$PLATFORM/$HOST_LIBRARY" LICENSE "$stage/"
+          cp vendor/gpui-dotnet/LICENSE "$stage/GPUI-NET-LICENSE"
+          cp vendor/gpui-dotnet/NOTICE "$stage/GPUI-NET-NOTICE"
+          cp -R assets "$stage/"
+          cd build/packages
+          if [[ $ARCHIVE_EXTENSION == zip ]]; then
+            python -m zipfile -c "$bundle.zip" "$bundle"
+          else
+            tar -czf "$bundle.tar.gz" "$bundle"
+          fi
+          echo "archive=build/packages/$bundle.$ARCHIVE_EXTENSION" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish executables
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          assets=(
+            "release-assets/latency-masking-protocol-$RELEASE_TAG-linux-x86_64.tar.gz"
+            "release-assets/latency-masking-protocol-$RELEASE_TAG-macos-aarch64.tar.gz"
+            "release-assets/latency-masking-protocol-$RELEASE_TAG-windows-x86_64.zip"
+          )
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+          done
+
+          if release=$(gh release view "$RELEASE_TAG" --json isDraft,assets); then
+            for asset in "${assets[@]}"; do
+              if ! jq -e --arg name "${asset##*/}" '.assets | any(.name == $name)' <<< "$release" >/dev/null; then
+                gh release upload "$RELEASE_TAG" "$asset"
+              fi
+            done
+            if jq -e '.isDraft' <<< "$release" >/dev/null; then
+              gh release edit "$RELEASE_TAG" --draft=false
+            fi
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --verify-tag --title "$RELEASE_TAG" --generate-notes
+          fi

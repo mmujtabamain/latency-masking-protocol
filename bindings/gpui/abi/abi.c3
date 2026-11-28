@@ -19,7 +19,7 @@ const ushort VALUE_DATA     = 6;
 alias GetApiFn = fn GpuiDotnetApiV3*(uint requested_version);
 
 // The host is loaded dynamically so the C3 application never links against a
-// machine-specific install name and can ship the dylib beside its executable.
+// machine-specific install name and can ship the library beside its executable.
 GpuiDotnetApiV3* g_api;
 os::DylibHandle g_library;
 
@@ -43,7 +43,7 @@ fn int validate_api(GpuiDotnetApiV3* api)
 
 fn GpuiDotnetApiV3* load_host(String path)
 {
-	os::DylibHandle library = os::dlopen(path.zstr_tcopy());
+	os::DylibHandle library = os::dlopen(path.zstr_tcopy(), { .safe_search = true });
 	if (!library) return null;
 
 	void* symbol = os::dlsym(library, "gpui_dotnet_get_api");
@@ -63,14 +63,28 @@ fn GpuiDotnetApiV3* load_host_default()
 	String? override = env::tget_var("GPUI_DOTNET_LIB");
 	if (try path = override) return load_host(path);
 
-	String[] candidates = {
-		"./libgpui_dotnet.dylib",
-		"libgpui_dotnet.dylib",
-		"native/prebuilt/macos-aarch64/libgpui_dotnet.dylib",
-		"vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.dylib",
-		"../../native/prebuilt/macos-aarch64/libgpui_dotnet.dylib",
-		"../../vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.dylib",
-	};
+	$switch:
+		$case env::WIN32:
+			String[] candidates = { "gpui_dotnet.dll" };
+		$case env::LINUX:
+			String[] candidates = {
+				"./libgpui_dotnet.so",
+				"libgpui_dotnet.so",
+				"native/prebuilt/linux-x86_64/libgpui_dotnet.so",
+				"vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.so",
+				"../../native/prebuilt/linux-x86_64/libgpui_dotnet.so",
+				"../../vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.so",
+			};
+		$default:
+			String[] candidates = {
+				"./libgpui_dotnet.dylib",
+				"libgpui_dotnet.dylib",
+				"native/prebuilt/macos-aarch64/libgpui_dotnet.dylib",
+				"vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.dylib",
+				"../../native/prebuilt/macos-aarch64/libgpui_dotnet.dylib",
+				"../../vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.dylib",
+			};
+	$endswitch
 	foreach (candidate : candidates)
 	{
 		GpuiDotnetApiV3* api = load_host(candidate);

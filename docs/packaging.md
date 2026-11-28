@@ -58,6 +58,11 @@ record a machine-specific install name. The search order is:
 Entries 6 and 7 are relative to `build/debug/` or `build/release/`, which is the
 working directory used by `run.sh`.
 
+Linux follows the same search order with `libgpui_dotnet.so` and the
+`linux-x86_64` prebuilt directory. On Windows, the packaged executables load
+`gpui_dotnet.dll` from the application directory. On all three platforms,
+`GPUI_DOTNET_LIB` can point to a different native host.
+
 ## Text rendering
 
 The pinned host does not enable GPUI's `font-kit` feature by default. Without
