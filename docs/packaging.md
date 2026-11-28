@@ -99,3 +99,25 @@ The test suite is:
 `tools/check_abi.sh` regenerates the semantic constants, verifies the generated
 file is current, checks formatting, validates operation value kinds against the
 pinned schema, and runs the tests.
+
+## Source package
+
+`tools/package.sh` builds `dist/gpui.c3l` from `bindings/gpui/**` and copies
+the patched host to `dist/native/prebuilt/macos-aarch64/`.
+
+A clean C3 project can depend on the package without referencing `bindings/**`:
+
+```json
+{
+  "dependency-search-paths": [ "../../dist" ],
+  "dependencies": [ "gpui" ],
+  "sources": [ "src/**" ]
+}
+```
+
+Set `GPUI_DOTNET_LIB` to the packaged dylib or place it in the loader search
+paths. `examples/package/` is a complete working example.
+
+The host is built with GPUI's `font-kit` feature and embeds
+`assets/fonts/Inter-Regular.ttf`; the package therefore does not need a
+separate font asset at runtime.

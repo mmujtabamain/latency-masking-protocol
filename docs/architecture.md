@@ -76,3 +76,56 @@ The native host returns negative status codes for ABI, validation, and lifecycle
 failures. The runtime surfaces local validation failures through
 `render_completed`'s status and logs them to stderr. `GPUI_TRACE=1` enables
 per-frame diagnostics without changing behavior.
+
+## Multiple windows
+
+`gpui::run` registers the initial window, and `gpui::open_window` adds another
+window with its own render function. The runtime keeps a fixed registry of up
+to 16 windows, assigns monotonically increasing IDs, dispatches native `Open`
+and `Close` commands, and looks up the render function by session ID.
+
+`gpui::notify()` targets the active window. `gpui::notify_window(id)` targets a
+specific window. Closing the active window selects another open window when one
+remains.
+
+The callback registry is currently global across windows. Events are dispatched
+against the most recently committed callback set, so applications that render
+multiple windows with interactive controls should avoid relying on
+cross-window callback ordering until the registry is split per window.
+
+## Components
+
+`bindings/gpui/components/` contains ordinary C3 functions:
+
+- `button(label)` creates a native Button with a text child.
+- `input(key)` creates a retained Input resource with key, initial value, and
+  placeholder fields; `on_change` and `on_submit` bind control events.
+- `scroll(key)` creates a retained Scroll resource; `scroll_x`, `scroll_y`,
+  `scroll_both`, scrollbar, and scroll command helpers are available.
+- `image(source)` creates a native Image node with object-fit and grayscale
+  operations.
+
+These are not a widget framework. They are reusable builders returning
+`gpui::Element`.
+
+## Text and fonts
+
+The host is built with GPUI's `font-kit` feature and embeds
+`assets/fonts/Inter-Regular.ttf`. Inter is registered before the first window
+and set as the default family. Without `font-kit`, GPUI uses `NoopTextSystem`,
+which lays out text but rasterizes no glyphs.
+
+## Known limitations
+
+- Per-window callback registries are not implemented; the callback set is
+  global.
+- Virtualized lists and tables are not exposed yet. The native
+  `list_render_range`, `release_artifact`, and `accept_artifact` callbacks are
+  still stubs.
+- Text input is uncontrolled after creation; use `set_input_value` for explicit
+  writes. Focus/selection/IME are retained by the host keyed on the input key.
+- Accessibility is delegated to the host and has not been independently tested.
+- Only macOS ARM64 has been built and run. Linux and Windows support is
+  untested.
+- Visual checks are manual, using `winshot` or the harness capture script. No
+  automated pixel-diff suite is included.

@@ -14,6 +14,16 @@ application with `./run.sh`.
 - [docs/architecture.md](docs/architecture.md)
 - [docs/abi.md](docs/abi.md)
 - [docs/packaging.md](docs/packaging.md)
+- [docs/performance.md](docs/performance.md)
+
+Runnable examples live under `examples/`:
+
+- `dashboard` — cards, text, borders, padding, and gaps.
+- `counter` — click callbacks, state, and explicit invalidation.
+- `input` — retained text input with change dispatch.
+- `scroll` — retained scrolling with a scrollbar.
+- `windows` — opening and closing a second native window.
+- `package` — a clean project that depends on `dist/gpui.c3l`.
 
 ## Toolchain
 
