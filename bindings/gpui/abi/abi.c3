@@ -59,7 +59,7 @@ fn GpuiDotnetApiV3* load_host(String path)
 		if (!library)
 		{
 			io::eprintfn(
-				"gpui: LoadLibraryExW failed for %s (Windows error %u).",
+				"gpui: LoadLibraryExW failed for %s (Windows error %d).",
 				(String)absolute,
 				(uint)win32::getLastError()
 			);
@@ -82,7 +82,7 @@ fn GpuiDotnetApiV3* load_host(String path)
 	GpuiDotnetApiV3* api = get_api(ABI_VERSION);
 	if (!api)
 	{
-		io::eprintfn("gpui: native host rejected ABI version %u.", ABI_VERSION);
+		io::eprintfn("gpui: native host rejected ABI version %d.", ABI_VERSION);
 		library.close();
 		return null;
 	}

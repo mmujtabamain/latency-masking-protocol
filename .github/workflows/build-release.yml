@@ -131,26 +131,27 @@ jobs:
       - name: Run unit tests
         run: |
           test_flags=()
-          GPUI_DOTNET_LIB="$PWD/native/prebuilt/$PLATFORM/$HOST_LIBRARY"
           if [[ $RUNNER_OS == Windows ]]; then
-            cp "$GPUI_DOTNET_LIB" build/release/test/
-            unset GPUI_DOTNET_LIB
             test_flags+=(--wincrt=static)
-            if ! python -c 'import ctypes, pathlib; host = ctypes.WinDLL(str(pathlib.Path("build/release/test/gpui_dotnet.dll").resolve())); api = host.gpui_dotnet_get_api; api.restype = ctypes.c_void_p; assert api(11), "GPUI ABI 11 unavailable"' > build/host-check.log 2>&1; then
-              sed 's/^/::error::/' build/host-check.log
+          fi
+          "$C3_COMPILER" test "${test_flags[@]}" --suppress-run \
+            --build-dir build/release/obj/test --output-dir build/release/test
+          cp "native/prebuilt/$PLATFORM/$HOST_LIBRARY" build/release/test/
+          unset GPUI_DOTNET_LIB
+          cd build/release/test
+          if [[ $RUNNER_OS == Windows ]]; then
+            if ! python -c 'import ctypes, pathlib; host = ctypes.WinDLL(str(pathlib.Path("gpui_dotnet.dll").resolve())); api = host.gpui_dotnet_get_api; api.restype = ctypes.c_void_p; assert api(11), "GPUI ABI 11 unavailable"' > host-check.log 2>&1; then
+              sed 's/^/::error::/' host-check.log
               exit 1
             fi
-          else
-            export GPUI_DOTNET_LIB
           fi
-          if ! "$C3_COMPILER" test "${test_flags[@]}" --test-quiet \
-            --build-dir build/release/obj/test --output-dir build/release/test > build/test.log 2>&1; then
-            cat build/test.log
-            sed -n '/gpui:/s/^/::error::/p' build/test.log | head -10
-            tail -20 build/test.log | sed 's/^/::error::/'
+          if ! "./testrun$EXE_SUFFIX" --test-quiet > test.log 2>&1; then
+            cat test.log
+            awk '/gpui:/ && ++count <= 10 { print "::error::" $0 }' test.log
+            tail -20 test.log | sed 's/^/::error::/'
             exit 1
           fi
-          cat build/test.log
+          cat test.log
 
       - name: Package executables
         id: package
