@@ -4,12 +4,28 @@ import shared;
 import std::math;
 import std::time;
 
-const int MAX_PENDING_INPUTS = 2 * shared::MAX_INPUT_BATCH;
+const int MAX_PENDING_INPUTS = shared::MAX_QUEUED_DELTAS;
 const NanoDuration INPUT_INTERVAL = (NanoDuration)(shared::INPUT_STEP_MS * 1_000_000);
+
+struct PendingDelta
+{
+	MoveInput delta;
+	Clock ready_at;
+}
+
+fn MoveInput ease_velocity(MoveInput velocity, MoveInput direction)
+{
+	int target_x = direction.dx * shared::MOVE_STEP;
+	int target_y = direction.dy * shared::MOVE_STEP;
+	return {
+		velocity.dx + math::clamp(target_x - velocity.dx, -2, 2),
+		velocity.dy + math::clamp(target_y - velocity.dy, -2, 2),
+	};
+}
 
 struct Prediction
 {
-	MoveInput[MAX_PENDING_INPUTS] pending;
+	PendingDelta[MAX_PENDING_INPUTS] pending;
 	int head;
 	int count;
 	int x;
@@ -48,23 +64,29 @@ fn void Prediction.set_target(Prediction* self, int x, int y, Clock now)
 	self.started = now;
 }
 
-fn void Prediction.push(Prediction* self, MoveInput input, Clock now)
+fn void Prediction.push(Prediction* self, MoveInput delta, Clock now, Duration sending_delay = time::DURATION_ZERO)
 {
-	if ((input.dx == 0 && input.dy == 0) || self.count == MAX_PENDING_INPUTS) return;
+	if ((delta.dx == 0 && delta.dy == 0) || self.count == MAX_PENDING_INPUTS) return;
 	int tail = (self.head + self.count) % MAX_PENDING_INPUTS;
-	self.pending[tail] = input;
+	self.pending[tail] = { delta, now + sending_delay };
 	self.count++;
 
 	int x = self.x;
 	int y = self.y;
-	shared::apply_movement(&x, &y, input);
+	shared::apply_delta(&x, &y, delta);
 	self.set_target(x, y, now);
 }
 
-fn int Prediction.copy_pending(Prediction* self, MoveInput[] batch)
+fn int Prediction.copy_ready(Prediction* self, MoveInput[] batch, int outstanding, Clock now)
 {
-	int count = math::min(self.count, (int)batch.len);
-	for (int i = 0; i < count; i++) batch[i] = self.pending[(self.head + i) % MAX_PENDING_INPUTS];
+	int limit = math::min(self.count - outstanding, (int)batch.len);
+	int count = 0;
+	for (; count < limit; count++)
+	{
+		PendingDelta next = self.pending[(self.head + outstanding + count) % MAX_PENDING_INPUTS];
+		if (next.ready_at > now) break;
+		batch[count] = next.delta;
+	}
 	return count;
 }
 
@@ -75,7 +97,7 @@ fn void Prediction.reconcile(Prediction* self, int x, int y, int acknowledged, C
 	self.count -= acknowledged;
 	for (int i = 0; i < self.count; i++)
 	{
-		shared::apply_movement(&x, &y, self.pending[(self.head + i) % MAX_PENDING_INPUTS]);
+		shared::apply_delta(&x, &y, self.pending[(self.head + i) % MAX_PENDING_INPUTS].delta);
 	}
 	self.set_target(x, y, now);
 }

@@ -23,6 +23,7 @@ struct Client
 	int queue_head;
 	int queue_count;
 	long applied;
+	Clock next_delta_due;
 }
 
 struct World
@@ -117,6 +118,7 @@ fn int join_locked(WorldState* state)
 	client.queue_head = 0;
 	client.queue_count = 0;
 	client.applied = 0;
+	client.next_delta_due = (Clock)0;
 	client.id = g_world.next_id++;
 	if (g_world.next_id > 1_000_000) g_world.next_id = 1;
 	spawn_position(slot, &client.x, &client.y);
@@ -199,16 +201,14 @@ fn int world_motion(int id, MoveInput[] deltas, int delay_ms, WorldState* state,
 
 		Clock due = now + time::ms(delay_ms);
 		int tail = (client.queue_head + client.queue_count) % shared::MAX_QUEUED_DELTAS;
-		if (client.queue_count > 0)
-		{
-			Clock last_due = client.queued[(tail + shared::MAX_QUEUED_DELTAS - 1) % shared::MAX_QUEUED_DELTAS].due;
-			if (due <= last_due) due = last_due + time::ms(shared::INPUT_STEP_MS / 2);
-		}
+		// Retain the input order and pace even when network jitter bunches multiple steps.
+		if (due < client.next_delta_due) due = client.next_delta_due;
 		foreach (delta : deltas)
 		{
 			client.queued[tail] = { delta, due };
 			tail = (tail + 1) % shared::MAX_QUEUED_DELTAS;
 			client.queue_count++;
+			client.next_delta_due = due + time::ms(shared::INPUT_STEP_MS * 3 / 4);
 			due = due + time::ms(shared::INPUT_STEP_MS);
 		}
 		advance_motion_locked(now);

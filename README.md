@@ -72,22 +72,23 @@ Clients are removed after five seconds without a request.
 - Edge markers show the direction and ID of players outside the view.
 - Close the window to leave.
 
-The client predicts its own movement and interpolates the camera between
-movement steps. Server snapshots confirm the sent inputs, and the client
-replays any pending inputs from the confirmed position. Other players glide
-between received positions at the snapshot cadence. The server window also
-interpolates its display of the simulation.
+Movement accelerates and eases to a stop on key release. The client predicts
+its own motion and interpolates the camera. The server acknowledges applied
+deltas, and the client replays pending movement from the confirmed position.
+Other players interpolate toward positions reconstructed from server deltas.
+A full coordinate sync resets the baseline every 10 seconds.
 
 Enable **Show server positions** in any window to see colored outlines at
-the authoritative positions. Each client shows the latest server snapshot
-it received, including its own box. The server shows its current simulation
-positions.
+the authoritative positions. Each client shows the latest positions it
+reconstructed from the server feed, including its own box. The server shows
+its current simulation positions.
 
 Each client window has its own **Sending delay**. The client waits that long
 before sending a join or movement request. The server window has one
 **Processing delay**, which the server waits before applying each received
 join or movement request. Both settings start at zero and accept whole numbers
-from 0 to 2000 ms. Select **Apply** or press Enter in the field to save a value.
+from 0 to 2000 ms. Select **Apply** or press Enter in the field to set a value.
+The movement feed keeps polling during both delays.
 
 ## HTTP API
 
@@ -99,9 +100,15 @@ client ID, followed by one `id x y color` line per box.
 | --- | --- | --- |
 | `POST /join` | empty | world with the new client ID |
 | `POST /input` | `id dx dy [dx dy ...]`, up to 256 ordered moves with components `-1..1` | world after applying the batch |
+| `POST /motion` | `id` with up to 256 pixel-delta pairs, each component `-7..7` | ordered player changes and a cumulative count of applied deltas |
 | `POST /leave` | `id` | `ok` |
 | `GET /state` | — | world with client ID `0` |
 | `GET /health` | — | `ok` |
+
+On the same connection as `/join`, `/motion` sends a `D id applied` header
+followed by `M id dx dy` for movement, `+ id x y color` for a new player, or
+`- id` for a departure. Every 10 seconds the next poll gets an `S id applied`
+checkpoint containing absolute `+` records for all active players.
 
 Example:
 

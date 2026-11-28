@@ -2,7 +2,7 @@ module shared;
 
 import std::core::mem;
 
-// Leave room for the sum of sending and processing delays inside the player timeout.
+// Bound the time spent on joins and the number of delayed movement steps.
 const int MAX_DELAY_MS = 2000;
 
 struct DelayField

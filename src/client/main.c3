@@ -53,6 +53,7 @@ Mutex g_state_mutex;
 ClientState g_client;
 Prediction g_prediction;
 Clock g_next_input;
+MoveInput g_velocity;
 WorldMotion g_remote_motion;
 Clock g_last_snapshot;
 uint g_attempt;
@@ -113,11 +114,8 @@ fn void set_error(String message, uint attempt)
 
 fn BoxState* local_box(WorldState* world)
 {
-	foreach (&box : world.boxes[:world.count])
-	{
-		if (box.id == world.self_id) return box;
-	}
-	return null;
+	int index = world.box_index(world.self_id);
+	return index < 0 ? null : &world.boxes[index];
 }
 
 fn bool set_world(WorldState* world, uint attempt, int acknowledged = 0)
@@ -132,18 +130,20 @@ fn bool set_world(WorldState* world, uint attempt, int acknowledged = 0)
 		return false;
 	}
 	Clock now = clock::now();
-	NanoDuration interpolation = INPUT_INTERVAL;
+	// Give individual deltas time to blend across the network and render ticks.
+	NanoDuration interpolation = 2 * INPUT_INTERVAL;
 	if (g_client.state == UiState.CONNECTED)
 	{
 		g_prediction.reconcile(self.x, self.y, acknowledged, now);
 		// Match the snapshot cadence, including the configured request delays.
 		NanoDuration longest = time::ms(shared::CLIENT_TIMEOUT_MS).to_nano();
-		interpolation = math::clamp(now - g_last_snapshot, INPUT_INTERVAL, longest);
+		interpolation = math::max(interpolation, math::min(now - g_last_snapshot, longest));
 	}
 	else
 	{
 		g_prediction.reset(self.x, self.y, now);
 		g_next_input = now;
+		g_velocity = {};
 		g_remote_motion = {};
 	}
 	g_remote_motion.update(world, now, interpolation);
@@ -317,7 +317,9 @@ fn int animation_thread(void* argument)
 		{
 			// Skip missed ticks after a stall so a held key cannot cause a burst of movement.
 			g_next_input = now + INPUT_INTERVAL - (now - g_next_input) % INPUT_INTERVAL;
-			g_prediction.push(input_direction(g_held), now);
+			g_velocity = ease_velocity(g_velocity, input_direction(g_held));
+			int delay = mem::@atomic_load(g_sending_delay_ms);
+			g_prediction.push(g_velocity, now, time::ms(delay));
 		}
 		bool redraw = connected && (g_prediction.needs_frame(last_frame) || last_frame < g_remote_motion.active_until);
 		g_state_mutex.unlock();
@@ -337,30 +339,36 @@ fn bool send_world_request(tcp::TcpSocket* socket, String path, String body, cha
 	return http::request(socket, "POST", path, body, buffer, response);
 }
 
-fn bool synchronize_inputs(tcp::TcpSocket* socket, char[] buffer, int self_id, uint attempt)
+fn bool synchronize_inputs(tcp::TcpSocket* socket, char[] buffer, WorldState* world,
+	long* sent, long* applied, uint attempt)
 {
 	@pool()
 	{
 		MoveInput[shared::MAX_INPUT_BATCH] inputs;
 		g_state_mutex.lock()!!;
-		int count = g_prediction.copy_pending(inputs[..]);
+		int outstanding = (int)(*sent - *applied);
+		int count = g_prediction.copy_ready(inputs[..], outstanding, clock::now());
 		g_state_mutex.unlock();
 
-		String body = shared::wire_encode_input(self_id, inputs[:count]);
+		String body = count == 0 ? string::tformat("%d", world.self_id)
+			: shared::wire_encode_input(world.self_id, inputs[:count]);
 		http::Response response;
-		if (!send_world_request(socket, "/input", body, buffer, &response, attempt))
+		if (!attempt_is_current(attempt)) return false;
+		if (!http::request(socket, "POST", "/motion", body, buffer, &response))
 		{
 			set_error("Connection to the server was lost.", attempt);
 			return false;
 		}
-		// The single in-flight request makes this response an acknowledgement of this batch.
-		WorldState world;
-		if (response.status != 200 || !shared::wire_decode_state(response.body, &world)
-			|| world.self_id != self_id || !set_world(&world, attempt, count))
+		*sent += count;
+		long acknowledged;
+		if (response.status != 200 || !shared::wire_decode_update(response.body, world, &acknowledged)
+			|| acknowledged < *applied || acknowledged > *sent
+			|| !set_world(world, attempt, (int)(acknowledged - *applied)))
 		{
 			set_error("The server returned an invalid world.", attempt);
 			return false;
 		}
+		*applied = acknowledged;
 		return true;
 	};
 }
@@ -402,12 +410,13 @@ fn int network_thread(void* argument)
 			return 0;
 		}
 
-		int self_id = world.self_id;
+		long sent = 0;
+		long applied = 0;
 
 		while (attempt_is_current(attempt))
 		{
-			(void)thread::sleep_ms(shared::INPUT_STEP_MS);
-			if (!synchronize_inputs(&socket, buffer[..], self_id, attempt)) break;
+			if (!synchronize_inputs(&socket, buffer[..], &world, &sent, &applied, attempt)) break;
+			(void)thread::sleep_ms(16);
 		}
 
 		(void)socket.close();
