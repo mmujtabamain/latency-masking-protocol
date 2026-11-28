@@ -28,6 +28,7 @@ int g_processing_delay_ms;
 DelayField g_processing_delay = { .draft[0] = '0', .length = 1 };
 WorldMotion g_map_motion;
 Clock g_map_active_until;
+bool g_show_server_positions;
 
 struct ConnectionArg
 {
@@ -228,6 +229,12 @@ fn void submit_processing_delay(String value)
 	apply_processing_delay();
 }
 
+fn void toggle_server_positions()
+{
+	g_show_server_positions = !g_show_server_positions;
+	(void)gpui::notify();
+}
+
 fn gpui::Element render_controls(int player_count)
 {
 	int applied = mem::@atomic_load(g_processing_delay_ms);
@@ -244,7 +251,10 @@ fn gpui::Element render_controls(int player_count)
 				.on_change(&processing_delay_changed).on_submit(&submit_processing_delay))
 			.child(gpui::button("Apply").flex_none().padding_x(14).height(32).rounded(6)
 				.bg(0xE4E4E7FF).text_color(0x18181BFF).on_click(&apply_processing_delay)))
-		.child(status.text_size(12));
+		.child(gpui::div().flex().items_center().justify_between().gap(12)
+			.child(status.text_size(12))
+			.child(gpui::checkbox("Show server positions", g_show_server_positions)
+				.text_size(12).text_color(0xD4D4D8FF).on_click(&toggle_server_positions)));
 }
 
 fn gpui::Element render()
@@ -263,6 +273,13 @@ fn gpui::Element render()
 	if (size > 0)
 	{
 		map = map.child(shared::grid(size, size, 0, 0, shared::GRID_STEP * scale));
+		if (g_show_server_positions)
+		{
+			foreach (&box : state.boxes[:state.count])
+			{
+				map = map.child(shared::player_ghost(box.color, box.x * scale, box.y * scale, shared::BOX_SIZE * scale));
+			}
+		}
 		for (int i = 0; i < state.count; i++)
 		{
 			Position position = g_map_motion.boxes[i].position_at(now);

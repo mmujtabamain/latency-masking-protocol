@@ -31,3 +31,11 @@ fn gpui::Element player_square(BoxState* box, float x, float y, float size, bool
 	if (local_player) square = square.border(2).border_color(0xFFFFFFFF);
 	return square;
 }
+
+fn gpui::Element player_ghost(uint color, float x, float y, float size)
+{
+	float outline_size = size + 6;
+	uint outline = (color & 0xFFFFFF00) | 0xB3;
+	return gpui::div().absolute().left(x - outline_size / 2).top(y - outline_size / 2)
+		.size(outline_size, outline_size).rounded(6).border(1.5).border_color(outline);
+}

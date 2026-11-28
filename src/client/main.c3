@@ -28,7 +28,7 @@ const int VIEW_WIDTH    = 900;
 const int VIEW_HEIGHT   = 600;
 const int MARKER_WIDTH  = 64;
 const int MARKER_HEIGHT = 24;
-const int DELAY_PANEL_INSET = 72;
+const int CONTROL_PANEL_INSET = 96;
 
 struct MarkerPosition
 {
@@ -59,6 +59,7 @@ uint g_attempt;
 uint g_held;
 bool g_stop;
 bool g_focus_pending;
+bool g_show_server_positions;
 UiState g_last_ui_state;
 int g_sending_delay_ms;
 DelayField g_sending_delay = { .draft[0] = '0', .length = 1 };
@@ -431,6 +432,19 @@ fn gpui::Element render_sending_delay()
 		.child(status.text_size(12));
 }
 
+fn void toggle_server_positions()
+{
+	g_show_server_positions = !g_show_server_positions;
+	if (g_last_ui_state == UiState.CONNECTED) focus_world();
+	(void)gpui::notify();
+}
+
+fn gpui::Element render_server_positions_toggle()
+{
+	return gpui::checkbox("Show server positions", g_show_server_positions)
+		.text_size(12).text_color(0xD4D4D8FF).on_click(&toggle_server_positions);
+}
+
 fn gpui::Element render_form(UiState state, String error)
 {
 	gpui::Element status;
@@ -461,6 +475,7 @@ fn gpui::Element render_form(UiState state, String error)
 			.child(gpui::input("port").value((String)g_port[:g_port_length]).on_change(&port_changed)
 				.on_submit(&connect_submitted))
 			.child(render_sending_delay())
+			.child(render_server_positions_toggle())
 			.child(button)
 			.child(status));
 }
@@ -488,7 +503,7 @@ fn bool marker_overlaps(MarkerPosition point, MarkerPosition[] placed)
 fn MarkerPosition marker_position(float dx, float dy, float half_width, float half_height, MarkerPosition[] placed)
 {
 	float edge_x = math::max(0.0f, half_width - MARKER_WIDTH / 2 - 10);
-	float edge_y = math::max(0.0f, half_height - MARKER_HEIGHT / 2 - DELAY_PANEL_INSET);
+	float edge_y = math::max(0.0f, half_height - MARKER_HEIGHT / 2 - CONTROL_PANEL_INSET);
 	if (edge_x == 0 || edge_y == 0) return { };
 
 	float horizontal = math::abs(dx) / edge_x;
@@ -531,6 +546,14 @@ fn gpui::Element render_world(WorldState* world, Position camera, Position[] pos
 	view = view.child(shared::grid(width, height, origin_x, origin_y, shared::GRID_STEP))
 		.child(gpui::div().absolute().left(origin_x).top(origin_y).size(shared::WORLD_WIDTH, shared::WORLD_HEIGHT)
 			.border(1).border_color(0x57575EFF));
+	if (g_show_server_positions)
+	{
+		foreach (&box : world.boxes[:world.count])
+		{
+			view = view.child(shared::player_ghost(box.color, origin_x + (float)box.x, origin_y + (float)box.y,
+				shared::BOX_SIZE));
+		}
+	}
 
 	MarkerPosition[shared::MAX_CLIENTS] markers;
 	int marker_count = 0;
@@ -560,7 +583,7 @@ fn gpui::Element render_world(WorldState* world, Position camera, Position[] pos
 		.child(gpui::div().absolute().left(12).top(10).padding_x(8).padding_y(4).rounded(5).bg(shared::FIELD_BACKGROUND)
 			.child(gpui::textf("Client %d  ·  %d connected  ·  WASD / arrows", self.id, world.count)
 				.text_size(12).text_color(0xD4D4D8FF)))
-		.child(gpui::div().absolute().left(0).right(0).top(0).bottom(DELAY_PANEL_INSET).on_mouse_down(&focus_world));
+		.child(gpui::div().absolute().left(0).right(0).top(0).bottom(CONTROL_PANEL_INSET).on_mouse_down(&focus_world));
 }
 
 fn gpui::Element render()
@@ -593,7 +616,9 @@ fn gpui::Element render()
 		return gpui::div().size_full().relative().overflow_hidden()
 			.child(render_world(&world, camera, positions[:world.count]))
 			.child(gpui::div().absolute().left(12).bottom(8).padding_x(10).padding_y(6).rounded(6)
-				.bg(0x18181BFF).child(render_sending_delay()));
+				.bg(0x18181BFF).flex().flex_col().gap(6)
+				.child(render_sending_delay())
+				.child(render_server_positions_toggle()));
 	}
 	return render_form(state, (String)error_buffer[:error_length]);
 }

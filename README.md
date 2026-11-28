@@ -78,6 +78,11 @@ replays any pending inputs from the confirmed position. Other players glide
 between received positions at the snapshot cadence. The server window also
 interpolates its display of the simulation.
 
+Enable **Show server positions** in any window to see colored outlines at
+the authoritative positions. Each client shows the latest server snapshot
+it received, including its own box. The server shows its current simulation
+positions.
+
 Each client window has its own **Sending delay**. The client waits that long
 before sending a join or movement request. The server window has one
 **Processing delay**, which the server waits before applying each received
