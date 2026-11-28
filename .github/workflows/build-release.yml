@@ -129,6 +129,7 @@ jobs:
             vendor/gpui-dotnet/NOTICE
 
       - name: Run unit tests
+        id: unit
         run: |
           test_flags=()
           if [[ $RUNNER_OS == Windows ]]; then
@@ -155,6 +156,28 @@ jobs:
             exit 1
           fi
           cat test.log
+
+      - name: Identify unresolved Windows loader imports
+        if: failure() && runner.os == 'Windows' && steps.unit.conclusion == 'failure'
+        shell: pwsh
+        timeout-minutes: 3
+        working-directory: build/release/test
+        run: |
+          $debuggers = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Debuggers\x64'
+          $cdb = Join-Path $debuggers 'cdb.exe'
+          $gflags = Join-Path $debuggers 'gflags.exe'
+          if (!(Test-Path $cdb) -or !(Test-Path $gflags)) {
+              Write-Host '::notice::The Windows SDK debugger or GFlags is unavailable.'
+              exit 0
+          }
+          & $gflags /i testrun.exe +sls
+          try {
+              & $cdb -g -G -logo loader.log .\testrun.exe --test-filter native_host_is_compatible | Out-Null
+              Select-String -Path loader.log -Pattern 'c0000139|c0000138|Ldrp.*ERROR|procedure.*not found|ordinal.*not found' |
+                  ForEach-Object { Write-Host "::notice::$($_.Line.Trim())" }
+          } finally {
+              & $gflags /i testrun.exe -sls
+          }
 
       - name: Package executables
         id: package
