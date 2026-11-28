@@ -93,7 +93,7 @@ jobs:
           mkdir -p build/release/test build/release/obj/{server,client,test}
           release_flags=(-O3)
           if [[ $RUNNER_OS == Windows ]]; then
-            release_flags+=(--wincrt=static)
+            release_flags+=(--wincrt=dynamic)
           fi
           for target in server client; do
             if ! "$C3_COMPILER" build "$target" "${release_flags[@]}" \
@@ -132,7 +132,7 @@ jobs:
         run: |
           test_flags=()
           if [[ $RUNNER_OS == Windows ]]; then
-            test_flags+=(--wincrt=static)
+            test_flags+=(--wincrt=dynamic)
           fi
           "$C3_COMPILER" test "${test_flags[@]}" --suppress-run \
             --build-dir build/release/obj/test --output-dir build/release/test
@@ -148,6 +148,9 @@ jobs:
           if ! "./testrun$EXE_SUFFIX" --test-quiet > test.log 2>&1; then
             cat test.log
             awk '/gpui:/ && ++count <= 10 { print "::error::" $0 }' test.log
+            if [[ $RUNNER_OS == Windows ]] && command -v llvm-objdump >/dev/null; then
+              llvm-objdump -p testrun.exe gpui_dotnet.dll | awk '/file format|DLL Name:/ { print "::notice::" $0 }'
+            fi
             tail -20 test.log | sed 's/^/::error::/'
             exit 1
           fi
