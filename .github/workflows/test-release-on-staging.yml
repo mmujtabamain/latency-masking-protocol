@@ -6,7 +6,8 @@ on:
     paths:
       - '.github/workflows/test-release-on-staging.yml'
       - '.github/workflows/build-release.yml'
-      - 'native/patches/**'
+      - 'native/**'
+      - 'bindings/gpui/abi/abi.c3'
       - 'tools/run-release-smoke.sh'
       - 'tools/smoke_release.py'
       - 'tools/winshot/winshot-*'

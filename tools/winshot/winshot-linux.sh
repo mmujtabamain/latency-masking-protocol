@@ -6,10 +6,9 @@ if [[ $# != 2 ]]; then
   exit 2
 fi
 
-matches=$(timeout 20s xdotool search --sync --onlyvisible --name "$1")
+matches=$(timeout 15s xdotool search --sync --onlyvisible --name "$1")
 window=${matches%%$'\n'*}
 timeout 10s xdotool windowactivate --sync "$window"
-sleep 0.25
 read -r x y width height < <(
   xwininfo -id "$window" | awk '
     /Absolute upper-left X:/ { x = $NF }
@@ -19,9 +18,13 @@ read -r x y width height < <(
     END { print x, y, width, height }
   '
 )
-import -window root -crop "${width}x${height}+${x}+${y}" "$2"
-colors=$(identify -format '%k' "$2")
-if [[ $colors -lt 8 ]]; then
-  echo "Capture of window $window contains only $colors colors." >&2
-  exit 1
-fi
+for attempt in {1..14}; do
+  sleep 0.35
+  import -silent -window root -crop "${width}x${height}+${x}+${y}" +repage "$2"
+  colors=$(identify -format '%k' "$2")
+  if [[ $colors -ge 8 ]]; then
+    exit 0
+  fi
+done
+echo "Capture of window $window at ${width}x${height}+${x}+${y} contains only $colors colors." >&2
+exit 1

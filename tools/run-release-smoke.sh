@@ -36,7 +36,9 @@ case "$RUNNER_OS" in
     xvfb-run -a -s '-screen 0 1600x1000x24' bash -e -c '
       openbox &
       manager=$!
-      trap "kill $manager 2>/dev/null || true" EXIT
+      picom --backend xrender --config /dev/null &
+      compositor=$!
+      trap "kill $manager $compositor 2>/dev/null || true" EXIT
       python3 "$@"
     ' bash "$tools/smoke_release.py" "$temp/$bundle" "$output" --gui
     ;;
