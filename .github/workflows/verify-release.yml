@@ -91,7 +91,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes \
-            imagemagick mesa-vulkan-drivers openbox xauth xdotool xvfb \
+            imagemagick mesa-vulkan-drivers openbox x11-utils xauth xdotool xvfb \
             libasound2t64 libfontconfig1 libssl3t64 libstdc++6 libvulkan1 \
             libwayland-client0 libx11-xcb1 libxkbcommon-x11-0 libzstd1
 

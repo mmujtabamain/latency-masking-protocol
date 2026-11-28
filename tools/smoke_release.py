@@ -84,7 +84,9 @@ def capture(process, title, output):
         ]
     else:
         command = ["bash", str(WINSHOT / "winshot-linux.sh"), f"^{title}$", str(output)]
-    subprocess.run(command, check=True, timeout=35)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=35)
+    if result.returncode:
+        raise RuntimeError(f"Capture of {title} failed with exit code {result.returncode}: {result.stderr.strip()}")
     print(f"Captured {title} in {output}")
 
 

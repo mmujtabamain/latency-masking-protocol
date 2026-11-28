@@ -5,7 +5,7 @@ on:
     branches: [staging]
     paths:
       - '.github/workflows/test-release-on-staging.yml'
-      - '.github/workflows/release.yml'
+      - '.github/workflows/build-release.yml'
       - 'native/patches/**'
       - 'tools/run-release-smoke.sh'
       - 'tools/smoke_release.py'
@@ -14,25 +14,10 @@ on:
 permissions:
   contents: read
 
-jobs:
-  stop-old-recovery:
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - run: |
-          for run in 46178123589 46178123425; do
-            if [[ $(gh run view "$run" --json status --jq .status) != completed ]]; then
-              gh run cancel "$run"
-            fi
-          done
+concurrency:
+  group: staging-release-tests
+  cancel-in-progress: true
 
+jobs:
   build-and-test:
-    needs: stop-old-recovery
-    uses: ./.github/workflows/release.yml
-    # The reusable workflow skips publication for a branch event.
-    permissions:
-      contents: write
+    uses: ./.github/workflows/build-release.yml

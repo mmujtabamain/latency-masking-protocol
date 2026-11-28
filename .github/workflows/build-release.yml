@@ -1,0 +1,192 @@
+name: Build and test release archives
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+            compiler_archive: c3-linux-static.tar.gz
+            library: libgpui_dotnet.so
+            suffix: ''
+            extension: tar.gz
+          - runner: macos-15
+            platform: macos-aarch64
+            compiler_archive: c3-macos.zip
+            library: libgpui_dotnet.dylib
+            suffix: ''
+            extension: tar.gz
+          - runner: windows-2025
+            platform: windows-x86_64
+            compiler_archive: c3-windows.zip
+            library: gpui_dotnet.dll
+            suffix: .exe
+            extension: zip
+    defaults:
+      run:
+        shell: bash
+    env:
+      C3_VERSION: v0.8.6
+      RUSTUP_TOOLCHAIN: '1.98.0'
+      PLATFORM: ${{ matrix.platform }}
+      HOST_LIBRARY: ${{ matrix.library }}
+      EXE_SUFFIX: ${{ matrix.suffix }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Read project version
+        id: version
+        run: |
+          version=$(sed -nE 's/^[[:space:]]*"version":[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*$/\1/p' project.json)
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a single numeric release version in project.json."
+            exit 1
+          fi
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME must match project version v$version."
+            exit 1
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install C3 compiler
+        env:
+          C3_ARCHIVE: ${{ matrix.compiler_archive }}
+        run: |
+          mkdir -p .c3
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/c3lang/c3c/releases/download/$C3_VERSION/$C3_ARCHIVE" \
+            --output ".c3/$C3_ARCHIVE"
+          case "$C3_ARCHIVE" in
+            *.zip) unzip -q ".c3/$C3_ARCHIVE" -d .c3 ;;
+            *.tar.gz) tar -xzf ".c3/$C3_ARCHIVE" -C .c3 ;;
+          esac
+          compiler=$(find .c3 -type f -name "c3c$EXE_SUFFIX" -print)
+          "$compiler" --version
+          echo "C3_COMPILER=$compiler" >> "$GITHUB_ENV"
+
+      - name: Install Linux native build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            clang cmake gcc g++ pkg-config \
+            libasound2-dev libfontconfig-dev libssl-dev libstdc++-14-dev \
+            libvulkan1 libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev \
+            imagemagick mesa-vulkan-drivers openbox x11-utils xauth xdotool xvfb
+
+      - name: Build executables
+        run: |
+          mkdir -p build/release/test build/release/obj/{server,client,test}
+          release_flags=(-O3)
+          if [[ $RUNNER_OS == Windows ]]; then
+            release_flags+=(--wincrt=static)
+          fi
+          for target in server client; do
+            if ! "$C3_COMPILER" build "$target" "${release_flags[@]}" \
+              --build-dir "build/release/obj/$target" --output-dir build/release > build/compile.log 2>&1; then
+              tail -20 build/compile.log | sed 's/^/::error::/'
+              exit 1
+            fi
+            cat build/compile.log
+          done
+
+      - uses: actions/cache/restore@v4
+        id: native
+        with:
+          key: gpui-host-${{ matrix.runner }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('native/build_host.sh', 'native/patches/**', 'tools/patch_macho.py', 'assets/fonts/**') }}
+          path: |
+            native/prebuilt/${{ matrix.platform }}/${{ matrix.library }}
+            vendor/gpui-dotnet/LICENSE
+            vendor/gpui-dotnet/NOTICE
+
+      - name: Build GPUI native host
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          ./native/build_host.sh
+
+      - uses: actions/cache/save@v4
+        if: steps.native.outputs.cache-hit != 'true'
+        with:
+          key: ${{ steps.native.outputs.cache-primary-key }}
+          path: |
+            native/prebuilt/${{ matrix.platform }}/${{ matrix.library }}
+            vendor/gpui-dotnet/LICENSE
+            vendor/gpui-dotnet/NOTICE
+
+      - name: Run unit tests
+        run: |
+          test_flags=()
+          GPUI_DOTNET_LIB="$PWD/native/prebuilt/$PLATFORM/$HOST_LIBRARY"
+          if [[ $RUNNER_OS == Windows ]]; then
+            cp "$GPUI_DOTNET_LIB" build/release/test/
+            unset GPUI_DOTNET_LIB
+            test_flags+=(--wincrt=static)
+            if ! python -c 'import ctypes, pathlib; host = ctypes.WinDLL(str(pathlib.Path("build/release/test/gpui_dotnet.dll").resolve())); api = host.gpui_dotnet_get_api; api.restype = ctypes.c_void_p; assert api(11), "GPUI ABI 11 unavailable"' > build/host-check.log 2>&1; then
+              sed 's/^/::error::/' build/host-check.log
+              exit 1
+            fi
+          else
+            export GPUI_DOTNET_LIB
+          fi
+          if ! "$C3_COMPILER" test "${test_flags[@]}" --test-quiet \
+            --build-dir build/release/obj/test --output-dir build/release/test > build/test.log 2>&1; then
+            cat build/test.log
+            tail -20 build/test.log | sed 's/^/::error::/'
+            exit 1
+          fi
+          cat build/test.log
+
+      - name: Package executables
+        id: package
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          ARCHIVE_EXTENSION: ${{ matrix.extension }}
+        run: |
+          bundle="latency-masking-protocol-$RELEASE_TAG-$PLATFORM"
+          stage="build/packages/$bundle"
+          mkdir -p "$stage"
+          cp "build/release/server$EXE_SUFFIX" "build/release/client$EXE_SUFFIX" "$stage/"
+          cp "native/prebuilt/$PLATFORM/$HOST_LIBRARY" LICENSE "$stage/"
+          cp vendor/gpui-dotnet/LICENSE "$stage/GPUI-NET-LICENSE"
+          cp vendor/gpui-dotnet/NOTICE "$stage/GPUI-NET-NOTICE"
+          cp -R assets "$stage/"
+          cd build/packages
+          if [[ $ARCHIVE_EXTENSION == zip ]]; then
+            python -m zipfile -c "$bundle.zip" "$bundle"
+          else
+            tar -czf "$bundle.tar.gz" "$bundle"
+          fi
+          echo "archive=build/packages/$bundle.$ARCHIVE_EXTENSION" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+
+      - name: Smoke-test the extracted archive
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: bash tools/run-release-smoke.sh "$ARCHIVE" verification
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-build-${{ matrix.platform }}
+          path: verification/
+          if-no-files-found: ignore
