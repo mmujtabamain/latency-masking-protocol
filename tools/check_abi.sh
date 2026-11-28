@@ -23,7 +23,7 @@ if ! cmp -s "$scratch/style_ops.c3" "$style_ops"; then
 fi
 rm -rf "$scratch"
 
-"$root/.c3/c3fmt" --check "$root/src" "$root/bindings" "$root/test" "$root/examples"
+"$root/.c3/c3fmt" --check "$root/src" "$root/bindings" "$root/test" "$root/examples" "$root/tools/bench"
 python3 "$root/tools/check_semantics.py"
 "$root/.c3/c3c" test
 

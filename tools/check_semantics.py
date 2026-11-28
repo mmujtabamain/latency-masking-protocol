@@ -13,6 +13,10 @@ SOURCES = [
     ROOT / "bindings/gpui/api/generated/style_ops.c3",
     ROOT / "bindings/gpui/api/style.c3",
     ROOT / "bindings/gpui/api/element.c3",
+    ROOT / "bindings/gpui/components/button.c3",
+    ROOT / "bindings/gpui/components/image.c3",
+    ROOT / "bindings/gpui/components/input.c3",
+    ROOT / "bindings/gpui/components/scroll.c3",
 ]
 
 EXPECTED = {
@@ -22,6 +26,7 @@ EXPECTED = {
     "op_f32x2": "F32x2",
     "op_data": "Data",
     "op_u64": "U64",
+    "op_callback": "Callback",
     "op": None,
 }
 
