@@ -46,3 +46,15 @@ fn Element Element.on_mouse_up(Element self, ClickCallback callback)
 	protocol::op_callback(self, abi::OP_ON_MOUSE_UP, id);
 	return self;
 }
+
+fn Element Element.on_key_down(Element self, KeyCallback callback)
+{
+	protocol::op_callback(self, abi::OP_ON_KEY_DOWN, runtime::register_key(callback));
+	return self;
+}
+
+fn Element Element.on_key_up(Element self, KeyCallback callback)
+{
+	protocol::op_callback(self, abi::OP_ON_KEY_UP, runtime::register_key(callback));
+	return self;
+}

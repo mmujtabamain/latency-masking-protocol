@@ -47,3 +47,27 @@ fn Element Element.flex_1(Element self)
 {
 	return self.flex_grow(1).flex_shrink(1).flex_basis_percent(0);
 }
+
+fn Element Element.left(Element self, float value)
+{
+	protocol::op_f32(self, abi::OP_LEFT_PX, value);
+	return self;
+}
+
+fn Element Element.top(Element self, float value)
+{
+	protocol::op_f32(self, abi::OP_TOP_PX, value);
+	return self;
+}
+
+fn Element Element.right(Element self, float value)
+{
+	protocol::op_f32(self, abi::OP_RIGHT_PX, value);
+	return self;
+}
+
+fn Element Element.bottom(Element self, float value)
+{
+	protocol::op_f32(self, abi::OP_BOTTOM_PX, value);
+	return self;
+}
