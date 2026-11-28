@@ -1,30 +1,97 @@
 # Latency Masking Protocol
 
-C3 executable with the `project.json` target `latency-masking-protocol`.
+A small C3 client/server world built on the `gpui` bindings. The server owns
+one box per connected client; every client renders all boxes and moves its own
+box with WASD or the arrow keys.
+
+## Targets
+
+- `server` — authoritative HTTP server. Opens a GPUI window by default and
+  shows the shared world. Pass `--headless` to run without a window.
+- `client` — GPUI connect form and world view.
 
 ## GPUI bindings
 
 The `gpui` module under `bindings/gpui/` provides a fluent C3 API over the
-vendored GPUI.NET native host. The acceptance example in `src/main.c3` opens a
-native window, renders a dark background, and centers a rounded blue box.
+vendored GPUI.NET native host. Applications construct native elements in C3;
+the host performs layout, text shaping, painting, and window management.
 
-Build the native host once with `./native/build_host.sh`, then run the
-application with `./run.sh`.
+Build the native host once with `./native/build_host.sh`, then run either
+target with `./run.sh`.
 
 - [docs/architecture.md](docs/architecture.md)
 - [docs/abi.md](docs/abi.md)
 - [docs/packaging.md](docs/packaging.md)
 - [docs/performance.md](docs/performance.md)
 
-Runnable examples live under `examples/`:
+## Build and run
 
-- `dashboard` — cards, text, borders, padding, and gaps.
-- `counter` — click callbacks, state, and explicit invalidation.
-- `input` — retained text input with change dispatch.
-- `scroll` — retained scrolling with a scrollbar.
-- `list` — a 10,000-item virtualized list with batch rendering.
-- `windows` — opening and closing a second native window.
-- `package` — a clean project that depends on `dist/gpui.c3l`.
+```sh
+./setup.sh
+./run.sh server          # GUI server on 127.0.0.1:8080
+./run.sh server -- --headless
+./run.sh client          # client with a connect form
+```
+
+Run the client with an optional prefilled address:
+
+```sh
+./run.sh client -- 127.0.0.1 8080
+./run.sh client -- 127.0.0.1 8080 --connect   # skip the form
+```
+
+Pass `release` as the preset for an optimized build:
+
+```sh
+./run.sh server release -- --headless
+./run.sh client release
+```
+
+Manual commands:
+
+```sh
+.c3/c3c build server
+.c3/c3c build client
+.c3/c3c test
+```
+
+## Server options
+
+```text
+server [--headless] [--bind <address>] [--port <port>]
+```
+
+Defaults are `127.0.0.1:8080`. Use `--bind 0.0.0.0` to accept connections from
+other machines. The server assigns each client an ID, spawn position, and color.
+Clients are removed after five seconds without a request.
+
+## Controls
+
+- `W` / up, `S` / down, `A` / left, `D` / right move the client's own box.
+- The own box has a white border.
+- Close the window to leave.
+
+## HTTP API
+
+The server speaks a minimal HTTP/1.1 keep-alive protocol with
+`Content-Length`. Responses are plain text: the first line is the requesting
+client ID, followed by one `id x y color` line per box.
+
+| Request | Body | Response |
+| --- | --- | --- |
+| `POST /join` | empty | world with the new client ID |
+| `POST /input` | `id dx dy`, each move component `-1..1` | updated world |
+| `POST /leave` | `id` | `ok` |
+| `GET /state` | — | world with client ID `0` |
+| `GET /health` | — | `ok` |
+
+Example:
+
+```sh
+curl -X POST http://127.0.0.1:8080/join
+curl -X POST -d '1 1 0' http://127.0.0.1:8080/input
+curl http://127.0.0.1:8080/state
+```
 
 ## Toolchain
 
@@ -52,25 +119,15 @@ On macOS, install the Xcode command line tools.
 
 ```sh
 ./setup.sh
-./run.sh
+./run.sh server
 ```
 
-Pass `release` to either launcher for a release build (`-O3`); debug (`-O0`)
-is the default. Manual commands:
+`.c3/c3fmt --help` and `.c3/c3_ls --version` work after setup.
 
-```sh
-.c3/c3c build
-.c3/c3c test
-.c3/c3c run
-.c3/c3fmt --help
-.c3/c3_ls --version
-```
-
-`setup.sh` is repeatable machine setup. `run.sh` builds and runs the
-`latency-masking-protocol` executable with `build/<preset>/` as its working
-directory. Setup without `--clean` reuses `.c3/`, fetched libraries, and build
-output. `--clean` discards `.c3/`, `build/`, and downloaded toolchain archives
-and downloads the compiler fresh.
+`setup.sh` is repeatable machine setup. `run.sh` builds and runs one target
+with `build/<preset>/` as its working directory. Setup without `--clean`
+reuses `.c3/`, fetched libraries, and build output. `--clean` discards `.c3/`,
+`build/`, and downloaded toolchain archives and downloads the compiler fresh.
 
 ## Editors
 
@@ -159,9 +216,9 @@ For an existing repository, use `git remote -v` to inspect the remote. Use
 
 ## Sources and assets
 
-Sources are discovered recursively in `src/` via `"sources": [ "src/**" ]` in
-`project.json`, tests in `test/` via `"test-sources": [ "test/**" ]`, and
-`LICENSE` comes from `c3c init`.
+Sources are discovered recursively in `src/shared/`, `src/server/`, and
+`src/client/` via target source lists in `project.json`. Tests live in `test/`
+via `"test-sources": [ "test/**" ]`, and `LICENSE` comes from `c3c init`.
 
-Files in `assets/` are copied beside the executable after building in
+Files in `assets/` are copied beside the executables after building in
 `setup.sh` / `run.sh`, and the run launcher executes from `build/<preset>/`.

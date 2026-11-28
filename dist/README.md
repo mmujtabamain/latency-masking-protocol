@@ -29,4 +29,5 @@ GPUI_DOTNET_LIB=/path/to/libgpui_dotnet.dylib
 or place `libgpui_dotnet.dylib` beside the executable or in
 `native/prebuilt/macos-aarch64/` relative to the working directory.
 
-See `examples/package/` for a complete clean project.
+The JSON snippet above is the complete project configuration needed by a
+consumer.

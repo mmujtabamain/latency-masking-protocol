@@ -79,8 +79,8 @@ build inputs, not tracked source.
 The acceptance application is built and run with:
 
 ```sh
-./run.sh debug
-GPUI_TRACE=1 ./build/debug/latency-masking-protocol
+./run.sh server
+GPUI_TRACE=1 ./build/debug/server
 ```
 
 A successful frame logs:
@@ -116,7 +116,7 @@ A clean C3 project can depend on the package without referencing `bindings/**`:
 ```
 
 Set `GPUI_DOTNET_LIB` to the packaged dylib or place it in the loader search
-paths. `examples/package/` is a complete working example.
+paths. `dist/README.md` shows the minimal project shape.
 
 The host is built with GPUI's `font-kit` feature and embeds
 `assets/fonts/Inter-Regular.ttf`; the package therefore does not need a
