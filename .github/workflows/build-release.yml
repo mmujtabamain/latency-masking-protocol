@@ -173,8 +173,8 @@ jobs:
           & $gflags /i testrun.exe +sls
           try {
               & $cdb -g -G -logo loader.log .\testrun.exe --test-filter native_host_is_compatible | Out-Null
-              Select-String -Path loader.log -Pattern 'c0000139|c0000138|Ldrp.*ERROR|procedure.*not found|ordinal.*not found' |
-                  ForEach-Object { Write-Host "::notice::$($_.Line.Trim())" }
+              $failure = Select-String -Path loader.log -Pattern '0xc0000139|0xc0000138| - ERROR:' -CaseSensitive
+              $failure | Select-Object -Last 8 | ForEach-Object { Write-Host "::error::$($_.Line.Trim())" }
           } finally {
               & $gflags /i testrun.exe -sls
           }
