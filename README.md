@@ -72,6 +72,11 @@ Clients are removed after five seconds without a request.
 - Edge markers show the direction and ID of players outside the view.
 - Close the window to leave.
 
+The client predicts its own movement and interpolates the camera between
+movement steps. Server snapshots confirm the sent inputs, and the client
+replays any pending inputs from the confirmed position. Other players use
+their latest server positions.
+
 Each client window has its own **Sending delay**. The client waits that long
 before sending a join or movement request. The server window has one
 **Processing delay**, which the server waits before applying each received

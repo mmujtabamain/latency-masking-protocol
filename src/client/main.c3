@@ -9,6 +9,7 @@ import std::math;
 import std::net::tcp;
 import std::thread;
 import std::time;
+import std::time::clock;
 
 enum UiState
 {
@@ -38,9 +39,7 @@ struct MarkerPosition
 struct ClientState
 {
 	UiState state;
-	int self_id;
-	int count;
-	BoxState[shared::MAX_CLIENTS] boxes;
+	WorldState world;
 	char[256] error;
 	int error_length;
 }
@@ -52,6 +51,8 @@ struct WorkerArg
 
 Mutex g_state_mutex;
 ClientState g_client;
+Prediction g_prediction;
+Clock g_next_input;
 uint g_attempt;
 uint g_held;
 bool g_stop;
@@ -107,20 +108,41 @@ fn void set_error(String message, uint attempt)
 	(void)gpui::notify();
 }
 
-fn void set_world(WorldState* world, uint attempt)
+fn BoxState* local_box(WorldState* world)
 {
+	foreach (&box : world.boxes[:world.count])
+	{
+		if (box.id == world.self_id) return box;
+	}
+	return null;
+}
+
+fn bool set_world(WorldState* world, uint attempt, int acknowledged = 0)
+{
+	BoxState* self = local_box(world);
+	if (!self) return false;
+
 	g_state_mutex.lock()!!;
 	if (g_stop || g_attempt != attempt)
 	{
 		g_state_mutex.unlock();
-		return;
+		return false;
 	}
+	Clock now = clock::now();
+	if (g_client.state == UiState.CONNECTED)
+	{
+		g_prediction.reconcile(self.x, self.y, acknowledged, now);
+	}
+	else
+	{
+		g_prediction.reset(self.x, self.y, now);
+		g_next_input = now;
+	}
+	g_client.world = *world;
 	g_client.state = UiState.CONNECTED;
-	g_client.self_id = world.self_id;
-	g_client.count = world.count;
-	for (int i = 0; i < world.count; i++) g_client.boxes[i] = world.boxes[i];
 	g_state_mutex.unlock();
 	(void)gpui::notify();
+	return true;
 }
 
 fn void set_connecting(uint attempt)
@@ -263,13 +285,37 @@ fn void key_up(KeyEvent event)
 	g_state_mutex.unlock();
 }
 
-fn void input_direction(int* dx, int* dy)
+fn MoveInput input_direction(uint held)
 {
-	g_state_mutex.lock()!!;
-	uint held = g_held;
-	g_state_mutex.unlock();
-	*dx = (held & HELD_RIGHT ? 1 : 0) - (held & HELD_LEFT ? 1 : 0);
-	*dy = (held & HELD_DOWN ? 1 : 0) - (held & HELD_UP ? 1 : 0);
+	return {
+		(held & HELD_RIGHT ? 1 : 0) - (held & HELD_LEFT ? 1 : 0),
+		(held & HELD_DOWN ? 1 : 0) - (held & HELD_UP ? 1 : 0),
+	};
+}
+
+fn int animation_thread(void* argument)
+{
+	Clock last_frame = clock::now();
+	while (true)
+	{
+		(void)thread::sleep_ms(16);
+		Clock now = clock::now();
+		g_state_mutex.lock()!!;
+		bool stop = g_stop;
+		bool connected = g_client.state == UiState.CONNECTED;
+		if (connected && now >= g_next_input)
+		{
+			// Skip missed ticks after a stall so a held key cannot cause a burst of movement.
+			g_next_input = now + INPUT_INTERVAL - (now - g_next_input) % INPUT_INTERVAL;
+			g_prediction.push(input_direction(g_held), now);
+		}
+		bool redraw = connected && g_prediction.needs_frame(last_frame);
+		g_state_mutex.unlock();
+		if (stop) break;
+		if (redraw) (void)gpui::notify();
+		last_frame = now;
+	}
+	return 0;
 }
 
 fn bool send_world_request(tcp::TcpSocket* socket, String path, String body, char[] buffer,
@@ -279,6 +325,34 @@ fn bool send_world_request(tcp::TcpSocket* socket, String path, String body, cha
 	if (delay > 0) (void)thread::sleep_ms(delay);
 	if (!attempt_is_current(attempt)) return false;
 	return http::request(socket, "POST", path, body, buffer, response);
+}
+
+fn bool synchronize_inputs(tcp::TcpSocket* socket, char[] buffer, int self_id, uint attempt)
+{
+	@pool()
+	{
+		MoveInput[shared::MAX_INPUT_BATCH] inputs;
+		g_state_mutex.lock()!!;
+		int count = g_prediction.copy_pending(inputs[..]);
+		g_state_mutex.unlock();
+
+		String body = shared::wire_encode_input(self_id, inputs[:count]);
+		http::Response response;
+		if (!send_world_request(socket, "/input", body, buffer, &response, attempt))
+		{
+			set_error("Connection to the server was lost.", attempt);
+			return false;
+		}
+		// The single in-flight request makes this response an acknowledgement of this batch.
+		WorldState world;
+		if (response.status != 200 || !shared::wire_decode_state(response.body, &world)
+			|| world.self_id != self_id || !set_world(&world, attempt, count))
+		{
+			set_error("The server returned an invalid world.", attempt);
+			return false;
+		}
+		return true;
+	};
 }
 
 fn int network_thread(void* argument)
@@ -311,7 +385,7 @@ fn int network_thread(void* argument)
 		}
 
 		WorldState world;
-		if (!shared::wire_decode_state(response.body, &world) || world.self_id == 0)
+		if (!shared::wire_decode_state(response.body, &world) || world.self_id == 0 || !set_world(&world, attempt))
 		{
 			set_error("The server returned an invalid world.", attempt);
 			(void)socket.close();
@@ -319,27 +393,11 @@ fn int network_thread(void* argument)
 		}
 
 		int self_id = world.self_id;
-		set_world(&world, attempt);
 
 		while (attempt_is_current(attempt))
 		{
-			int dx;
-			int dy;
-			input_direction(&dx, &dy);
-			MoveInput[1] inputs = { { dx, dy } };
-			String body = shared::wire_encode_input(self_id, inputs[..]);
-			if (!send_world_request(&socket, "/input", body, buffer[..], &response, attempt))
-			{
-				set_error("Connection to the server was lost.", attempt);
-				break;
-			}
-			if (response.status != 200 || !shared::wire_decode_state(response.body, &world))
-			{
-				set_error("The server returned an invalid world.", attempt);
-				break;
-			}
-			set_world(&world, attempt);
-			(void)thread::sleep_ms(33);
+			(void)thread::sleep_ms(shared::INPUT_STEP_MS);
+			if (!synchronize_inputs(&socket, buffer[..], self_id, attempt)) break;
 		}
 
 		(void)socket.close();
@@ -445,17 +503,13 @@ fn MarkerPosition marker_position(float dx, float dy, float half_width, float ha
 	return projected;
 }
 
-fn gpui::Element render_world(WorldState* world)
+fn gpui::Element render_world(WorldState* world, CameraPosition camera)
 {
 	gpui::Element view = gpui::div().size_full().relative().overflow_hidden().focus_target("world").focus_tab_stop(true)
 		.on_key_down(&key_down)
 		.on_key_up(&key_up);
 
-	BoxState* self = null;
-	foreach (&box : world.boxes[:world.count])
-	{
-		if (box.id == world.self_id) self = box;
-	}
+	BoxState* self = local_box(world);
 	if (!self) return view;
 
 	float width = VIEW_WIDTH;
@@ -463,8 +517,8 @@ fn gpui::Element render_world(WorldState* world)
 	gpui::viewport_size(&width, &height);
 	float center_x = width / 2;
 	float center_y = height / 2;
-	float origin_x = center_x - (float)self.x;
-	float origin_y = center_y - (float)self.y;
+	float origin_x = center_x - camera.x;
+	float origin_y = center_y - camera.y;
 	view = view.child(shared::grid(width, height, origin_x, origin_y, shared::GRID_STEP))
 		.child(gpui::div().absolute().left(origin_x).top(origin_y).size(shared::WORLD_WIDTH, shared::WORLD_HEIGHT)
 			.border(1).border_color(0x57575EFF));
@@ -474,8 +528,8 @@ fn gpui::Element render_world(WorldState* world)
 	foreach (&box : world.boxes[:world.count])
 	{
 		if (box.id == self.id) continue;
-		float dx = (float)box.x - (float)self.x;
-		float dy = (float)box.y - (float)self.y;
+		float dx = (float)box.x - camera.x;
+		float dy = (float)box.y - camera.y;
 		float half_box = shared::BOX_SIZE / 2;
 		if (math::abs(dx) < center_x + half_box && math::abs(dy) < center_y + half_box)
 		{
@@ -503,10 +557,8 @@ fn gpui::Element render()
 {
 	g_state_mutex.lock()!!;
 	UiState state = g_client.state;
-	WorldState world;
-	world.self_id = g_client.self_id;
-	world.count = g_client.count;
-	for (int i = 0; i < g_client.count; i++) world.boxes[i] = g_client.boxes[i];
+	WorldState world = g_client.world;
+	CameraPosition camera = g_prediction.position_at(clock::now());
 	char[256] error_buffer;
 	int error_length = g_client.error_length;
 	if (error_length > 0) mem::copy(&error_buffer, &g_client.error, error_length);
@@ -526,7 +578,7 @@ fn gpui::Element render()
 	if (state == UiState.CONNECTED)
 	{
 		return gpui::div().size_full().relative().overflow_hidden()
-			.child(render_world(&world))
+			.child(render_world(&world, camera))
 			.child(gpui::div().absolute().left(12).bottom(8).padding_x(10).padding_y(6).rounded(6)
 				.bg(0x18181BFF).child(render_sending_delay()));
 	}
@@ -561,6 +613,12 @@ fn void main(String[] args)
 	}
 	copy_buffer(g_host[..], &g_host_length, host);
 	copy_buffer(g_port[..], &g_port_length, port);
+	Thread animator;
+	if (catch err = animator.create(&animation_thread, null))
+	{
+		io::eprintn("Could not start the client animation thread.");
+		return;
+	}
 	if (auto_connect) connect_clicked();
 
 	(void)gpui::run(
@@ -574,4 +632,5 @@ fn void main(String[] args)
 	g_state_mutex.lock()!!;
 	g_stop = true;
 	g_state_mutex.unlock();
+	(void)animator.join();
 }
