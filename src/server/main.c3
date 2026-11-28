@@ -19,27 +19,10 @@ tcp::TcpServerSocket g_listener;
 
 const int VIEW_WIDTH = 720;
 const int VIEW_HEIGHT = 730;
-const int CONTROLS_HEIGHT = 132;
-// Both directions together must fit inside the connection and player timeouts.
-const int MAX_DELAY_MS = 2000;
+const int CONTROLS_HEIGHT = 112;
 
-struct DelaySettings
-{
-	int to_server_ms;
-	int to_client_ms;
-}
-
-struct DelayField
-{
-	char[16] value;
-	int length;
-}
-
-Mutex g_delay_mutex;
-DelaySettings g_delays;
-DelayField g_to_server = { .value[0] = '0', .length = 1 };
-DelayField g_to_client = { .value[0] = '0', .length = 1 };
-bool g_invalid_delays;
+int g_processing_delay_ms;
+DelayField g_processing_delay = { .draft[0] = '0', .length = 1 };
 
 struct ConnectionArg
 {
@@ -78,17 +61,10 @@ fn bool parse_args(String[] args)
 	return true;
 }
 
-fn DelaySettings delay_settings()
-{
-	g_delay_mutex.lock()!!;
-	defer g_delay_mutex.unlock();
-	return g_delays;
-}
-
 fn void handle_world_request(tcp::TcpSocket* socket, http::Request* request)
 {
-	DelaySettings delays = delay_settings();
-	if (delays.to_server_ms > 0) (void)thread::sleep_ms(delays.to_server_ms);
+	int delay = mem::@atomic_load(g_processing_delay_ms);
+	if (delay > 0) (void)thread::sleep_ms(delay);
 
 	WorldState state;
 	DString snapshot = { };
@@ -124,7 +100,6 @@ fn void handle_world_request(tcp::TcpSocket* socket, http::Request* request)
 		body = snapshot.str_view();
 		if (!g_headless) (void)gpui::notify();
 	}
-	if (delays.to_client_ms > 0) (void)thread::sleep_ms(delays.to_client_ms);
 	(void)http::respond(socket, status, body);
 }
 
@@ -221,76 +196,41 @@ fn int accept_loop(void* argument)
 	return 0;
 }
 
-fn void update_delay_field(DelayField* field, String value)
+fn void processing_delay_changed(String value)
 {
-	field.length = 0;
-	if (value.len > field.value.len) return;
-	field.length = (int)value.len;
-	if (field.length > 0) mem::copy(&field.value, value.ptr, field.length);
+	g_processing_delay.edit(value);
 }
 
-fn void to_server_changed(String value)
+fn void apply_processing_delay()
 {
-	update_delay_field(&g_to_server, value);
-}
-
-fn void to_client_changed(String value)
-{
-	update_delay_field(&g_to_client, value);
-}
-
-fn int parse_delay_ms(DelayField* field)
-{
-	String value = ((String)field.value[:field.length]).trim();
-	for (sz i = 0; i < value.len; i++)
-	{
-		if (value[i] < '0' || value[i] > '9') return -1;
-	}
-	int delay = value.to_int() ?? -1;
-	return delay <= MAX_DELAY_MS ? delay : -1;
-}
-
-fn void apply_delays()
-{
-	int to_server = parse_delay_ms(&g_to_server);
-	int to_client = parse_delay_ms(&g_to_client);
-	g_invalid_delays = to_server < 0 || to_client < 0;
-	if (!g_invalid_delays)
-	{
-		g_delay_mutex.lock()!!;
-		g_delays = { to_server, to_client };
-		g_delay_mutex.unlock();
-	}
+	int delay = g_processing_delay.milliseconds();
+	g_processing_delay.invalid = delay < 0;
+	if (!g_processing_delay.invalid) mem::@atomic_store(g_processing_delay_ms, delay);
 	(void)gpui::notify();
 }
 
-fn void submit_delays(String value)
+fn void submit_processing_delay(String value)
 {
-	apply_delays();
+	processing_delay_changed(value);
+	apply_processing_delay();
 }
 
 fn gpui::Element render_controls(int player_count)
 {
-	DelaySettings delays = delay_settings();
-	gpui::Element status = g_invalid_delays
-		? gpui::textf("Enter a whole number from 0 to %d ms in each field.", MAX_DELAY_MS).text_color(0xFCA5A5FF)
-		: gpui::textf("Applied delays  ·  To server %d ms  ·  To client %d ms", delays.to_server_ms, delays.to_client_ms)
-			.text_color(0xA1A1AAFF);
+	int applied = mem::@atomic_load(g_processing_delay_ms);
+	gpui::Element status = g_processing_delay.invalid
+		? gpui::textf("Enter a whole number from 0 to %d ms.", shared::MAX_DELAY_MS).text_color(0xFCA5A5FF)
+		: gpui::textf("Active delay %d ms", applied).text_color(0xA1A1AAFF);
 	return gpui::div().width_full().height(CONTROLS_HEIGHT).flex_none().flex().flex_col().gap(8)
 		.padding_x(16).padding_y(10).bg(0x18181BFF)
 		.child(gpui::textf("Server %s:%d  ·  %d connected", g_bind, g_port, player_count)
 			.text_size(14).text_color(0xF4F4F5FF))
-		.child(gpui::div().flex().items_end().gap(10)
-			.child(gpui::div().flex_1().flex().flex_col().gap(4)
-				.child(gpui::text("Client → server (ms)").text_size(12).text_color(0xD4D4D8FF))
-				.child(gpui::input("to-server-delay").value((String)g_to_server.value[:g_to_server.length])
-					.on_change(&to_server_changed).on_submit(&submit_delays)))
-			.child(gpui::div().flex_1().flex().flex_col().gap(4)
-				.child(gpui::text("Server → client (ms)").text_size(12).text_color(0xD4D4D8FF))
-				.child(gpui::input("to-client-delay").value((String)g_to_client.value[:g_to_client.length])
-					.on_change(&to_client_changed).on_submit(&submit_delays)))
-			.child(gpui::button("Apply delays").flex_none().padding_x(14).height(34).rounded(6)
-				.bg(0xE4E4E7FF).text_color(0x18181BFF).on_click(&apply_delays)))
+		.child(gpui::div().flex().items_center().gap(10)
+			.child(gpui::text("Processing delay (ms)").text_size(13).text_color(0xD4D4D8FF))
+			.child(gpui::input("processing-delay").width(80).value(g_processing_delay.value())
+				.on_change(&processing_delay_changed).on_submit(&submit_processing_delay))
+			.child(gpui::button("Apply").flex_none().padding_x(14).height(32).rounded(6)
+				.bg(0xE4E4E7FF).text_color(0x18181BFF).on_click(&apply_processing_delay)))
 		.child(status.text_size(12));
 }
 
@@ -338,7 +278,6 @@ fn void main(String[] args)
 	}
 
 	world_init();
-	g_delay_mutex.init()!!;
 
 	tcp::TcpServerSocket? listener = tcp::listen(g_bind, g_port, 128, net::SocketOption.REUSEADDR);
 	if (catch err = listener)

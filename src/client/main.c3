@@ -27,6 +27,7 @@ const int VIEW_WIDTH    = 900;
 const int VIEW_HEIGHT   = 600;
 const int MARKER_WIDTH  = 64;
 const int MARKER_HEIGHT = 24;
+const int DELAY_PANEL_INSET = 72;
 
 struct MarkerPosition
 {
@@ -56,6 +57,8 @@ uint g_held;
 bool g_stop;
 bool g_focus_pending;
 UiState g_last_ui_state;
+int g_sending_delay_ms;
+DelayField g_sending_delay = { .draft[0] = '0', .length = 1 };
 
 char[128] g_host;
 int g_host_length;
@@ -91,7 +94,7 @@ fn bool key_matches(String key, String name)
 fn void set_error(String message, uint attempt)
 {
 	g_state_mutex.lock()!!;
-	if (g_attempt != attempt)
+	if (g_stop || g_attempt != attempt)
 	{
 		g_state_mutex.unlock();
 		return;
@@ -107,7 +110,7 @@ fn void set_error(String message, uint attempt)
 fn void set_world(WorldState* world, uint attempt)
 {
 	g_state_mutex.lock()!!;
-	if (g_attempt != attempt)
+	if (g_stop || g_attempt != attempt)
 	{
 		g_state_mutex.unlock();
 		return;
@@ -135,7 +138,7 @@ fn void set_connecting(uint attempt)
 fn bool attempt_is_current(uint attempt)
 {
 	g_state_mutex.lock()!!;
-	bool current = g_attempt == attempt;
+	bool current = !g_stop && g_attempt == attempt;
 	g_state_mutex.unlock();
 	return current;
 }
@@ -150,12 +153,56 @@ fn void port_changed(String value)
 	copy_buffer(g_port[..], &g_port_length, value);
 }
 
+fn void sending_delay_changed(String value)
+{
+	g_sending_delay.edit(value);
+}
+
+fn bool store_sending_delay()
+{
+	int delay = g_sending_delay.milliseconds();
+	g_sending_delay.invalid = delay < 0;
+	if (g_sending_delay.invalid) return false;
+	mem::@atomic_store(g_sending_delay_ms, delay);
+	return true;
+}
+
+fn void focus_world()
+{
+	(void)gpui::focus("world");
+}
+
+fn void apply_sending_delay()
+{
+	if (store_sending_delay() && g_last_ui_state == UiState.CONNECTED) focus_world();
+	(void)gpui::notify();
+}
+
+fn void submit_sending_delay(String value)
+{
+	sending_delay_changed(value);
+	apply_sending_delay();
+}
+
+fn void sending_delay_focus_changed(bool focused)
+{
+	if (!focused) return;
+	g_state_mutex.lock()!!;
+	g_held = 0;
+	g_state_mutex.unlock();
+}
+
 fn void connect_clicked()
 {
 	g_state_mutex.lock()!!;
 	UiState state = g_client.state;
 	g_state_mutex.unlock();
 	if (state == UiState.CONNECTING) return;
+	if (!store_sending_delay())
+	{
+		(void)gpui::notify();
+		return;
+	}
 
 	copy_buffer(g_connect_host[..], &g_connect_host_length, (String)g_host[:g_host_length]);
 	g_connect_port = ((String)g_port[:g_port_length]).to_int() ?? 0;
@@ -169,7 +216,6 @@ fn void connect_clicked()
 		return;
 	}
 
-	g_stop = false;
 	g_state_mutex.lock()!!;
 	g_attempt++;
 	g_held = 0;
@@ -226,6 +272,15 @@ fn void input_direction(int* dx, int* dy)
 	*dy = (held & HELD_DOWN ? 1 : 0) - (held & HELD_UP ? 1 : 0);
 }
 
+fn bool send_world_request(tcp::TcpSocket* socket, String path, String body, char[] buffer,
+	http::Response* response, uint attempt)
+{
+	int delay = mem::@atomic_load(g_sending_delay_ms);
+	if (delay > 0) (void)thread::sleep_ms(delay);
+	if (!attempt_is_current(attempt)) return false;
+	return http::request(socket, "POST", path, body, buffer, response);
+}
+
 fn int network_thread(void* argument)
 {
 	@pool_init(mem, 1 << 16)
@@ -248,7 +303,7 @@ fn int network_thread(void* argument)
 
 		char[http::MAX_HEADER * 2] buffer;
 		http::Response response;
-		if (!http::request(&socket, "POST", "/join", "", buffer[..], &response) || response.status != 200)
+		if (!send_world_request(&socket, "/join", "", buffer[..], &response, attempt) || response.status != 200)
 		{
 			set_error("The server rejected the join request.", attempt);
 			(void)socket.close();
@@ -266,13 +321,13 @@ fn int network_thread(void* argument)
 		int self_id = world.self_id;
 		set_world(&world, attempt);
 
-		while (!g_stop && attempt_is_current(attempt))
+		while (attempt_is_current(attempt))
 		{
 			int dx;
 			int dy;
 			input_direction(&dx, &dy);
 			String body = shared::wire_encode_input(self_id, dx, dy);
-			if (!http::request(&socket, "POST", "/input", body, buffer[..], &response))
+			if (!send_world_request(&socket, "/input", body, buffer[..], &response, attempt))
 			{
 				set_error("Connection to the server was lost.", attempt);
 				break;
@@ -287,9 +342,25 @@ fn int network_thread(void* argument)
 		}
 
 		(void)socket.close();
-		if (!g_stop) set_error("Connection to the server was lost.", attempt);
 	};
 	return 0;
+}
+
+fn gpui::Element render_sending_delay()
+{
+	int applied = mem::@atomic_load(g_sending_delay_ms);
+	gpui::Element status = g_sending_delay.invalid
+		? gpui::textf("Enter a whole number from 0 to %d ms.", shared::MAX_DELAY_MS).text_color(0xFCA5A5FF)
+		: gpui::textf("Active delay %d ms", applied).text_color(0xA1A1AAFF);
+	return gpui::div().flex().flex_col().gap(4)
+		.child(gpui::div().flex().items_center().gap(8)
+			.child(gpui::text("Sending delay (ms)").text_size(12).text_color(0xD4D4D8FF))
+			.child(gpui::input("sending-delay").width(68).value(g_sending_delay.value())
+				.on_change(&sending_delay_changed).on_submit(&submit_sending_delay)
+				.on_focus_changed(&sending_delay_focus_changed))
+			.child(gpui::button("Apply").flex_none().padding_x(10).height(30).rounded(6)
+				.bg(0xE4E4E7FF).text_color(0x18181BFF).on_click(&apply_sending_delay)))
+		.child(status.text_size(12));
 }
 
 fn gpui::Element render_form(UiState state, String error)
@@ -321,6 +392,7 @@ fn gpui::Element render_form(UiState state, String error)
 			.child(gpui::text("Port").text_size(13).text_color(0xD4D4D8FF))
 			.child(gpui::input("port").value((String)g_port[:g_port_length]).on_change(&port_changed)
 				.on_submit(&connect_submitted))
+			.child(render_sending_delay())
 			.child(button)
 			.child(status));
 }
@@ -348,7 +420,7 @@ fn bool marker_overlaps(MarkerPosition point, MarkerPosition[] placed)
 fn MarkerPosition marker_position(float dx, float dy, float half_width, float half_height, MarkerPosition[] placed)
 {
 	float edge_x = math::max(0.0f, half_width - MARKER_WIDTH / 2 - 10);
-	float edge_y = math::max(0.0f, half_height - MARKER_HEIGHT / 2 - 32);
+	float edge_y = math::max(0.0f, half_height - MARKER_HEIGHT / 2 - DELAY_PANEL_INSET);
 	if (edge_x == 0 || edge_y == 0) return { };
 
 	float horizontal = math::abs(dx) / edge_x;
@@ -374,7 +446,7 @@ fn MarkerPosition marker_position(float dx, float dy, float half_width, float ha
 
 fn gpui::Element render_world(WorldState* world)
 {
-	gpui::Element view = gpui::div().size_full().relative().overflow_hidden().focus_target("world").focus_tab_stop(false)
+	gpui::Element view = gpui::div().size_full().relative().overflow_hidden().focus_target("world").focus_tab_stop(true)
 		.on_key_down(&key_down)
 		.on_key_up(&key_up);
 
@@ -422,7 +494,8 @@ fn gpui::Element render_world(WorldState* world)
 	return view.child(shared::player_square(self, center_x, center_y, shared::BOX_SIZE, true))
 		.child(gpui::div().absolute().left(12).top(10).padding_x(8).padding_y(4).rounded(5).bg(shared::FIELD_BACKGROUND)
 			.child(gpui::textf("Client %d  ·  %d connected  ·  WASD / arrows", self.id, world.count)
-				.text_size(12).text_color(0xD4D4D8FF)));
+				.text_size(12).text_color(0xD4D4D8FF)))
+		.child(gpui::div().absolute().left(0).right(0).top(0).bottom(DELAY_PANEL_INSET).on_mouse_down(&focus_world));
 }
 
 fn gpui::Element render()
@@ -438,14 +511,24 @@ fn gpui::Element render()
 	if (error_length > 0) mem::copy(&error_buffer, &g_client.error, error_length);
 	g_state_mutex.unlock();
 
-	if (state == UiState.CONNECTED && g_last_ui_state != UiState.CONNECTED) g_focus_pending = true;
+	if (state == UiState.CONNECTED && g_last_ui_state != UiState.CONNECTED)
+	{
+		g_focus_pending = true;
+		(void)gpui::notify();
+	}
 	g_last_ui_state = state;
 	if (state == UiState.CONNECTED && g_focus_pending)
 	{
 		if (gpui::focus("world") == 0) g_focus_pending = false;
 	}
 
-	if (state == UiState.CONNECTED) return render_world(&world);
+	if (state == UiState.CONNECTED)
+	{
+		return gpui::div().size_full().relative().overflow_hidden()
+			.child(render_world(&world))
+			.child(gpui::div().absolute().left(12).bottom(8).padding_x(10).padding_y(6).rounded(6)
+				.bg(0x18181BFF).child(render_sending_delay()));
+	}
 	return render_form(state, (String)error_buffer[:error_length]);
 }
 
@@ -487,5 +570,7 @@ fn void main(String[] args)
 			.render = &render,
 		}
 	);
+	g_state_mutex.lock()!!;
 	g_stop = true;
+	g_state_mutex.unlock();
 }
