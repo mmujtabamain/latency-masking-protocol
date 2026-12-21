@@ -11,6 +11,7 @@ struct Player
 	BoxState box;
 	Clock joined_at;
 	Commands commands;
+	bool moving;
 }
 
 // Only the ENet service thread owns players. The GUI reads a published copy.
@@ -33,6 +34,7 @@ fn void join_player(int slot, Clock now)
 	int id = g_next_id++;
 	player.box = { id, (float)(70 + slot % 8 * 105), (float)(80 + slot / 8 * 110), shared::box_color(id) };
 	player.joined_at = now + time::ms(mem::@atomic_load(g_processing_delay_ms));
+	g_trace.event(shared::clock_us(now), "join", "\"id\":%d,\"slot\":%d", id, slot);
 }
 
 fn WorldState advance_world(Clock now)
@@ -42,6 +44,12 @@ fn WorldState advance_world(Clock now)
 	{
 		if (!player.box.id || now < player.joined_at) continue;
 		MoveInput input = player.commands.consume(now);
+		bool moving = input.dx || input.dy;
+		if (moving && !player.moving)
+		{
+			g_trace.event(shared::clock_us(now), "apply", "\"id\":%d,\"seq\":%d", player.box.id, player.commands.applied);
+		}
+		player.moving = moving;
 		Position position = shared::simulate({ player.box.x, player.box.y }, input);
 		player.box.x = position.x;
 		player.box.y = position.y;

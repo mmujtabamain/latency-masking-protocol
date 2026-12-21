@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Run one LMP trial: a headless server and several headless bots on this machine.
+
+Every process writes a JSON-lines trace on the shared monotonic clock into the trial directory.
+"""
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+SUFFIX = ".exe" if sys.platform == "win32" else ""
+
+
+def free_port():
+    with socket.socket(type=socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def wait_for_text(path, text, process, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"{path.name}: process exited with {process.returncode}")
+        if path.exists() and text in path.read_text(errors="replace"):
+            return
+        time.sleep(0.05)
+    raise TimeoutError(f"timed out waiting for {text!r} in {path}")
+
+
+def run_trial(build, out, bots=3, seed=1, duration=8.0, mode="server", script="onsets",
+              server_args=(), bot_args=None, stagger=0.2, extra_wait=6.0):
+    """Start a server and `bots` bots; return the trial directory once every bot has finished.
+
+    bot_args: optional list (one entry per bot) of extra argument lists.
+    """
+    build, out = Path(build).resolve(), Path(out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    for stale in out.glob("*.jsonl"):
+        stale.unlink()
+    port = free_port()
+    config = {"bots": bots, "seed": seed, "duration": duration, "mode": mode, "script": script,
+              "server_args": list(server_args), "bot_args": bot_args, "port": port}
+    (out / "config.json").write_text(json.dumps(config, indent=2))
+    server_log = out / "server.log"
+    with server_log.open("wb") as log:
+        server = subprocess.Popen([str(build / f"server{SUFFIX}"), "--headless", "--port", str(port),
+                                   "--trace", str(out / "server.jsonl"), *server_args],
+                                  stdout=log, stderr=subprocess.STDOUT)
+    try:
+        wait_for_text(server_log, "ENet listening", server)
+        processes = []
+        for index in range(bots):
+            extra = list(bot_args[index]) if bot_args else []
+            log = (out / f"bot-{index + 1}.log").open("wb")
+            processes.append((subprocess.Popen(
+                [str(build / f"bot{SUFFIX}"), "--port", str(port), "--seed", str(seed * 1000 + index + 1),
+                 "--duration", str(duration), "--script", script, "--mode", mode,
+                 "--trace", str(out / f"bot-{index + 1}.jsonl"), *extra],
+                stdout=log, stderr=subprocess.STDOUT), log))
+            time.sleep(stagger)
+        failures = []
+        for index, (process, log) in enumerate(processes):
+            try:
+                code = process.wait(timeout=duration + extra_wait + 10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                code = "timeout"
+            log.close()
+            if code != 0:
+                failures.append(f"bot-{index + 1} exited with {code}")
+        if server.poll() is not None:
+            failures.append(f"server exited early with {server.returncode}")
+        if failures:
+            raise RuntimeError("; ".join(failures))
+    finally:
+        if server.poll() is None:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("build", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--bots", type=int, default=3)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--duration", type=float, default=8.0)
+    parser.add_argument("--mode", default="server")
+    parser.add_argument("--script", default="onsets")
+    args = parser.parse_args()
+    run_trial(args.build, args.out, args.bots, args.seed, args.duration, args.mode, args.script)
+    print(f"trial written to {args.out}")
+
+
+if __name__ == "__main__":
+    main()

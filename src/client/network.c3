@@ -1,6 +1,7 @@
 module client;
 
 import enet;
+import game;
 import gpui;
 import shared;
 import std::core::mem;
@@ -11,63 +12,6 @@ import std::time::clock;
 
 Thread g_network;
 bool g_network_running;
-
-struct Connection
-{
-	enet::Host host;
-	int id;
-	long sent;
-	long applied;
-	long tick;
-	Clock deadline;
-}
-
-fn bool Connection.open(Connection* self, String name, int port)
-{
-	self.deadline = clock::now() + time::ms(shared::CLIENT_TIMEOUT_MS);
-	return self.host.open(name, port, 1, shared::CHANNELS, false, shared::PROTOCOL_VERSION);
-}
-
-fn void Connection.close(Connection* self)
-{
-	self.host.drop(0);
-	self.host.close();
-}
-
-fn bool Connection.send(Connection* self, long sequence, MoveInput[] inputs)
-{
-	char[shared::INPUT_HEADER + shared::INPUT_HISTORY] bytes;
-	int count = shared::encode_inputs(sequence, inputs, bytes[..]);
-	if (!count || !self.host.send(0, shared::INPUT_CHANNEL, bytes[:count], false)) return false;
-	self.sent = sequence;
-	self.host.flush();
-	return true;
-}
-
-enum ReceiveStatus
-{
-	WAITING,
-	SNAPSHOT,
-	FAILED,
-}
-
-fn ReceiveStatus Connection.receive(Connection* self, WorldState* world)
-{
-	enet::Event event;
-	int kind = self.host.poll(&event, 2);
-	if (kind < 0 || kind == enet::DISCONNECT || clock::now() > self.deadline) return ReceiveStatus.FAILED;
-	if (kind != enet::RECEIVE) return ReceiveStatus.WAITING;
-	long ack;
-	if (event.channel != shared::SNAPSHOT_CHANNEL ||
-		!shared::decode_snapshot(event.bytes[:event.data], world, &ack) ||
-		(self.id && self.id != world.self_id) || ack < self.applied || ack > self.sent) return ReceiveStatus.FAILED;
-	if (world.tick <= self.tick) return ReceiveStatus.WAITING;
-	self.tick = world.tick;
-	self.id = world.self_id;
-	self.applied = ack;
-	self.deadline = clock::now() + time::ms(shared::CLIENT_TIMEOUT_MS);
-	return ReceiveStatus.SNAPSHOT;
-}
 
 fn int network_thread(void* argument)
 {
@@ -93,8 +37,8 @@ fn int network_thread(void* argument)
 	{
 		WorldState world;
 		ReceiveStatus status = connection.receive(&world);
-		if (status == ReceiveStatus.FAILED) break;
-		if (status == ReceiveStatus.SNAPSHOT)
+		if (status == game::ReceiveStatus.FAILED) break;
+		if (status == game::ReceiveStatus.SNAPSHOT)
 		{
 			if (!set_world(&world, attempt, connection.applied)) return 0;
 			if (!next)
@@ -142,9 +86,9 @@ fn int probe(String name, int port)
 	{
 		WorldState world;
 		ReceiveStatus status = connection.receive(&world);
-		if (status == ReceiveStatus.FAILED) return 1;
-		if (status == ReceiveStatus.WAITING) continue;
-		BoxState* player = local_box(&world);
+		if (status == game::ReceiveStatus.FAILED) return 1;
+		if (status == game::ReceiveStatus.WAITING) continue;
+		BoxState* player = game::local_box(&world);
 		if (connection.applied < 2)
 		{
 			if (!connection.sent) initial_x = player.x;

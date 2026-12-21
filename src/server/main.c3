@@ -15,10 +15,11 @@ const int VIEW_WIDTH = 720;
 const int VIEW_HEIGHT = 730;
 const int CONTROLS_HEIGHT = 112;
 int g_processing_delay_ms;
+Trace g_trace;
 DelayField g_processing_delay = { .draft[0] = '0', .length = 1 };
 fn void usage()
 {
-	io::printfn("Usage: server [--headless] [--bind <address>] [--port <port>]");
+	io::printfn("Usage: server [--headless] [--bind <address>] [--port <port>] [--processing-delay <ms>] [--trace <file>]");
 }
 
 fn bool parse_args(String[] args)
@@ -37,6 +38,13 @@ fn bool parse_args(String[] args)
 				if (i + 1 >= (int)args.len) return false;
 				g_port = args[++i].to_int() ?? 0;
 				if (g_port <= 0 || g_port > 65535) return false;
+			case "--processing-delay":
+				if (i + 1 >= (int)args.len) return false;
+				int delay = args[++i].to_int() ?? -1;
+				if (delay < 0 || delay > shared::MAX_DELAY_MS) return false;
+				g_processing_delay_ms = delay;
+			case "--trace":
+				if (i + 1 >= (int)args.len || !g_trace.start(args[++i], "server")) return false;
 			case "--help":
 			case "-h":
 				return false;
@@ -141,6 +149,7 @@ fn int main(String[] args)
 	}
 	defer host.close();
 	io::eprintfn("ENet listening on %s:%d", g_bind, g_port);
+	defer g_trace.stop();
 	if (g_headless)
 	{
 		return serve(&host);

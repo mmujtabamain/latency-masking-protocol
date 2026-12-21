@@ -1,4 +1,4 @@
-module client;
+module game;
 
 import shared;
 import std::time;

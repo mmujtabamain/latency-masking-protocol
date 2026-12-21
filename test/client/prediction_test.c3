@@ -1,6 +1,6 @@
 module test_client_prediction;
 
-import client;
+import game;
 import shared;
 import std::time;
 
@@ -40,9 +40,9 @@ fn void prediction_history_wraps_without_losing_new_commands() @test
 {
 	Prediction prediction = { .position = { 100, 100 } };
 	Clock now = (Clock)0;
-	for (int i = 0; i < client::PENDING; i++) assert(prediction.push({}, now));
+	for (int i = 0; i < game::PENDING; i++) assert(prediction.push({}, now));
 	assert(!prediction.push({}, now));
-	prediction.reconcile({ 100, 100 }, client::PENDING);
+	prediction.reconcile({ 100, 100 }, game::PENDING);
 	assert(prediction.push({ 0, -1 }, now));
 	assert(prediction.position.y == 96.5f);
 }

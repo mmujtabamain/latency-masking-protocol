@@ -1,0 +1,28 @@
+#!/bin/sh
+# Build the networking targets and run every networking and LMP test that does not need the
+# GPUI native host: unit tests by filter, the ENet release probe and, with --gates, the
+# end-to-end milestone gates.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+c3c="$root/.c3/c3c"
+out=build/debug
+mkdir -p "$out/obj/server" "$out/obj/client" "$out/obj/bot" "$out/test-obj"
+
+for target in server bot client; do
+    "$c3c" build "$target" -O0 -g -q --build-dir "$out/obj/$target" --output-dir "$out"
+done
+
+for filter in test_shared_wire test_shared_motion test_commands test_client_prediction lmp_test; do
+    "$c3c" test --build-dir "$out/test-obj" --output-dir "$out" --test-filter "$filter" --test-quiet
+done
+
+python3 tools/smoke_release.py "$out" build/enet-smoke
+
+if [ "${1:-}" = "--gates" ]; then
+    for gate in tools/eval/check_*.py; do
+        echo "== $gate"
+        python3 "$gate" "$out" "build/gates/$(basename "$gate" .py)"
+    done
+fi

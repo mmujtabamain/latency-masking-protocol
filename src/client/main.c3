@@ -3,6 +3,7 @@ module client;
 import gpui;
 import shared;
 import enet;
+import game;
 import std::core::mem;
 import std::io;
 import std::math;
@@ -108,15 +109,9 @@ fn void set_error(String message, uint attempt)
 	(void)gpui::notify();
 }
 
-fn BoxState* local_box(WorldState* world)
-{
-	int index = world.box_index(world.self_id);
-	return index < 0 ? null : &world.boxes[index];
-}
-
 fn bool set_world(WorldState* world, uint attempt, long acknowledged)
 {
-	BoxState* self = local_box(world);
+	BoxState* self = game::local_box(world);
 	if (!self) return false;
 
 	g_state_mutex.lock()!!;
@@ -416,7 +411,7 @@ fn gpui::Element render_world(WorldState* world, Position camera, Position[] pos
 		.on_key_down(&key_down)
 		.on_key_up(&key_up);
 
-	BoxState* self = local_box(world);
+	BoxState* self = game::local_box(world);
 	if (!self) return view;
 
 	float width = VIEW_WIDTH;
