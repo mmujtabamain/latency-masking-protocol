@@ -26,6 +26,10 @@ extern fn int lmp_peer_address(void* host, int slot, uint* ipv4, int* port);
 extern fn int lmp_peer_rtt(void* host, int slot, uint* rtt, uint* variance);
 extern fn int lmp_peer_connected(void* host, int slot);
 extern fn int lmp_wait(void* a, void* b, uint timeout);
+extern fn int lmp_impair(void* host, int port, uint delay_us, uint jitter_us, uint loss_ppm);
+extern fn void lmp_impair_seed(ulong seed);
+extern fn void lmp_impair_stats(ulong* dropped, ulong* delayed, ulong* overflow);
+extern fn long lmp_impair_pump();
 
 const int UNRELIABLE_SEQUENCED = 0;
 const int UNRELIABLE_UNSEQUENCED = 1;
@@ -77,6 +81,10 @@ fn bool Host.rtt(Host* self, int slot, uint* rtt, uint* variance) => lmp_peer_rt
 fn bool Host.connected(Host* self, int slot) => lmp_peer_connected(self.handle, slot) != 0;
 
 fn bool Host.is_open(Host* self) => self.handle != null;
+
+// Seeded delay, jitter and loss beneath ENet for datagrams this host sends to `port` (0: all).
+fn bool Host.impair(Host* self, int port, uint delay_us, uint jitter_us, uint loss_ppm)
+	=> self.handle != null && lmp_impair(self.handle, port, delay_us, jitter_us, loss_ppm) == 0;
 
 // Waits until either host has datagrams or the timeout passes. `other` may be closed.
 fn void wait(Host* a, Host* other, uint timeout)

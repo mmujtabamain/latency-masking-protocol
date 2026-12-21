@@ -71,6 +71,8 @@ fn void stop_protocol()
 	g_core = null;
 }
 
+shared::Impairments g_impair;
+
 fn void drop_player(enet::Host* host, int slot, long now)
 {
 	Player* player = &g_players[slot];
@@ -178,8 +180,10 @@ fn int serve(void* argument)
 	enet::Host* host = (enet::Host*)argument;
 	Clock next = clock::now();
 	long tick = 0;
+	long started = shared::now_us();
 	while (mem::@atomic_load(g_accepting))
 	{
+		g_impair.apply(shared::ImpairHost.SERVER, host, shared::now_us() - started, &g_trace);
 		enet::Event event;
 		int kind = host.poll(&event, 1);
 		if (kind < 0)

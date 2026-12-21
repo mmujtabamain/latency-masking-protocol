@@ -89,9 +89,9 @@ struct Session
 	lmp::Config config;
 }
 
-fn bool Session.open(&self, String name, int port, Mode mode, lmp::Config config, lmp::ClientApp app)
+fn bool Session.open(&self, String name, int port, Mode mode, lmp::Config config, lmp::ClientApp app, int peer_port = 0)
 {
-	*self = { .mode = mode, .config = config, .publication_group = shared::GLOBAL_GROUP };
+	*self = { .mode = mode, .config = config, .publication_group = shared::GLOBAL_GROUP, .peer_port = peer_port };
 	self.deadline = clock::now() + time::ms(shared::CLIENT_TIMEOUT_MS);
 	if (!self.upstream.open(name, port, 1, shared::CHANNELS, false, shared::PROTOCOL_VERSION)) return false;
 	if (mode.peers() && !self.peers.listen(PEER_SLOTS, shared::CHANNELS, &self.peer_port))

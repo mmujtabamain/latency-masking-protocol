@@ -23,6 +23,7 @@ fn void usage()
 {
 	io::printfn("Usage: server [--headless] [--bind <address>] [--port <port>] [--window <x> <y> <width> <height>]");
 	io::printfn("              [--processing-delay <ms>] [--trace <file>]");
+	io::printfn("              [--impair server[:<port>][@<start ms>]=<delay ms>[/<jitter ms>[/<loss %%>]]]...");
 }
 
 fn bool parse_args(String[] args)
@@ -58,6 +59,8 @@ fn bool parse_args(String[] args)
 				g_processing_delay_ms = delay;
 			case "--trace":
 				if (i + 1 >= (int)args.len || !g_trace.start(args[++i], "server")) return false;
+			case "--impair":
+				if (i + 1 >= (int)args.len || !g_impair.add(args[++i])) return false;
 			case "--help":
 			case "-h":
 				return false;

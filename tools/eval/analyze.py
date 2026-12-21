@@ -62,9 +62,15 @@ def first_in(events, low, high, predicate):
     return None
 
 
-def analyze(directory, settle_us=1_000_000):
+def analyze(directory, settle_us=1_000_000, warmup_us=0, window=None):
+    """Matches motion onsets with their first display at every other bot.
+
+    warmup_us: ignore onsets within this long of either bot joining (startup is reported apart).
+    window: optional (from_us, to_us) relative to the first join; only onsets inside it count.
+    """
     directory = Path(directory)
     bots = [Bot(path.stem, load(path)) for path in sorted(directory.glob("bot-*.jsonl"))]
+    origin = min((b.first_t for b in bots if b.first_t), default=0)
     server_path = directory / "server.jsonl"
     server = load(server_path) if server_path.exists() else []
     applies = [e for e in server if e["ev"] == "apply"]
@@ -75,6 +81,10 @@ def analyze(directory, settle_us=1_000_000):
         onsets = publisher.onsets
         for index, (t_gen, seq, _) in enumerate(onsets):
             t_next = onsets[index + 1][0] if index + 1 < len(onsets) else float("inf")
+            if t_gen < publisher.first_t + warmup_us:
+                continue
+            if window and not (window[0] <= t_gen - origin < window[1]):
+                continue
             apply = first_in(applies, t_gen, t_next, lambda e: e["id"] == publisher.id and e["seq"] >= seq)
             if apply:
                 server_apply.append(apply["t"] - t_gen)
@@ -82,7 +92,7 @@ def analyze(directory, settle_us=1_000_000):
                 if observer is publisher:
                     continue
                 # Ignore onsets the observer could not have seen: before it joined or too close to its end.
-                if t_gen < observer.first_t or t_gen > observer.last_t - settle_us:
+                if t_gen < observer.first_t + warmup_us or t_gen > observer.last_t - settle_us:
                     continue
                 vis = first_in(observer.events, t_gen, t_next,
                                lambda e: e["ev"] == "vis" and e["id"] == publisher.id)

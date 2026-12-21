@@ -29,6 +29,8 @@ struct Options
 	int outgoing_cap;
 	int incoming_cap;
 	bool spatial;
+	int peer_port;
+	shared::Impairments impair;
 }
 
 fn void usage()
@@ -36,7 +38,8 @@ fn void usage()
 	io::eprintn("Usage: bot [--host <address>] [--port <port>] [--seed <n>] [--duration <seconds>]");
 	io::eprintn("           [--script onsets|continuous|idle] [--trace <file>] [--send-delay <ms>]");
 	io::eprintn("           [--mode server|relay|mesh|random|adaptive] [--list-rate <per second>]");
-	io::eprintn("           [--trace-previews 1] [--caps <outgoing> <incoming>] [--spatial 1]");
+	io::eprintn("           [--trace-previews 1] [--caps <outgoing> <incoming>] [--spatial 1] [--peer-port <port>]");
+	io::eprintn("           [--impair upstream|peer[:<port>][@<start ms>]=<delay ms>[/<jitter ms>[/<loss %>]]]...");
 }
 
 fn bool parse(String[] args, Options* options)
@@ -65,6 +68,11 @@ fn bool parse(String[] args, Options* options)
 			case "--list-rate": options.list_rate = value.to_double() ?? 0;
 			case "--trace-previews": options.trace_previews = value == "1";
 			case "--spatial": options.spatial = value == "1";
+			case "--peer-port":
+				options.peer_port = value.to_int() ?? -1;
+				if (options.peer_port < 0 || options.peer_port > 65535) return false;
+			case "--impair":
+				if (!options.impair.add(value)) return false;
 			case "--caps":
 				if (i + 1 >= (int)args.len) return false;
 				options.outgoing_cap = value.to_int() ?? -1;
@@ -202,8 +210,9 @@ fn int run(Options* options)
 	defer bot.trace.stop();
 
 	Session* session = &bot.session;
+	enet::lmp_impair_seed(options.seed * 0x2545F4914F6CDD1D + 7);
 	if (!session.open(options.host, options.port, options.mode, session_config(options),
-		{ .context = bot, .on_event = &on_event, .install = &on_install }))
+		{ .context = bot, .on_event = &on_event, .install = &on_install }, options.peer_port))
 	{
 		io::eprintn("Could not connect to the server.");
 		return 1;
@@ -227,9 +236,13 @@ fn int run(Options* options)
 	bot.trace.event(shared::now_us(), "start", "\"mode\":\"%s\",\"seed\":%d,\"send_delay_ms\":%d",
 		options.mode.name(), options.seed, options.send_delay_ms);
 
+	long started_us = shared::now_us();
 	while (true)
 	{
 		Clock now = clock::now();
+		long elapsed = shared::now_us() - started_us;
+		bot.options.impair.apply(shared::ImpairHost.UPSTREAM, &session.upstream, elapsed, &bot.trace);
+		bot.options.impair.apply(shared::ImpairHost.PEER, &session.peers, elapsed, &bot.trace);
 		if (stop_at && now >= stop_at) break;
 		PollResult result = session.poll(1);
 		if (result == PollResult.FAILED)

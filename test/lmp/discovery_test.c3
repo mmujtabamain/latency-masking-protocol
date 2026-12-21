@@ -10,6 +10,31 @@ import std::io;
 
 const int N = 8;
 const ulong STREAM = 1;
+const ulong EVENTS = 2;
+
+struct Seen
+{
+	int previews;
+	int matched;
+	int delivered;
+	long lead;
+}
+
+fn void record(void* context, lmp::Event* e)
+{
+	Seen* seen = (Seen*)context;
+	if (e.stream != EVENTS) return;
+	if (e.type == EventType.PREVIEW) seen.previews++;
+	if (e.type == EventType.DELIVER)
+	{
+		seen.delivered++;
+		if (e.matched)
+		{
+			seen.matched++;
+			seen.lead = e.lead;
+		}
+	}
+}
 const uint IP = 0x7F000001;
 
 struct World
@@ -19,6 +44,7 @@ struct World
 	ClientCore[N + 1] clients;
 	bool[N + 1] connected;
 	bool[N + 1][N + 1] linked;
+	Seen[N + 1] seen;
 }
 
 fn ushort port_of(int endpoint) => (ushort)(40000 + endpoint);
@@ -31,6 +57,8 @@ fn void World.init(&self, ulong seed)
 	self.server.init(lmp::default_config(), seed, {});
 	ulong[4] groups = { 1, 2, 3, 4 };
 	assert(self.server.register_stream(STREAM, Policy.COVERED, groups[..], 16));
+	ulong[1] events = { 5 };
+	assert(self.server.register_stream(EVENTS, Policy.SPECULATIVE, events[..], 64));
 }
 
 fn void World.free(&self)
@@ -44,7 +72,8 @@ fn void World.free(&self)
 fn void World.join(&self, int index, Config config, Selection selection, ulong[] publish, ulong[] subscribe)
 {
 	ClientCore* c = &self.clients[index];
-	c.init(config, lmp::MODE_PEERS, port_of(index), {});
+	self.seen[index] = {};
+	c.init(config, lmp::MODE_PEERS, port_of(index), { .context = &self.seen[index], .on_event = &record });
 	c.discovery.enable(selection, (ulong)index * 7919);
 	self.connected[index] = true;
 	assert(self.server.on_connect(index, index, IP, (ushort)(30000 + index)) != 0);
@@ -337,4 +366,70 @@ fn void sampling_is_bounded_seeded_and_underfills_gracefully() @test
 	int[2] exclude = { 1, 2 };
 	n = lmp::sample(&index, &a, 0, 4, 8, exclude[..], null, null, out_a[..], groups[..], null);
 	for (int i = 0; i < n; i++) assert(out_a[i] == 3);
+}
+
+// Upstream-first: the authoritative submission enters the queue before any direct copy, and a
+// direct preview reaches the subscriber well before the server's decision over slow server paths.
+fn void direct_previews_follow_the_upstream_submission_and_lead_the_decision() @test
+{
+	World* w = mem::new(World);
+	w.init(16);
+	defer
+	{
+		w.free();
+		mem::free(w);
+	}
+	w.uniform(2, { .delay = 40 * lmp::MS });
+	w.net.set(1, 2, { .delay = 2 * lmp::MS });
+	w.net.set(2, 1, { .delay = 2 * lmp::MS });
+	ulong[1] g = { 5 };
+	for (int i = 1; i <= 2; i++) w.join(i, lmp::default_config(), Selection.RANDOM, g[..], g[..]);
+	w.run(8 * lmp::SEC);
+	assert(w.route(1, 2, 5));
+	w.flush();
+	ClientCore* a = &w.clients[1];
+	char[3] payload = { 1, 2, 3 };
+	OpId id;
+	assert(a.publish(EVENTS, payload[..], &id) == Status.OK);
+	assert(a.outbox.count == 2);
+	Out* first = a.outbox.pop();
+	Msg m;
+	assert(first.conn == lmp::UPSTREAM && lmp::decode(first.bytes[:first.length], first.channel, &m) && m.type == MsgType.SUBMIT);
+	w.net.send(1, 0, first.channel, first.bytes[:first.length]);
+	Out* second = a.outbox.pop();
+	assert(second.conn == 2 && lmp::decode(second.bytes[:second.length], second.channel, &m) && m.type == MsgType.PREVIEW);
+	w.net.send(1, 2, second.channel, second.bytes[:second.length]);
+	w.run(w.net.now + lmp::SEC);
+	Seen* b = &w.seen[2];
+	assert(b.previews == 1 && b.delivered == 1 && b.matched == 1);
+	assert(b.lead > 60 * lmp::MS, "lead %d us", b.lead);
+}
+
+// If the submission cannot be queued, the publication fails and no preview leaves.
+fn void a_full_upstream_queue_fails_the_publication_without_previews() @test
+{
+	World* w = mem::new(World);
+	w.init(17);
+	defer
+	{
+		w.free();
+		mem::free(w);
+	}
+	w.uniform(2, { .delay = 5 * lmp::MS });
+	ulong[1] g = { 5 };
+	for (int i = 1; i <= 2; i++) w.join(i, lmp::default_config(), Selection.RANDOM, g[..], g[..]);
+	w.run(6 * lmp::SEC);
+	assert(w.route(1, 2, 5));
+	w.flush();
+	ClientCore* a = &w.clients[1];
+	Msg filler = lmp::msg(MsgType.RENEW);
+	while (a.outbox.space() > 0) assert(a.outbox.push(lmp::UPSTREAM, &filler));
+	char[1] payload = { 9 };
+	OpId id;
+	assert(a.publish(EVENTS, payload[..], &id) == Status.BACKPRESSURE);
+	while (Out* o = a.outbox.pop())
+	{
+		Msg m;
+		assert(lmp::decode(o.bytes[:o.length], o.channel, &m) && m.type == MsgType.RENEW);
+	}
 }

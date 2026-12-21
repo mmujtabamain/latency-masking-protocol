@@ -35,21 +35,33 @@ def wait_for_text(path, text, process, timeout=20):
 
 def run_trial(build, out, bots=3, seed=1, duration=8.0, mode="server", script="onsets",
               server_args=(), bot_args=None, stagger=0.2, extra_wait=6.0, common=(), start_delays=None,
-              modes=None, env=None):
+              modes=None, env=None, peer_ports=False):
     """Start a server and `bots` bots; return the trial directory once every bot has finished.
 
     bot_args: optional list (one entry per bot) of extra argument lists.
     common: arguments every bot gets. start_delays: seconds to wait before starting each bot
     (late joiners). modes: optional per-bot delivery modes overriding `mode`.
+    peer_ports: give every bot a fixed peer-host port, substituted for "{peer<n>}" (1-based) in
+    bot arguments, so impairment rules can name one destination.
     """
     build, out = Path(build).resolve(), Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     for stale in out.glob("*.jsonl"):
         stale.unlink()
     port = free_port()
+    ports = [free_port() for _ in range(bots)] if peer_ports else []
+
+    def expand(args):
+        result = []
+        for arg in args:
+            for n, value in enumerate(ports, start=1):
+                arg = arg.replace(f"{{peer{n}}}", str(value))
+            result.append(arg)
+        return result
+
     config = {"bots": bots, "seed": seed, "duration": duration, "mode": mode, "script": script,
               "server_args": list(server_args), "bot_args": bot_args, "common": list(common),
-              "start_delays": start_delays, "modes": modes, "port": port}
+              "start_delays": start_delays, "modes": modes, "port": port, "peer_ports": ports}
     (out / "config.json").write_text(json.dumps(config, indent=2))
     server_log = out / "server.log"
     with server_log.open("wb") as log:
@@ -67,13 +79,15 @@ def run_trial(build, out, bots=3, seed=1, duration=8.0, mode="server", script="o
                 wait = started + start_delays[index] - time.monotonic()
                 if wait > 0:
                     time.sleep(wait)
-            extra = list(bot_args[index]) if bot_args else []
+            extra = expand(bot_args[index]) if bot_args else []
+            if ports:
+                extra += ["--peer-port", str(ports[index])]
             bot_mode = modes[index] if modes else mode
             log = (out / f"bot-{index + 1}.log").open("wb")
             launched[index] = (subprocess.Popen(
                 [str(build / f"bot{SUFFIX}"), "--port", str(port), "--seed", str(seed * 1000 + index + 1),
                  "--duration", str(duration), "--script", script, "--mode", bot_mode,
-                 "--trace", str(out / f"bot-{index + 1}.jsonl"), *common, *extra],
+                 "--trace", str(out / f"bot-{index + 1}.jsonl"), *expand(common), *extra],
                 stdout=log, stderr=subprocess.STDOUT, env=env), log)
             time.sleep(stagger)
         processes = [launched[i] for i in range(bots)]

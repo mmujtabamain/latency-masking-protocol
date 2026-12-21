@@ -36,7 +36,7 @@ ENetHost *lmp_open(const char *name, size_t length, int port, int peers,
 
 // A host bound to an ephemeral port on every interface; the port is written to *port.
 ENetHost *lmp_listen(int peers, int channels, int *port) {
-    ENetAddress address = { ENET_HOST_ANY, 0 };
+    ENetAddress address = { ENET_HOST_ANY, (enet_uint16)(*port > 0 && *port < 65536 ? *port : 0) };
     ENetHost *host = configure(enet_host_create(&address, peers, channels, 0, 0));
     if (!host) return NULL;
     ENetAddress bound;
@@ -57,9 +57,19 @@ int lmp_connect(ENetHost *host, enet_uint32 ipv4, int port, int channels, enet_u
     return peer ? (int)(peer - host->peers) : -1;
 }
 
+long long lmp_impair_pump(void);
+int lmp_impair_socket(ENetSocket socket, int port, enet_uint32 delay_us, enet_uint32 jitter_us, enet_uint32 loss_ppm);
+
+// Impairs datagrams this host sends to `port` (0: every destination without its own rule).
+int lmp_impair(ENetHost *host, int port, enet_uint32 delay_us, enet_uint32 jitter_us, enet_uint32 loss_ppm) {
+    return host ? lmp_impair_socket(host->socket, port, delay_us, jitter_us, loss_ppm) : -1;
+}
+
 int lmp_poll(ENetHost *host, int *slot, int *channel, enet_uint32 *data,
              unsigned char *buffer, size_t capacity, enet_uint32 timeout) {
     ENetEvent event = {0};
+    long long due = lmp_impair_pump();
+    if (due >= 0 && timeout > (enet_uint32)(due / 1000)) timeout = (enet_uint32)(due / 1000);
     int result = enet_host_service(host, &event, timeout);
     if (result <= 0) return result;
     *slot = (int)(event.peer - host->peers);
@@ -122,6 +132,8 @@ int lmp_peer_connected(ENetHost *host, int slot) {
 
 // Waits until either host's socket is readable or the timeout passes; b may be NULL.
 int lmp_wait(ENetHost *a, ENetHost *b, enet_uint32 timeout) {
+    long long due = lmp_impair_pump();
+    if (due >= 0 && timeout > (enet_uint32)(due / 1000)) timeout = (enet_uint32)(due / 1000);
     ENetSocketSet set;
     ENET_SOCKETSET_EMPTY(set);
     ENET_SOCKETSET_ADD(set, a->socket);

@@ -14,7 +14,7 @@ for target in server bot client; do
     "$c3c" build "$target" -O0 -g -q --build-dir "$out/obj/$target" --output-dir "$out"
 done
 
-for filter in test_shared_wire test_shared_motion test_commands test_client_prediction lmp_test; do
+for filter in test_shared_wire test_shared_motion test_shared_impair test_commands test_client_prediction lmp_test; do
     "$c3c" test --build-dir "$out/test-obj" --output-dir "$out" --test-filter "$filter" --test-quiet
 done
 
