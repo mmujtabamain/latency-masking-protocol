@@ -48,10 +48,8 @@ class Preset:
         server = "windowed server" if self.server_visible else "headless server"
         clients = f"{self.client_count} clients ({self.client_columns}x{self.client_rows})"
         if self.server_visible:
-            layout = "server in the left column, clients in the remaining columns"
-        else:
-            layout = f"clients in a {self.client_columns}x{self.client_rows} grid"
-        return f"{server} + {clients}: {layout}"
+            return f"{server} in the left column + {clients}"
+        return f"{server} + {clients}"
 
 
 PRESETS: Dict[str, Preset] = {
