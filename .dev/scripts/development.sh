@@ -28,17 +28,59 @@ preset_opt_flag() {
     esac
 }
 
+is_windows_host() {
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+host_platform() {
+    case "$(uname -s):$(uname -m)" in
+        Darwin:arm64) host_platform=macos-aarch64 ;;
+        Linux:x86_64) host_platform=linux-x86_64 ;;
+        MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64) host_platform=windows-x86_64 ;;
+        *)
+            echo "Error: Unsupported GPUI host platform: $(uname -s) $(uname -m)." >&2
+            exit 1
+            ;;
+    esac
+    printf '%s\n' "$host_platform"
+}
+
+host_library_name() {
+    case "$1" in
+        macos-aarch64) printf '%s\n' "libgpui_dotnet.dylib" ;;
+        linux-x86_64) printf '%s\n' "libgpui_dotnet.so" ;;
+        windows-x86_64) printf '%s\n' "gpui_dotnet.dll" ;;
+    esac
+}
+
+c3c_path() {
+    if is_windows_host && [ -x "$project_root/.c3/c3c.exe" ]; then
+        printf '%s\n' "$project_root/.c3/c3c.exe"
+    else
+        printf '%s\n' "$project_root/.c3/c3c"
+    fi
+}
+
 build_target() {
     target=$1
     preset=$2
     opt_flag=$(preset_opt_flag "$preset")
     build_dir="$project_root/build/$preset"
+    c3c=$(c3c_path)
 
     printf '%s\n' "-- Building $target ($preset)"
     mkdir -p "$build_dir/obj/$target" "$project_root/lib"
-    "$project_root/.c3/c3c" build "$target" "$opt_flag" -q \
+    set -- "$opt_flag" -q \
         --build-dir "$build_dir/obj/$target" \
         --output-dir "$build_dir"
+    if is_windows_host; then
+        windows_common_controls="type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
+        set -- "$@" --wincrt=dynamic -z /manifest:embed -z "/manifestdependency:$windows_common_controls"
+    fi
+    "$c3c" build "$target" "$@"
 }
 
 build_development_project() {
@@ -59,5 +101,13 @@ build_development_project() {
         rm -rf "$build_dir/assets"
         mkdir -p "$build_dir/assets"
         cp -R "$project_root/assets/." "$build_dir/assets/"
+    fi
+
+    platform=$(host_platform)
+    library=$(host_library_name "$platform")
+    host_library="$project_root/native/prebuilt/$platform/$library"
+    if [ -f "$host_library" ]; then
+        printf '%s\n' "-- Staging GPUI native host beside the executables"
+        cp "$host_library" "$build_dir/$library"
     fi
 }

@@ -63,6 +63,32 @@ Pass `release` as the preset for an optimized build:
 ./run.sh client release
 ```
 
+### Run presets
+
+Run presets start a local server and several automatically connected clients in
+a tiled desktop layout. Client grids are written as columns × rows. Without a
+`server-` prefix the server is headless; with it, the server window occupies the
+full-height first column.
+
+| Command | Server window | Layout |
+| --- | --- | --- |
+| `./run.sh --2x1` | headless | 2 clients side by side |
+| `./run.sh --2x2` | headless | 4 clients in a 2 × 2 grid |
+| `./run.sh --3x2` | headless | 6 clients in a 3 × 2 grid |
+| `./run.sh --server-1x2` | left column | 2 clients stacked on the right |
+| `./run.sh --server-2x2` | left column | 4 clients in a 2 × 2 grid on the right |
+
+Add `release` after a preset name for an optimized build, and use
+`./run.sh --list` to print the available presets. The launcher fits the grid to
+the usable area of the active desktop (excluding the macOS menu bar and Dock,
+the Windows taskbar, or the X11 work area) and stops the server when all client
+windows close or on Ctrl-C. Logs are written to `.tmp/presets/<preset>/`.
+
+On Wayland desktops that also provide XWayland, presets use X11 so window
+placement can be enforced. Pure Wayland does not allow applications to position
+top-level windows; clients still launch, but the compositor chooses their
+positions.
+
 Manual commands:
 
 ```sh
@@ -169,9 +195,10 @@ On macOS, install the Xcode command line tools.
 `.c3/c3fmt --help` and `.c3/c3_ls --version` work after setup.
 
 `setup.sh` is repeatable machine setup. `run.sh` builds and runs one target
-with `build/<preset>/` as its working directory. Setup without `--clean`
-reuses `.c3/`, fetched libraries, and build output. `--clean` discards `.c3/`,
-`build/`, and downloaded toolchain archives and downloads the compiler fresh.
+with `build/<preset>/` as its working directory; run presets are orchestrated
+by `.dev/scripts/run_preset.py`. Setup without `--clean` reuses `.c3/`, fetched
+libraries, and build output. `--clean` discards `.c3/`, `build/`, and
+downloaded toolchain archives and downloads the compiler fresh.
 
 ## Editors
 

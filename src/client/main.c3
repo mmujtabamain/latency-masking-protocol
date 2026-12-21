@@ -517,12 +517,23 @@ fn int main(String[] args)
 	String host       = shared::DEFAULT_HOST;
 	String port       = string::tformat("%d", shared::DEFAULT_PORT);
 	bool auto_connect = false;
+	shared::WindowGeometry geometry;
 	int positional    = 0;
 	for (int i = 1; i < (int)args.len; i++)
 	{
 		if (args[i] == "--connect")
 		{
 			auto_connect = true;
+			continue;
+		}
+		if (args[i] == "--window")
+		{
+			if (!shared::parse_window_geometry(args, i, &geometry))
+			{
+				io::eprintn("Invalid --window; expected --window <x> <y> <width> <height>.");
+				return 1;
+			}
+			i += 4;
 			continue;
 		}
 		if (positional == 0)
@@ -542,9 +553,12 @@ fn int main(String[] args)
 	(void)gpui::run(
 		{
 			.title = "LMP Client",
-			.width = VIEW_WIDTH,
-			.height = VIEW_HEIGHT,
+			.width = geometry.set ? geometry.width : (float)VIEW_WIDTH,
+			.height = geometry.set ? geometry.height : (float)VIEW_HEIGHT,
 			.render = &render,
+			.has_position = geometry.set,
+			.left = geometry.left,
+			.top = geometry.top,
 		}
 	);
 	g_state_mutex.lock()!!;

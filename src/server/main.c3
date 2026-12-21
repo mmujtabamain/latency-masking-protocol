@@ -11,6 +11,7 @@ bool g_headless;
 bool g_accepting = true;
 String g_bind    = shared::DEFAULT_HOST;
 int g_port       = shared::DEFAULT_PORT;
+shared::WindowGeometry g_window;
 const int VIEW_WIDTH = 720;
 const int VIEW_HEIGHT = 730;
 const int CONTROLS_HEIGHT = 112;
@@ -18,7 +19,7 @@ int g_processing_delay_ms;
 DelayField g_processing_delay = { .draft[0] = '0', .length = 1 };
 fn void usage()
 {
-	io::printfn("Usage: server [--headless] [--bind <address>] [--port <port>]");
+	io::printfn("Usage: server [--headless] [--bind <address>] [--port <port>] [--window <x> <y> <width> <height>]");
 }
 
 fn bool parse_args(String[] args)
@@ -26,6 +27,16 @@ fn bool parse_args(String[] args)
 	for (int i = 1; i < (int)args.len; i++)
 	{
 		String arg = args[i];
+		if (arg == "--window")
+		{
+			if (!shared::parse_window_geometry(args, i, &g_window))
+			{
+				io::eprintn("Invalid --window; expected --window <x> <y> <width> <height>.");
+				return false;
+			}
+			i += 4;
+			continue;
+		}
 		switch (arg)
 		{
 			case "--headless":
@@ -116,9 +127,12 @@ fn int run_gui()
 	return gpui::run(
 		{
 			.title = "LMP Server",
-			.width = VIEW_WIDTH,
-			.height = VIEW_HEIGHT,
+			.width = g_window.set ? g_window.width : (float)VIEW_WIDTH,
+			.height = g_window.set ? g_window.height : (float)VIEW_HEIGHT,
 			.render = &render,
+			.has_position = g_window.set,
+			.left = g_window.left,
+			.top = g_window.top,
 		}
 	);
 }

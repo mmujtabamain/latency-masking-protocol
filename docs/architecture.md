@@ -93,7 +93,10 @@ per-frame diagnostics without changing behavior.
 ## Multiple windows
 
 `gpui::run` registers the initial window, and `gpui::open_window` adds another
-window with its own render function. The runtime keeps a fixed registry of up
+window with its own render function. `AppOptions.has_position` with `left` and
+`top` asks the native host to open a window at an explicit logical-pixel
+position instead of centering it; the client and server expose this through
+`--window <x> <y> <width> <height>`. The runtime keeps a fixed registry of up
 to 16 windows, assigns monotonically increasing IDs, dispatches native `Open`
 and `Close` commands, and looks up the render function by session ID.
 
