@@ -272,31 +272,37 @@ fn void connect_submitted(String value)
 	connect_clicked();
 }
 
+// Give arrows their own bits so releasing W cannot cancel a held up arrow.
+fn uint movement_key(String key)
+{
+	if (key_matches(key, "w")) return HELD_UP;
+	if (key_matches(key, "s")) return HELD_DOWN;
+	if (key_matches(key, "a")) return HELD_LEFT;
+	if (key_matches(key, "d")) return HELD_RIGHT;
+	if (key_matches(key, "up")) return HELD_UP << 4;
+	if (key_matches(key, "down")) return HELD_DOWN << 4;
+	if (key_matches(key, "left")) return HELD_LEFT << 4;
+	if (key_matches(key, "right")) return HELD_RIGHT << 4;
+	return 0;
+}
+
 fn void key_down(KeyEvent event)
 {
 	g_state_mutex.lock()!!;
-	if (g_client.state == UiState.CONNECTED)
-	{
-		if (key_matches(event.key, "w") || key_matches(event.key, "up")) g_held |= HELD_UP;
-		if (key_matches(event.key, "s") || key_matches(event.key, "down")) g_held |= HELD_DOWN;
-		if (key_matches(event.key, "a") || key_matches(event.key, "left")) g_held |= HELD_LEFT;
-		if (key_matches(event.key, "d") || key_matches(event.key, "right")) g_held |= HELD_RIGHT;
-	}
+	if (g_client.state == UiState.CONNECTED) g_held |= movement_key(event.key);
 	g_state_mutex.unlock();
 }
 
 fn void key_up(KeyEvent event)
 {
 	g_state_mutex.lock()!!;
-	if (key_matches(event.key, "w") || key_matches(event.key, "up")) g_held &= ~HELD_UP;
-	if (key_matches(event.key, "s") || key_matches(event.key, "down")) g_held &= ~HELD_DOWN;
-	if (key_matches(event.key, "a") || key_matches(event.key, "left")) g_held &= ~HELD_LEFT;
-	if (key_matches(event.key, "d") || key_matches(event.key, "right")) g_held &= ~HELD_RIGHT;
+	g_held &= ~movement_key(event.key);
 	g_state_mutex.unlock();
 }
 
 fn MoveInput input_direction(uint held)
 {
+	held |= held >> 4;
 	return {
 		(held & HELD_RIGHT ? 1 : 0) - (held & HELD_LEFT ? 1 : 0),
 		(held & HELD_DOWN ? 1 : 0) - (held & HELD_UP ? 1 : 0),
