@@ -8,9 +8,11 @@ painting, and platform windowing.
 ## Layers
 
 ```
-src/shared/                     HTTP and wire protocol shared by both binaries
-src/server/                     authoritative world, HTTP listener, server window
+src/shared/                     binary ENet payloads and shared movement rules
+src/server/                     authoritative world, ENet service loop, server window
 src/client/                     connect form, network worker, client window
+bindings/enet/                  C3 host API, native bridge and platform configuration
+vendor/enet/                    pinned ENet source and headers
 bindings/gpui/include.c3        public module entry (`import gpui;`)
 bindings/gpui/api/              fluent Element API
 bindings/gpui/protocol/         render arena encoder
@@ -70,11 +72,16 @@ releases them when the application exits.
 `run_application` owns the main thread and runs the platform event loop. The
 render and lifecycle callbacks run on the host's thread.
 
-The server runs its HTTP listener on a background thread and one worker per
-connection. The client runs its HTTP join/input loop on a background thread.
-Both sides protect shared state with a mutex and call `notify()` only to request
-a repaint after updating that state. `notify_view` queues an invalidation on the
-host's view channel, then the render callback reads the latest snapshot.
+Each ENet host belongs to a single thread. The server services all peers and
+advances movement at 60 Hz in the same loop. Every second tick publishes a full snapshot. Headless mode
+runs that loop on the main thread. Windowed mode runs it on a worker and
+publishes a copy of the world under a mutex for the map. Rendering never
+advances the simulation.
+
+The client network worker receives independent snapshots and transmits ready
+movement without waiting for the previous acknowledgement. The same worker samples input and runs local prediction at 60 Hz. Remote
+players interpolate between buffered snapshots by server tick and player ID. A mutex protects client state
+and the pending movement queue. Shutdown joins the worker before ENet cleanup.
 
 ## Error handling
 

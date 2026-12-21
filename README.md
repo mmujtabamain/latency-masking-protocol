@@ -22,7 +22,7 @@ Omit `--headless` to open the server window.
 
 ## Targets
 
-- `server` — authoritative HTTP server. Opens a GPUI window by default and
+- `server` — authoritative ENet server. Opens a GPUI window by default and
   shows the shared world. Pass `--headless` to run without a window.
 - `client` — GPUI connect form and world view.
 
@@ -79,7 +79,9 @@ server [--headless] [--bind <address>] [--port <port>]
 
 Defaults are `127.0.0.1:8080`. Use `--bind 0.0.0.0` to accept connections from
 other machines. The server assigns each client an ID, spawn position, and color.
-Clients are removed after five seconds without a request.
+The port uses UDP. A disconnect event frees the player slot, and ENet
+detects unreachable peers through its timeout mechanism. Use matching client
+and server builds. Older HTTP releases are incompatible with this protocol.
 
 ## Controls
 
@@ -88,51 +90,52 @@ Clients are removed after five seconds without a request.
 - Edge markers show the direction and ID of players outside the view.
 - Close the window to leave.
 
-Movement accelerates and eases to a stop on key release. The client predicts
-its own motion and interpolates the camera. The server acknowledges applied
-deltas, and the client replays pending movement from the confirmed position.
-Other players interpolate toward positions reconstructed from server deltas.
-A full coordinate sync resets the baseline every 10 seconds.
+Movement starts and stops on the next 60 Hz input tick. The client immediately
+predicts its own position and replays unacknowledged directions from each
+confirmed position. Remote players interpolate on a timeline two snapshots
+behind the server. The server window draws the current simulation directly.
 
-Enable **Show server positions** in any window to see colored outlines at
-the authoritative positions. Each client shows the latest positions it
-reconstructed from the server feed, including its own box. The server shows
-its current simulation positions.
+On the client, **Show server positions** outlines the latest received
+coordinates. The gap between an outline and its box shows how far prediction
+or remote interpolation differs from the latest snapshot.
 
-Each client window has its own **Sending delay**. The client waits that long
-before sending a join or movement request. The server window has one
-**Processing delay**, which the server waits before applying each received
-join or movement request. Both settings start at zero and accept whole numbers
-from 0 to 2000 ms. Select **Apply** or press Enter in the field to set a value.
-The movement feed keeps polling during both delays.
+**Sending delay** postpones the client connection and the release of predicted
+movement to ENet. **Processing delay** defers player admission and movement
+on the server. Both range from 0 to 2000 ms. Snapshot delivery continues
+independently of these delays.
 
-## HTTP API
+## ENet networking
 
-The server speaks a minimal HTTP/1.1 keep-alive protocol with
-`Content-Length`. Responses are plain text: the first line is the requesting
-client ID, followed by one `id x y color` line per box.
+ENet 1.3.18 is compiled into both executables from `vendor/enet/` using the
+C3 bindings in `bindings/enet/`. Building requires a C compiler. No separate
+ENet installation or runtime library is required.
 
-| Request | Body | Response |
+The server owns one player per connected peer, up to 32. It simulates at
+60 Hz and sends independent snapshots at 30 Hz. Client and server use the same
+movement function, with a speed of 210 world units per second and normalized
+diagonals. The server allows one movement step per player per tick.
+
+| ENet channel | Delivery | Payload |
 | --- | --- | --- |
-| `POST /join` | empty | world with the new client ID |
-| `POST /input` | `id dx dy [dx dy ...]`, up to 256 ordered moves with components `-1..1` | world after applying the batch |
-| `POST /motion` | `id` with up to 256 pixel-delta pairs, each component `-7..7` | ordered player changes and a cumulative count of applied deltas |
-| `POST /leave` | `id` | `ok` |
-| `GET /state` | — | world with client ID `0` |
-| `GET /health` | — | `ok` |
+| 0 | Unreliable, sequenced | Newest input sequence and up to six consecutive directions |
+| 1 | Unreliable, sequenced | Server tick, acknowledged sequence and absolute world |
 
-On the same connection as `/join`, `/motion` sends a `D id applied` header
-followed by `M id dx dy` for movement, `+ id x y color` for a new player, or
-`- id` for a departure. Every 10 seconds the next poll gets an `S id applied`
-checkpoint containing absolute `+` records for all active players.
+Connect data identifies protocol version 2. Inputs carry a 64-bit sequence
+followed by one byte per direction, oldest first. The byte is
+`(dx + 1) * 3 + dy + 1` for components in −1, 0, 1. Clients repeat recent
+unacknowledged commands. The server ignores duplicates, skips gaps beyond the
+history window and identifies the player by peer. It never accepts client
+coordinates. If input runs out, movement stops.
 
-Example:
+Snapshots contain a 32-bit recipient ID, 64-bit last consumed input sequence,
+64-bit server tick and one record per player (32-bit ID and two 16-bit
+coordinates at 1/64 world unit precision). Integers use network byte order.
+Colors derive from IDs. A 32-player snapshot is 276 bytes before transport
+headers. Losing a snapshot does not affect decoding the next one.
 
-```sh
-curl -X POST http://127.0.0.1:8080/join
-curl -X POST -d '1 1 0' http://127.0.0.1:8080/input
-curl http://127.0.0.1:8080/state
-```
+To verify a running server without opening a window, use
+`./client --probe 127.0.0.1 8080`. The probe joins, sends two moves, checks
+the acknowledged position and disconnects.
 
 ## Toolchain
 
