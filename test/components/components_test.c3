@@ -157,6 +157,30 @@ fn void button_and_image_validate() @test
 	assert(g_clicks == 1);
 }
 
+fn void hover_and_active_paint_ops_validate() @test
+{
+	defer protocol::dispose();
+
+	abi::GpuiDotnetApiV3* api = abi::load_host_default();
+	assert(api != null);
+
+	protocol::begin();
+	Element root = gpui::checkbox("Show server positions", true)
+		.text_color(0xD4D4D8FF)
+		.hover_bg(0x27272AFF).hover_text_color(0xFAFAFAFF)
+		.active_bg(0x3F3F46FF).active_text_color(0xFFFFFFFF);
+	assert(protocol::valid(root));
+
+	abi::RenderArena arena;
+	ulong revision;
+	protocol::finalize(&arena, &revision);
+	assert(api.validate_render(&arena, root.id) == 0);
+	assert(find_op(&arena, abi::OP_HOVER_BACKGROUND_RGBA) == 0x27272AFF);
+	assert(find_op(&arena, abi::OP_HOVER_TEXT_RGBA) == 0xFAFAFAFF);
+	assert(find_op(&arena, abi::OP_ACTIVE_BACKGROUND_RGBA) == 0x3F3F46FF);
+	assert(find_op(&arena, abi::OP_ACTIVE_TEXT_RGBA) == 0xFFFFFFFF);
+}
+
 fn void focus_key_and_offsets_validate() @test
 {
 	defer protocol::dispose();
