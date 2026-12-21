@@ -636,18 +636,38 @@ class _XEvent(ctypes.Union):
     ]
 
 
+def _x11_window_property(window_hex: str, name: str, env: Dict[str, str]) -> str:
+    result = _run(["xprop", "-id", window_hex, "-notype", name], env=env)
+    if result.returncode != 0 or "=" not in result.stdout:
+        return ""
+    return result.stdout.split("=", 1)[1].strip()
+
+
+def _x11_window_pid(window_hex: str, env: Dict[str, str]) -> Optional[int]:
+    value = _x11_window_property(window_hex, "_NET_WM_PID", env)
+    numbers = re.findall(r"\d+", value)
+    return int(numbers[0]) if numbers else None
+
+
 def _x11_find_window(pid: int, env: Dict[str, str], timeout: float = 10.0) -> int:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = _run(["xprop", "-root", "-notype", "_NET_CLIENT_LIST"], env=env)
         if result.returncode == 0:
+            candidates = []
             for window_hex in re.findall(r"0x[0-9a-fA-F]+", result.stdout):
-                pid_result = _run(["xprop", "-id", window_hex, "-notype", "_NET_WM_PID"], env=env)
-                if pid_result.returncode != 0 or "=" not in pid_result.stdout:
+                if _x11_window_pid(window_hex, env) != pid:
                     continue
-                values = re.findall(r"\d+", pid_result.stdout.split("=", 1)[1])
-                if values and int(values[0]) == pid:
-                    return int(window_hex, 16)
+                # GPUI also owns a small helper window. Prefer the titled main
+                # window, then the largest one, so placement never targets the helper.
+                title = _x11_window_property(window_hex, "_NET_WM_NAME", env)
+                window_id = int(window_hex, 16)
+                rect = _x11_outer_rect(window_id, env)
+                area = rect.width * rect.height if rect is not None else 0.0
+                title_priority = 1 if "LMP Client" in title or "LMP Server" in title else 0
+                candidates.append((title_priority, area, window_id))
+            if candidates:
+                return max(candidates)[2]
         time.sleep(0.05)
     raise RuntimeError(f"Could not find an X11 window for process {pid}.")
 

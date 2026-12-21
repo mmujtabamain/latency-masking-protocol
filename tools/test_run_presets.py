@@ -228,111 +228,92 @@ def _windows_windows(pids) -> Tuple[Dict[int, presets.Rect], Optional[int]]:
 
 
 def _linux_windows(pids, env: Dict[str, str]) -> Tuple[Dict[int, presets.Rect], Optional[int]]:
-    rects: Dict[int, presets.Rect] = {}
-    for pid in pids:
-        search = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--pid", str(pid)],
+    def xprop(*arguments: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["xprop", *arguments], capture_output=True, text=True, env=env, timeout=10
+        )
+
+    def property_value(result: subprocess.CompletedProcess) -> str:
+        return result.stdout.split("=", 1)[1] if "=" in result.stdout else ""
+
+    def measure(window_hex: str):
+        title = property_value(xprop("-id", window_hex, "-notype", "_NET_WM_NAME"))
+        state = xprop("-id", window_hex, "_NET_WM_STATE")
+        if state.returncode == 0 and "_NET_WM_STATE_HIDDEN" in state.stdout:
+            return None
+        info = subprocess.run(
+            ["xwininfo", "-id", window_hex],
             capture_output=True,
             text=True,
             env=env,
             timeout=10,
         )
-        if search.returncode != 0:
+        values = {}
+        for pattern, key in (
+            (r"Absolute upper-left X:\s*(-?\d+)", "x"),
+            (r"Absolute upper-left Y:\s*(-?\d+)", "y"),
+            (r"Width:\s*(\d+)", "width"),
+            (r"Height:\s*(\d+)", "height"),
+        ):
+            match = re.search(pattern, info.stdout)
+            if not match:
+                return None
+            values[key] = int(match.group(1))
+        left = right = top = bottom = 0
+        frame = xprop("-id", window_hex, "-notype", "_NET_FRAME_EXTENTS")
+        if frame.returncode == 0 and "=" in frame.stdout:
+            extents = [int(value) for value in re.findall(r"-?\d+", property_value(frame))]
+            if len(extents) >= 4:
+                left, right, top, bottom = extents[:4]
+        outer = presets.Rect(
+            float(values["x"] - left),
+            float(values["y"] - top),
+            float(values["width"] + left + right),
+            float(values["height"] + top + bottom),
+        )
+        # GPUI also owns a small helper window. Prefer the titled main window.
+        priority = 1 if "LMP Client" in title or "LMP Server" in title else 0
+        return priority, outer.width * outer.height, outer
+
+    candidates_by_pid: Dict[int, list] = {}
+    client_list = xprop("-root", "-notype", "_NET_CLIENT_LIST")
+    window_ids = re.findall(r"0x[0-9a-fA-F]+", client_list.stdout) if client_list.returncode == 0 else []
+    # Openbox and other EWMH window managers list managed top-level clients
+    # here. Using this list avoids mistaking the frame window for the client.
+    for window_hex in window_ids:
+        pid_text = property_value(xprop("-id", window_hex, "-notype", "_NET_WM_PID"))
+        pid_values = re.findall(r"\d+", pid_text)
+        if not pid_values or int(pid_values[0]) not in pids:
             continue
-        for window_id in [line.strip() for line in search.stdout.splitlines() if line.strip()]:
-            state = subprocess.run(
-                ["xprop", "-id", window_id, "_NET_WM_STATE"],
+        measured = measure(window_hex)
+        if measured is not None:
+            candidates_by_pid.setdefault(int(pid_values[0]), []).append(measured)
+
+    rects: Dict[int, presets.Rect] = {}
+    if not candidates_by_pid:
+        # Fallback for window managers without _NET_CLIENT_LIST.
+        for pid in pids:
+            search = subprocess.run(
+                ["xdotool", "search", "--onlyvisible", "--pid", str(pid)],
                 capture_output=True,
                 text=True,
                 env=env,
                 timeout=10,
             )
-            if state.returncode == 0 and "_NET_WM_STATE_HIDDEN" in state.stdout:
-                continue
-            geometry = subprocess.run(
-                ["xdotool", "getwindowgeometry", "--shell", window_id],
-                capture_output=True,
-                text=True,
-                env=env,
-                timeout=10,
-            )
-            info = subprocess.run(
-                ["xwininfo", "-id", window_id],
-                capture_output=True,
-                text=True,
-                env=env,
-                timeout=10,
-            )
-            # Prefer xwininfo's absolute root coordinates and geometry; this is
-            # the same measurement the launcher uses to verify placement.
-            abs_x = re.search(r"Absolute upper-left X:\s*(-?\d+)", info.stdout)
-            abs_y = re.search(r"Absolute upper-left Y:\s*(-?\d+)", info.stdout)
-            win_w = re.search(r"Width:\s*(\d+)", info.stdout)
-            win_h = re.search(r"Height:\s*(\d+)", info.stdout)
-            if abs_x and abs_y and win_w and win_h:
-                x, y, width, height = (
-                    int(abs_x.group(1)),
-                    int(abs_y.group(1)),
-                    int(win_w.group(1)),
-                    int(win_h.group(1)),
-                )
-            else:
-                fields = {}
-                for line in geometry.stdout.splitlines():
-                    if "=" in line:
-                        key, value = line.split("=", 1)
-                        fields[key.strip()] = value.strip()
-                try:
-                    x = int(fields["X"])
-                    y = int(fields["Y"])
-                    width = int(fields["WIDTH"])
-                    height = int(fields["HEIGHT"])
-                except (KeyError, ValueError):
-                    continue
-            left = right = top = bottom = 0
-            frame = subprocess.run(
-                ["xprop", "-id", window_id, "_NET_FRAME_EXTENTS"],
-                capture_output=True,
-                text=True,
-                env=env,
-                timeout=10,
-            )
-            if frame.returncode == 0 and "=" in frame.stdout:
-                values = [int(value) for value in re.findall(r"-?\d+", frame.stdout.split("=", 1)[1])]
-                if len(values) >= 4:
-                    left, right, top, bottom = values[:4]
-            _choose_largest(
-                rects,
-                pid,
-                presets.Rect(
-                    float(x - left),
-                    float(y - top),
-                    float(width + left + right),
-                    float(height + top + bottom),
-                ),
-            )
+            for window_hex in [line.strip() for line in search.stdout.splitlines() if line.strip()]:
+                measured = measure(window_hex)
+                if measured is not None:
+                    candidates_by_pid.setdefault(pid, []).append(measured)
+    for pid, candidates in candidates_by_pid.items():
+        rects[pid] = max(candidates, key=lambda item: (item[0], item[1]))[2]
 
     focused_pid = None
-    active = subprocess.run(
-        ["xprop", "-root", "-notype", "_NET_ACTIVE_WINDOW"],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=10,
-    )
+    active = xprop("-root", "-notype", "_NET_ACTIVE_WINDOW")
     match = re.search(r"0x[0-9a-fA-F]+", active.stdout)
     if active.returncode == 0 and match:
-        window_prop = subprocess.run(
-            ["xprop", "-id", match.group(0), "-notype", "_NET_WM_PID"],
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=10,
-        )
-        if window_prop.returncode == 0 and "=" in window_prop.stdout:
-            values = re.findall(r"\d+", window_prop.stdout.split("=", 1)[1])
-            if values:
-                focused_pid = int(values[0])
+        pid_values = re.findall(r"\d+", property_value(xprop("-id", match.group(0), "-notype", "_NET_WM_PID")))
+        if pid_values:
+            focused_pid = int(pid_values[0])
         if focused_pid is None:
             pid_result = subprocess.run(
                 ["xdotool", "getwindowpid", match.group(0)],
