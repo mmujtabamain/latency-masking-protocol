@@ -158,7 +158,9 @@ fn void ClientCore.free(&self)
 // Called once the upstream transport connection is established.
 fn void ClientCore.start(&self)
 {
-	Msg hello = msg(MsgType.HELLO, self.mode, self.peer_port, 0);
+	ulong caps = (ulong)(self.config.outgoing_cap & 0xFF) << 16 | (ulong)(self.config.incoming_cap & 0xFF) << 8 |
+		(ulong)(self.config.physical_cap & 0xFF);
+	Msg hello = msg(MsgType.HELLO, self.mode, self.peer_port, caps);
 	self.send(UPSTREAM, &hello);
 }
 
@@ -383,12 +385,20 @@ fn ClientGrant* ClientCore.grant(&self, ulong id)
 	return null;
 }
 
-fn void ClientCore.forget_grant(&self, ClientGrant* g)
+fn void ClientCore.forget_grant(&self, ClientGrant* g, long now = 0)
 {
 	ulong publisher = g.publisher;
+	ulong subscriber = g.subscriber;
 	bool incoming = g.subscriber == self.session;
 	*g = {};
-	if (incoming) self.discard_publisher(publisher);
+	if (incoming)
+	{
+		self.discard_publisher(publisher);
+	}
+	else
+	{
+		self.discovery.on_grant_gone(self, subscriber, now);
+	}
 }
 
 // Number of active directed grants in a direction.
@@ -464,7 +474,7 @@ fn void ClientCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 			}
 		case MsgType.REVOKE:
 			ClientGrant* g = self.grant(m.f[0]);
-			if (g) self.forget_grant(g);
+			if (g) self.forget_grant(g, now);
 		case MsgType.SERVER_TIMING:
 			ClientStream* s = self.stream(m.f[0]);
 			if (s)
@@ -495,6 +505,7 @@ fn void ClientCore.bind_player(&self, ulong session, int player, bool present)
 			{
 				*b = {};
 				self.discard_publisher(session);
+				self.discovery.forget(self, session);
 			}
 			return;
 		}

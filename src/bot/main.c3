@@ -219,6 +219,7 @@ fn int run(Options* options)
 	Clock next_tick;
 	Clock stop_at;
 	long next_frame;
+	long next_routes;
 	long pending_onset;
 	long next_list;
 	game::Rng list_rng = { options.seed * 77 + 5 };
@@ -325,6 +326,11 @@ fn int run(Options* options)
 			OpId id;
 			if (session.core.publish(shared::LIST_STREAM, entry[:length], &id) == Status.OK) bot.list_published++;
 		}
+		if (session.mode.peers() && at >= next_routes)
+		{
+			next_routes = at + 1_000_000;
+			trace_routes(bot, session);
+		}
 		if (at >= next_frame)
 		{
 			next_frame = at + FRAME_US;
@@ -369,6 +375,7 @@ fn int run(Options* options)
 		}
 		bot.trace.event(final_at, "final", "\"remote\":[%s]", shown.str_view());
 	};
+	trace_routes(bot, session);
 	BoxState* self = game::local_box(&session.world);
 	lmp::ClientMetrics* cm = &session.core.metrics;
 	RemoteMetrics* rm = &bot.remote.metrics;
@@ -414,6 +421,38 @@ fn String coverage_list(WorldState* world)
 	}
 	out.append("]");
 	return out.str_view();
+}
+
+// Route table and discovery counters, traced every second and at the end.
+fn void trace_routes(Bot* bot, Session* session)
+{
+	@pool()
+	{
+		lmp::ClientCore* core = session.core;
+		DString routes = dstring::temp();
+		routes.append("\"out\":[");
+		int n;
+		foreach (&g : core.grants)
+		{
+			if (!g.used || g.publisher != core.session) continue;
+			if (n++) routes.append(",");
+			routes.appendf("[%d,%d]", core.player_of(g.subscriber), g.group);
+		}
+		routes.append("],\"in\":[");
+		n = 0;
+		foreach (&g : core.grants)
+		{
+			if (!g.used || g.subscriber != core.session) continue;
+			if (n++) routes.append(",");
+			routes.appendf("[%d,%d]", core.player_of(g.publisher), g.group);
+		}
+		lmp::DiscoveryMetrics* dm = &core.discovery.metrics;
+		routes.appendf("],\"links\":%d,\"candidates\":%d,\"discover\":%d,\"introductions\":%d,\"declined_intro\":%d,\"probe_ok\":%d,\"probe_failed\":%d,\"admissions\":%d,\"admission_declines\":%d,\"offers_accepted\":%d,\"offers_declined\":%d,\"hellos_rejected\":%d,\"refused\":%d,\"replacements\":%d,\"demotions\":%d",
+			core.discovery.link_count(), core.discovery.candidate_count(), dm.discover_requests, dm.introductions,
+			dm.declined_introductions, dm.probe_successes, dm.probe_failures, dm.admissions, dm.admission_declines,
+			dm.offers_accepted, dm.offers_declined, dm.hellos_rejected, dm.refused_connections, dm.replacements, dm.demotions);
+		bot.trace.event(shared::now_us(), "routes", "%s", routes.str_view());
+	};
 }
 
 fn int main(String[] args)

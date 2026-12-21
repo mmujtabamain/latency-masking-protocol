@@ -128,6 +128,7 @@ struct ServerCore
 	long server_wait;      // measured mean wait for simulation and dispatch, advertised
 	char[MAX_PAYLOAD] scratch;
 	char* baseline_buffer;
+	ServerDiscovery disc;
 }
 
 fn void ServerCore.init(&self, Config config, ulong run, ServerApp app)
@@ -137,6 +138,7 @@ fn void ServerCore.init(&self, Config config, ulong run, ServerApp app)
 	self.outbox.init(8192);
 	self.grants = mem::new_array(GrantRec, MAX_GRANTS).ptr;
 	self.baseline_buffer = mem::malloc(BASELINE_LIMIT);
+	self.disc.rng = { run * 0x9E3779B97F4A7C15 + 1 };
 }
 
 fn void ServerCore.free(&self)
@@ -229,6 +231,7 @@ fn void ServerCore.on_disconnect(&self, int conn, long now)
 	if (slot < 0) return;
 	self.announce(slot, false);
 	self.revoke_session(slot, 1);
+	self.forget_session_discovery(slot);
 	self.index.remove_session(slot);
 	for (int i = 0; i < self.stream_count; i++)
 	{
@@ -290,6 +293,7 @@ fn void ServerCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 		case MsgType.HELLO:
 			self.sessions[slot].mode = (char)m.f[0];
 			self.sessions[slot].peer_port = (ushort)m.f[1];
+			self.set_caps(slot, m.f[2]);
 			self.welcome(slot);
 		case MsgType.SUBSCRIBE:
 			self.subscribe(slot, m.f[0], (char)m.f[1], now);

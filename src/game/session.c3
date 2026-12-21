@@ -102,6 +102,11 @@ fn bool Session.open(&self, String name, int port, Mode mode, lmp::Config config
 	char flags = mode == Mode.RELAY ? lmp::MODE_RELAY : mode.peers() ? lmp::MODE_PEERS : 0;
 	self.core = mem::new(lmp::ClientCore);
 	self.core.init(config, flags, (ushort)self.peer_port, app);
+	if (mode.peers())
+	{
+		lmp::Selection selection = mode == Mode.MESH ? lmp::Selection.MESH : mode == Mode.RANDOM ? lmp::Selection.RANDOM : lmp::Selection.ADAPTIVE;
+		self.core.discovery.enable(selection, (ulong)clock::now() ^ (ulong)self.peer_port);
+	}
 	return true;
 }
 
