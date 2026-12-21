@@ -5,8 +5,7 @@ set -eu
 project_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 . "$project_root/.dev/scripts/development.sh"
 
-c3c=$(c3c_path)
-if [ ! -x "$c3c" ]; then
+if ! c3c=$(c3c_path); then
     echo "Error: Development dependencies are not set up. Run setup.sh first." >&2
     exit 1
 fi

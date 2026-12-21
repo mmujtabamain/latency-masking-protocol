@@ -63,12 +63,10 @@ jobs:
             *.zip) unzip -q ".c3/$C3_ARCHIVE" -d .c3 ;;
             *.tar.gz) tar -xzf ".c3/$C3_ARCHIVE" -C .c3 ;;
           esac
-          if [[ ! -f ".c3/c3c$EXE_SUFFIX" ]]; then
-            compiler=$(find .c3 -type f -name "c3c$EXE_SUFFIX" -print | head -n 1)
-            [[ -n $compiler ]] || { echo "c3c$EXE_SUFFIX was not found in the archive." >&2; exit 1; }
-            cp -a "$(dirname "$compiler")"/. .c3/
-          fi
-          ".c3/c3c$EXE_SUFFIX" --version
+          compiler=$(find .c3 -type f -name "c3c$EXE_SUFFIX" -print | head -n 1)
+          [[ -n $compiler ]] || { echo "c3c$EXE_SUFFIX was not found in the archive." >&2; exit 1; }
+          echo "C3 compiler: $compiler"
+          "$compiler" --version
 
       - name: Install Linux build and display dependencies
         if: runner.os == 'Linux'

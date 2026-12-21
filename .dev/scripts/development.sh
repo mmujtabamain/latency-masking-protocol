@@ -57,11 +57,21 @@ host_library_name() {
 }
 
 c3c_path() {
-    if is_windows_host && [ -x "$project_root/.c3/c3c.exe" ]; then
-        printf '%s\n' "$project_root/.c3/c3c.exe"
-    else
-        printf '%s\n' "$project_root/.c3/c3c"
+    suffix=""
+    if is_windows_host; then
+        suffix=".exe"
     fi
+    if [ -x "$project_root/.c3/c3c$suffix" ]; then
+        printf '%s\n' "$project_root/.c3/c3c$suffix"
+        return 0
+    fi
+    for candidate in "$project_root"/.c3/*/c3c"$suffix"; do
+        if [ -x "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
 }
 
 build_target() {
