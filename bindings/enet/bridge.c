@@ -145,3 +145,14 @@ int lmp_wait(ENetHost *a, ENetHost *b, enet_uint32 timeout) {
     }
     return enet_socketset_select(highest, &set, NULL, timeout);
 }
+
+// Transport totals for one host (bytes and UDP datagrams, headers included), read and reset.
+void lmp_host_traffic(ENetHost *host, enet_uint32 *sent, enet_uint32 *received,
+                      enet_uint32 *packets_sent, enet_uint32 *packets_received) {
+    *sent = host->totalSentData;
+    *received = host->totalReceivedData;
+    *packets_sent = host->totalSentPackets;
+    *packets_received = host->totalReceivedPackets;
+    host->totalSentData = host->totalReceivedData = 0;
+    host->totalSentPackets = host->totalReceivedPackets = 0;
+}

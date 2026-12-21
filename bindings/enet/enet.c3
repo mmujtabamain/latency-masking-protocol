@@ -30,6 +30,15 @@ extern fn int lmp_impair(void* host, int port, uint delay_us, uint jitter_us, ui
 extern fn void lmp_impair_seed(ulong seed);
 extern fn void lmp_impair_stats(ulong* dropped, ulong* delayed, ulong* overflow);
 extern fn long lmp_impair_pump();
+extern fn void lmp_host_traffic(void* host, uint* sent, uint* received, uint* packets_sent, uint* packets_received);
+
+struct Traffic
+{
+	long sent;
+	long received;
+	long packets_sent;
+	long packets_received;
+}
 
 const int UNRELIABLE_SEQUENCED = 0;
 const int UNRELIABLE_UNSEQUENCED = 1;
@@ -81,6 +90,21 @@ fn bool Host.rtt(Host* self, int slot, uint* rtt, uint* variance) => lmp_peer_rt
 fn bool Host.connected(Host* self, int slot) => lmp_peer_connected(self.handle, slot) != 0;
 
 fn bool Host.is_open(Host* self) => self.handle != null;
+
+// Adds the host's transport totals since the last call (bytes with headers, UDP datagrams).
+fn void Host.add_traffic(Host* self, Traffic* total)
+{
+	if (!self.handle) return;
+	uint sent;
+	uint received;
+	uint packets_sent;
+	uint packets_received;
+	lmp_host_traffic(self.handle, &sent, &received, &packets_sent, &packets_received);
+	total.sent += sent;
+	total.received += received;
+	total.packets_sent += packets_sent;
+	total.packets_received += packets_received;
+}
 
 // Seeded delay, jitter and loss beneath ENet for datagrams this host sends to `port` (0: all).
 fn bool Host.impair(Host* self, int port, uint delay_us, uint jitter_us, uint loss_ppm)

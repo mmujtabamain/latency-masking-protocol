@@ -31,6 +31,7 @@ struct Options
 	bool spatial;
 	int peer_port;
 	shared::Impairments impair;
+	bool latest_only;
 }
 
 fn void usage()
@@ -39,6 +40,7 @@ fn void usage()
 	io::eprintn("           [--script onsets|continuous|idle] [--trace <file>] [--send-delay <ms>]");
 	io::eprintn("           [--mode server|relay|mesh|random|adaptive] [--list-rate <per second>]");
 	io::eprintn("           [--trace-previews 1] [--caps <outgoing> <incoming>] [--spatial 1] [--peer-port <port>]");
+	io::eprintn("           [--render interpolated|latest]");
 	io::eprintn("           [--impair upstream|peer[:<port>][@<start ms>]=<delay ms>[/<jitter ms>[/<loss %>]]]...");
 }
 
@@ -68,6 +70,9 @@ fn bool parse(String[] args, Options* options)
 			case "--list-rate": options.list_rate = value.to_double() ?? 0;
 			case "--trace-previews": options.trace_previews = value == "1";
 			case "--spatial": options.spatial = value == "1";
+			case "--render":
+				if (value != "interpolated" && value != "latest") return false;
+				options.latest_only = value == "latest";
 			case "--peer-port":
 				options.peer_port = value.to_int() ?? -1;
 				if (options.peer_port < 0 || options.peer_port > 65535) return false;
@@ -246,6 +251,7 @@ fn int run(Options* options)
 	defer mem::free(bot);
 	bot.options = options;
 	foreach (&c : bot.cell) *c = -1;
+	bot.remote.latest_only = options.latest_only;
 	if (!bot.trace.start(options.trace, "bot"))
 	{
 		io::eprintfn("Could not open trace %s", options.trace);
@@ -439,14 +445,20 @@ fn int run(Options* options)
 	BoxState* self = game::local_box(&session.world);
 	lmp::ClientMetrics* cm = &session.core.metrics;
 	RemoteMetrics* rm = &bot.remote.metrics;
+	session.upstream.add_traffic(&session.metrics.upstream_traffic);
+	session.peers.add_traffic(&session.metrics.peer_traffic);
+	enet::Traffic up = session.metrics.upstream_traffic;
+	enet::Traffic peer = session.metrics.peer_traffic;
 	bot.trace.event(shared::now_us(), "end",
-		"\"id\":%d,\"x\":%.2f,\"y\":%.2f,\"seq\":%d,\"ack\":%d,\"previews_sent\":%d,\"previews_dropped\":%d,\"relayed\":%d,\"unauthorized\":%d,\"stale_previews\":%d,\"corrections\":%d,\"correction_distance\":%.2f,\"snaps\":%d,\"fallbacks\":%d,\"list_count\":%d,\"list_hash\":\"%x\",\"list_published\":%d,\"list_previews\":%d,\"upstream_events\":%d,\"peer_events\":%d,\"peer_bounded\":%d,\"relevant\":%d,\"irrelevant\":%d,\"cell_changes\":%d,\"transfers\":%d,\"transfer_off_us\":%d,\"transfer_off_max_us\":%d",
+		"\"id\":%d,\"x\":%.2f,\"y\":%.2f,\"seq\":%d,\"ack\":%d,\"previews_sent\":%d,\"previews_dropped\":%d,\"relayed\":%d,\"unauthorized\":%d,\"stale_previews\":%d,\"corrections\":%d,\"correction_distance\":%.2f,\"snaps\":%d,\"fallbacks\":%d,\"list_count\":%d,\"list_hash\":\"%x\",\"list_published\":%d,\"list_previews\":%d,\"upstream_events\":%d,\"peer_events\":%d,\"peer_bounded\":%d,\"relevant\":%d,\"irrelevant\":%d,\"cell_changes\":%d,\"transfers\":%d,\"transfer_off_us\":%d,\"transfer_off_max_us\":%d,\"up_sent\":%d,\"up_received\":%d,\"up_packets\":%d,\"peer_sent\":%d,\"peer_received\":%d,\"peer_packets\":%d,\"render\":\"%s\"",
 		session.world.self_id, self ? self.x : 0, self ? self.y : 0, prediction.sequence, session.applied,
 		cm.previews_sent, cm.previews_dropped, cm.relayed_received, cm.unauthorized_previews, cm.stale_previews, rm.corrections,
 		rm.correction_distance, rm.snaps, rm.fallbacks, bot.list_count, bot.list_hash, bot.list_published,
 		bot.list_previews, session.metrics.upstream_events, session.metrics.peer_events, session.metrics.peer_bounded,
 		bot.relevant_previews, bot.irrelevant_previews, session.metrics.cell_changes, cm.transfers,
-		cm.transfer_off_count ? cm.transfer_off_sum / cm.transfer_off_count : -1, cm.transfer_off_max);
+		cm.transfer_off_count ? cm.transfer_off_sum / cm.transfer_off_count : -1, cm.transfer_off_max,
+		up.sent, up.received, up.packets_sent + up.packets_received, peer.sent, peer.received,
+		peer.packets_sent + peer.packets_received, options.latest_only ? "latest" : "interpolated");
 	io::printfn("bot %d (%s) finished: %d inputs, %d acknowledged", session.world.self_id, options.mode.name(),
 		prediction.sequence, session.applied);
 	return 0;

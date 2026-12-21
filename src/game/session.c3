@@ -68,6 +68,8 @@ struct SessionMetrics
 	long peer_bounded;     // iterations that hit the peer event bound
 	long send_failures;
 	long cell_changes;
+	enet::Traffic upstream_traffic;
+	enet::Traffic peer_traffic;
 }
 
 struct Session
@@ -220,6 +222,8 @@ fn PollResult Session.poll(&self, uint timeout_ms)
 	long now = shared::now_us();
 	if (now >= self.next_measure)
 	{
+		self.upstream.add_traffic(&self.metrics.upstream_traffic);
+		self.peers.add_traffic(&self.metrics.peer_traffic);
 		// Feed the transport's smoothed RTTs to the core: our own to the server, and each peer link's.
 		self.next_measure = now + self.config.reevaluate_interval;
 		uint rtt;

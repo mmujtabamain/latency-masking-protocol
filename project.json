@@ -38,6 +38,10 @@
     "client": {
       "type": "executable",
       "sources": ["src/client/**", "src/game/**"]
+    },
+    "scale": {
+      "type": "executable",
+      "sources": ["src/scale/**"]
     }
   },
   // Global settings.

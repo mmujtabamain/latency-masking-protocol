@@ -62,6 +62,32 @@ def first_in(events, low, high, predicate):
     return None
 
 
+def resources(bots):
+    """Per-bot averages of correction and transport counters from each bot's end record."""
+    ends = [b.end for b in bots if b.end]
+    if not ends:
+        return {}
+    seconds = [max((b.last_t - b.first_t) / 1e6, 1e-3) for b in bots if b.end]
+
+    def mean(key, per_second=False):
+        values = [e.get(key, 0) / (s if per_second else 1) for e, s in zip(ends, seconds)]
+        return round(sum(values) / len(values), 2)
+
+    return {
+        "corrections": mean("corrections"),
+        "correction_distance": mean("correction_distance"),
+        "snaps": mean("snaps"),
+        "fallbacks": mean("fallbacks"),
+        "unauthorized": mean("unauthorized"),
+        "stale_previews": mean("stale_previews"),
+        "up_bytes_per_s": mean("up_sent", True),
+        "up_received_per_s": mean("up_received", True),
+        "peer_bytes_per_s": mean("peer_sent", True),
+        "peer_received_per_s": mean("peer_received", True),
+        "previews_sent": mean("previews_sent"),
+    }
+
+
 def analyze(directory, settle_us=1_000_000, warmup_us=0, window=None):
     """Matches motion onsets with their first display at every other bot.
 
@@ -75,7 +101,7 @@ def analyze(directory, settle_us=1_000_000, warmup_us=0, window=None):
     server = load(server_path) if server_path.exists() else []
     applies = [e for e in server if e["ev"] == "apply"]
 
-    first_visible, confirmation, server_apply = [], [], []
+    first_visible, confirmation, server_apply, arrival = [], [], [], []
     missing, matched, early = 0, 0, 0
     for publisher in bots:
         onsets = publisher.onsets
@@ -107,6 +133,11 @@ def analyze(directory, settle_us=1_000_000, warmup_us=0, window=None):
                         early += 1
                 if snap is not None:
                     confirmation.append(snap["t"] - t_gen)
+                # Arrival-level timing: the first preview (direct or relayed) carrying the onset.
+                pv = first_in(observer.events, t_gen, t_next,
+                              lambda e: e["ev"] == "pv" and e["id"] == publisher.id and e["seq"] >= seq)
+                if pv is not None:
+                    arrival.append(pv["t"] - t_gen)
 
     return {
         "trial": directory.name,
@@ -118,7 +149,9 @@ def analyze(directory, settle_us=1_000_000, warmup_us=0, window=None):
         "first_visible": summary(first_visible),
         "confirmation": summary(confirmation),
         "server_apply": summary(server_apply),
-        "raw": {"first_visible_us": first_visible, "confirmation_us": confirmation},
+        "arrival": summary(arrival),
+        "resources": resources(bots),
+        "raw": {"first_visible_us": first_visible, "confirmation_us": confirmation, "arrival_us": arrival},
     }
 
 

@@ -45,6 +45,7 @@ struct RemoteView
 	Remote[shared::MAX_CLIENTS] players;
 	int count;
 	RemoteMetrics metrics;
+	bool latest_only;   // matched-rendering control: draw the newest snapshot, no interpolation delay
 }
 
 fn Remote* RemoteView.find(&self, int id, bool create)
@@ -147,7 +148,7 @@ fn void RemoteView.on_preview(&self, lmp::ClientCore* core, ulong session, long 
 fn Position RemoteView.display(&self, BoxState* box, SnapshotHistory* history, CoveredRx* rx, Clock clock_now, long now)
 {
 	Remote* r = self.find(box.id, false);
-	Position interpolated = history.sample(box, clock_now);
+	Position interpolated = self.latest_only ? (Position){ box.x, box.y } : history.sample(box, clock_now);
 	if (!r) return interpolated;
 	bool route = rx && r.session && r.last_preview && now - r.last_preview < ROUTE_IDLE_US;
 	Position target;
