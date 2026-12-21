@@ -8,9 +8,9 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 c3c="$root/.c3/c3c"
 out=build/debug
-mkdir -p "$out/obj/server" "$out/obj/client" "$out/obj/bot" "$out/test-obj"
+mkdir -p "$out/obj/server" "$out/obj/client" "$out/obj/bot" "$out/obj/scale" "$out/test-obj"
 
-for target in server bot client; do
+for target in server bot client scale; do
     "$c3c" build "$target" -O0 -g -q --build-dir "$out/obj/$target" --output-dir "$out"
 done
 
