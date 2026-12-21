@@ -1,14 +1,11 @@
 module shared;
 
-import std::core::dstring;
+import std::core::bitorder;
 
 const int MAX_CLIENTS        = 32;
 const int WORLD_WIDTH        = 1000;
 const int WORLD_HEIGHT       = 1000;
 const int BOX_SIZE           = 42;
-const int MOVE_STEP          = 7;
-const int INPUT_STEP_MS      = 33;
-const int MAX_INPUT_BATCH    = 256;
 const long CLIENT_TIMEOUT_MS = 5000;
 const String DEFAULT_HOST    = "127.0.0.1";
 const int DEFAULT_PORT       = 8080;
@@ -16,13 +13,14 @@ const int DEFAULT_PORT       = 8080;
 struct BoxState
 {
 	int id;
-	int x;
-	int y;
+	float x;
+	float y;
 	uint color;
 }
 
 struct WorldState
 {
+	long tick;
 	int self_id;
 	int count;
 	BoxState[MAX_CLIENTS] boxes;
@@ -32,22 +30,6 @@ struct MoveInput
 {
 	int dx;
 	int dy;
-}
-
-fn void apply_movement(int* x, int* y, MoveInput input)
-{
-	apply_delta(x, y, { input.dx * MOVE_STEP, input.dy * MOVE_STEP });
-}
-
-fn void apply_delta(int* x, int* y, MoveInput delta)
-{
-	int half = BOX_SIZE / 2;
-	*x += delta.dx;
-	*y += delta.dy;
-	if (*x < half) *x = half;
-	if (*x > WORLD_WIDTH - half) *x = WORLD_WIDTH - half;
-	if (*y < half) *y = half;
-	if (*y > WORLD_HEIGHT - half) *y = WORLD_HEIGHT - half;
 }
 
 fn uint box_color(int id)
@@ -65,69 +47,88 @@ fn uint box_color(int id)
 	}
 }
 
-fn void wire_encode_state(WorldState* state, DString* out)
+// ENet connect data identifies the protocol. Each channel has one payload type.
+const uint PROTOCOL_VERSION = 0x4c4d5002;
+const int INPUT_CHANNEL = 0;
+const int SNAPSHOT_CHANNEL = 1;
+const int CHANNELS = 2;
+const int INPUT_HISTORY = 6;
+const int INPUT_HEADER = 8;
+const int SNAPSHOT_HEADER = 20;
+const int BOX_BYTES = 8;
+const int MAX_SNAPSHOT = SNAPSHOT_HEADER + MAX_CLIENTS * BOX_BYTES;
+
+fn int WorldState.box_index(WorldState* self, int id)
 {
-	(void)out.appendf("%d\n", state.self_id);
-	for (int i = 0; i < state.count; i++)
-	{
-		BoxState* box = &state.boxes[i];
-		(void)out.appendf("%d %d %d %d\n", box.id, box.x, box.y, (int)box.color);
-	}
+	for (int i = 0; i < self.count; i++) if (self.boxes[i].id == id) return i;
+	return -1;
 }
 
-fn bool wire_decode_state(String body, WorldState* state)
+// The header identifies the last command. Earlier bytes cover consecutive prior ticks.
+fn int encode_inputs(long sequence, MoveInput[] inputs, char[] out)
 {
-	String[] lines = body.tsplit("\n", 0, true);
-	if (lines.len == 0) return false;
-
-	state.self_id = lines[0].to_int() ?? -1;
-	if (state.self_id < 0) return false;
-	state.count = 0;
-
-	for (int i = 1; i < (int)lines.len; i++)
+	if (!inputs.len || inputs.len > INPUT_HISTORY || sequence < (long)inputs.len || inputs.len + INPUT_HEADER > out.len) return 0;
+	bitorder::store_be(out.ptr, sequence);
+	foreach (i, input : inputs)
 	{
-		String line = lines[i].trim();
-		if (line.len == 0) continue;
-		String[] parts = line.tsplit(" ", 0, true);
-		if (parts.len != 4) return false;
-		if (state.count >= MAX_CLIENTS) return false;
-
-		BoxState* box = &state.boxes[state.count];
-		box.id = parts[0].to_int() ?? -1;
-		box.x = parts[1].to_int() ?? -1;
-		box.y = parts[2].to_int() ?? -1;
-		box.color = (uint)(parts[3].to_int() ?? 0);
-		if (box.id <= 0 || box.color == 0) return false;
-		state.count++;
+		if (input.dx < -1 || input.dx > 1 || input.dy < -1 || input.dy > 1) return 0;
+		out[INPUT_HEADER + i] = (char)((input.dx + 1) * 3 + input.dy + 1);
 	}
+	return INPUT_HEADER + (int)inputs.len;
+}
+
+fn int decode_inputs(char[] bytes, MoveInput[] out, long* sequence)
+{
+	if (bytes.len <= INPUT_HEADER || bytes.len > INPUT_HEADER + INPUT_HISTORY) return 0;
+	int count = (int)bytes.len - INPUT_HEADER;
+	if (count > out.len) return 0;
+	*sequence = bitorder::load_be((long*)bytes.ptr);
+	if (*sequence < count) return 0;
+	foreach (i, value : bytes[INPUT_HEADER..])
+	{
+		if (value > 8) return 0;
+		out[i] = { (int)value / 3 - 1, (int)value % 3 - 1 };
+	}
+	return count;
+}
+
+// Absolute snapshots are independent. Color is derived from the player ID.
+fn int encode_snapshot(WorldState* world, long applied, char[] out)
+{
+	int size = SNAPSHOT_HEADER + world.count * BOX_BYTES;
+	if (world.count < 1 || world.count > MAX_CLIENTS || size > out.len) return 0;
+	bitorder::store_be(out.ptr, world.self_id);
+	bitorder::store_be(&out[4], applied);
+	bitorder::store_be(&out[12], world.tick);
+	foreach (i, box : world.boxes[:world.count])
+	{
+		int offset = SNAPSHOT_HEADER + (int)i * BOX_BYTES;
+		bitorder::store_be(&out[offset], box.id);
+		bitorder::store_be(&out[offset + 4], (ushort)(box.x * SUBPIXELS));
+		bitorder::store_be(&out[offset + 6], (ushort)(box.y * SUBPIXELS));
+	}
+	return size;
+}
+
+fn bool decode_snapshot(char[] bytes, WorldState* world, long* applied)
+{
+	if (bytes.len < SNAPSHOT_HEADER || bytes.len > MAX_SNAPSHOT || (bytes.len - SNAPSHOT_HEADER) % BOX_BYTES != 0) return false;
+	WorldState next;
+	next.self_id = bitorder::load_be((int*)bytes.ptr);
+	long ack = bitorder::load_be((long*)&bytes[4]);
+	next.tick = bitorder::load_be((long*)&bytes[12]);
+	if (next.tick <= 0 || next.self_id <= 0 || ack < 0) return false;
+	for (usz offset = SNAPSHOT_HEADER; offset < bytes.len; offset += BOX_BYTES)
+	{
+		int id = bitorder::load_be((int*)&bytes[offset]);
+		float x = (float)bitorder::load_be((ushort*)&bytes[offset + 4]) / SUBPIXELS;
+		float y = (float)bitorder::load_be((ushort*)&bytes[offset + 6]) / SUBPIXELS;
+		float half = BOX_SIZE / 2;
+		if (id <= 0 || next.box_index(id) >= 0 || x < half || x > WORLD_WIDTH - half || y < half || y > WORLD_HEIGHT - half) return false;
+		next.boxes[next.count++] = { id, x, y, box_color(id) };
+	}
+	if (next.box_index(next.self_id) < 0) return false;
+	*world = next;
+	*applied = ack;
 	return true;
-}
-
-fn int wire_decode_input(String body, int* id, MoveInput[] inputs, int limit = 1)
-{
-	String[] parts = body.tsplit(" ", 0, true);
-	if (parts.len < 3 || parts.len % 2 == 0) return 0;
-	sz count = (parts.len - 1) / 2;
-	if (count > inputs.len || count > MAX_INPUT_BATCH) return 0;
-
-	*id = parts[0].to_int() ?? -1;
-	if (*id <= 0) return 0;
-	int invalid_delta = limit + 1;
-	for (sz i = 0; i < count; i++)
-	{
-		int dx = parts[2 * i + 1].to_int() ?? invalid_delta;
-		int dy = parts[2 * i + 2].to_int() ?? invalid_delta;
-		if (dx < -limit || dx > limit || dy < -limit || dy > limit) return 0;
-		inputs[i] = { dx, dy };
-	}
-	return (int)count;
-}
-
-fn String wire_encode_input(int id, MoveInput[] inputs)
-{
-	if (inputs.len == 0) return string::tformat("%d 0 0", id);
-	DString body = {};
-	(void)body.appendf("%d", id);
-	foreach (input : inputs) (void)body.appendf(" %d %d", input.dx, input.dy);
-	return body.str_view();
 }

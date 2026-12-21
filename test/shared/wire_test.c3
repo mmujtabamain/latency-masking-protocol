@@ -1,58 +1,60 @@
 module test_shared_wire;
 
 import shared;
-import std::core::dstring;
 
-fn void state_round_trips_over_the_wire() @test
-{
-	WorldState state;
-	state.self_id = 3;
-	state.count = 2;
-	state.boxes[0] = { .id = 3, .x = 120, .y = 80, .color = 0x3B82F6FF };
-	state.boxes[1] = { .id = 7, .x = 300, .y = 200, .color = 0xEF4444FF };
-
-	DString body = { };
-	shared::wire_encode_state(&state, &body);
-
-	WorldState decoded;
-	assert(shared::wire_decode_state(body.str_view(), &decoded));
-	assert(decoded.self_id == 3);
-	assert(decoded.count == 2);
-	assert(decoded.boxes[0].id == 3);
-	assert(decoded.boxes[0].x == 120);
-	assert(decoded.boxes[0].y == 80);
-	assert(decoded.boxes[0].color == 0x3B82F6FF);
-	assert(decoded.boxes[1].id == 7);
-	assert(decoded.boxes[1].color == 0xEF4444FF);
-}
-
-fn void input_payloads_are_validated() @test
-{
-	int id;
-	MoveInput[2] inputs;
-	assert(shared::wire_decode_input("4 -1 1", &id, inputs[..]) == 1);
-	assert(id == 4);
-	assert(inputs[0].dx == -1 && inputs[0].dy == 1);
-
-	assert(shared::wire_decode_input("4 2 0", &id, inputs[..]) == 0);
-	assert(shared::wire_decode_input("4 0", &id, inputs[..]) == 0);
-	assert(shared::wire_decode_input("-1 0 0", &id, inputs[..]) == 0);
-	assert(shared::wire_decode_input("4 0 1 bad 0", &id, inputs[..]) == 0);
-	assert(shared::wire_decode_input("4 0 1 0 1 0 1", &id, inputs[..]) == 0);
-}
-
-fn void input_batches_preserve_order_at_world_bounds() @test
+fn void input_history_requires_valid_directions_and_sequence() @test
 {
 	MoveInput[2] sent = { { -1, 0 }, { 1, 1 } };
-	String body = shared::wire_encode_input(4, sent[..]);
-	int id;
 	MoveInput[2] received;
-	assert(shared::wire_decode_input(body, &id, received[..]) == 2 && id == 4);
+	long sequence;
+	char[shared::INPUT_HEADER + 2] bytes;
+	assert(shared::encode_inputs(1, sent[..], bytes[..]) == 0);
+	assert(shared::encode_inputs(7, sent[..], bytes[..]) == bytes.len);
+	assert(shared::decode_inputs(bytes[..], received[..], &sequence) == 2);
+	assert(sequence == 7 && received[0].dx == -1 && received[1].dy == 1);
+	assert(!shared::decode_inputs(bytes[:8], received[..], &sequence));
+	bytes[8] = 9;
+	assert(!shared::decode_inputs(bytes[..], received[..], &sequence));
+	sent[0].dx = -2;
+	assert(!shared::encode_inputs(7, sent[..], bytes[..]));
+}
 
-	int x = shared::BOX_SIZE / 2;
-	int y = shared::BOX_SIZE / 2;
-	foreach (input : received) shared::apply_movement(&x, &y, input);
-	assert(x == shared::BOX_SIZE / 2 + shared::MOVE_STEP);
-	assert(y == shared::BOX_SIZE / 2 + shared::MOVE_STEP);
-	assert(shared::wire_encode_input(4, sent[:0]) == "4 0 0");
+fn void snapshots_are_independent_and_big_endian() @test
+{
+	WorldState world = { .tick = 42, .self_id = 1, .count = shared::MAX_CLIENTS };
+	for (int i = 0; i < world.count; i++) world.boxes[i] = { i + 1, 70.0f + i, 80, shared::box_color(i + 1) };
+	char[shared::MAX_SNAPSHOT] bytes;
+	int size = shared::encode_snapshot(&world, 0x100000002, bytes[..]);
+	assert(size == shared::MAX_SNAPSHOT);
+	assert(bytes[3] == 1 && bytes[7] == 1 && bytes[11] == 2);
+	WorldState received;
+	long ack;
+	assert(shared::decode_snapshot(bytes[..], &received, &ack));
+	assert(ack == 0x100000002 && received.count == shared::MAX_CLIENTS);
+	assert(received.boxes[31].x == 101 && received.boxes[31].color == shared::box_color(32));
+	world.count = 1;
+	world.boxes[0].x = 400.5f;
+	size = shared::encode_snapshot(&world, 8, bytes[..]);
+	assert(shared::decode_snapshot(bytes[:size], &received, &ack));
+	assert(received.count == 1 && received.boxes[0].x == 400.5f && received.tick == 42 && ack == 8);
+}
+
+fn void malformed_snapshots_do_not_mutate_state() @test
+{
+	WorldState world = { .tick = 42, .self_id = 1, .count = 2 };
+	world.boxes[0] = { 1, 70, 80, shared::box_color(1) };
+	world.boxes[1] = world.boxes[0];
+	char[shared::MAX_SNAPSHOT] bytes;
+	int size = shared::encode_snapshot(&world, 1, bytes[..]);
+	WorldState received = { .self_id = 42 };
+	long ack = 99;
+	assert(!shared::decode_snapshot(bytes[:size], &received, &ack));
+	assert(!shared::decode_snapshot(bytes[:size - 1], &received, &ack));
+	assert(!shared::decode_snapshot(bytes[:0], &received, &ack));
+	bytes[3] = 3;
+	assert(!shared::decode_snapshot(bytes[:28], &received, &ack));
+	bytes[3] = 1;
+	bytes[24] = 0;
+	assert(!shared::decode_snapshot(bytes[:28], &received, &ack));
+	assert(received.self_id == 42 && ack == 99);
 }

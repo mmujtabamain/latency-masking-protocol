@@ -2,11 +2,10 @@ module client;
 
 import gpui;
 import shared;
-import shared::http;
+import enet;
 import std::core::mem;
 import std::io;
 import std::math;
-import std::net::tcp;
 import std::thread;
 import std::time;
 import std::time::clock;
@@ -52,10 +51,7 @@ struct WorkerArg
 Mutex g_state_mutex;
 ClientState g_client;
 Prediction g_prediction;
-Clock g_next_input;
-MoveInput g_velocity;
-WorldMotion g_remote_motion;
-Clock g_last_snapshot;
+SnapshotHistory g_remote_motion;
 uint g_attempt;
 uint g_held;
 bool g_stop;
@@ -118,7 +114,7 @@ fn BoxState* local_box(WorldState* world)
 	return index < 0 ? null : &world.boxes[index];
 }
 
-fn bool set_world(WorldState* world, uint attempt, int acknowledged = 0)
+fn bool set_world(WorldState* world, uint attempt, long acknowledged)
 {
 	BoxState* self = local_box(world);
 	if (!self) return false;
@@ -129,29 +125,16 @@ fn bool set_world(WorldState* world, uint attempt, int acknowledged = 0)
 		g_state_mutex.unlock();
 		return false;
 	}
-	Clock now = clock::now();
-	// Give individual deltas time to blend across the network and render ticks.
-	NanoDuration interpolation = 2 * INPUT_INTERVAL;
-	if (g_client.state == UiState.CONNECTED)
+	if (g_client.state != UiState.CONNECTED)
 	{
-		g_prediction.reconcile(self.x, self.y, acknowledged, now);
-		// Match the snapshot cadence, including the configured request delays.
-		NanoDuration longest = time::ms(shared::CLIENT_TIMEOUT_MS).to_nano();
-		interpolation = math::max(interpolation, math::min(now - g_last_snapshot, longest));
-	}
-	else
-	{
-		g_prediction.reset(self.x, self.y, now);
-		g_next_input = now;
-		g_velocity = {};
+		g_prediction = {};
 		g_remote_motion = {};
 	}
-	g_remote_motion.update(world, now, interpolation);
-	g_last_snapshot = now;
+	g_prediction.reconcile({ self.x, self.y }, acknowledged);
+	g_remote_motion.record(world, clock::now());
 	g_client.world = *world;
 	g_client.state = UiState.CONNECTED;
 	g_state_mutex.unlock();
-	(void)gpui::notify();
 	return true;
 }
 
@@ -229,7 +212,7 @@ fn void connect_clicked()
 	g_state_mutex.lock()!!;
 	UiState state = g_client.state;
 	g_state_mutex.unlock();
-	if (state == UiState.CONNECTING) return;
+	if (state == UiState.CONNECTING || state == UiState.CONNECTED) return;
 	if (!store_sending_delay())
 	{
 		(void)gpui::notify();
@@ -257,14 +240,15 @@ fn void connect_clicked()
 
 	WorkerArg* arg = (WorkerArg*)mem::malloc(WorkerArg::size);
 	arg.attempt = attempt;
-	Thread worker;
-	if (catch err = worker.create(&network_thread, arg))
+	if (g_network_running) (void)g_network.join();
+	g_network_running = false;
+	if (catch err = g_network.create(&network_thread, arg))
 	{
 		mem::free(arg);
 		set_error("Could not start the network thread.", attempt);
 		return;
 	}
-	(void)worker.detach();
+	g_network_running = true;
 }
 
 fn void connect_submitted(String value)
@@ -307,127 +291,6 @@ fn MoveInput input_direction(uint held)
 		(held & HELD_RIGHT ? 1 : 0) - (held & HELD_LEFT ? 1 : 0),
 		(held & HELD_DOWN ? 1 : 0) - (held & HELD_UP ? 1 : 0),
 	};
-}
-
-fn int animation_thread(void* argument)
-{
-	Clock last_frame = clock::now();
-	while (true)
-	{
-		(void)thread::sleep_ms(16);
-		Clock now = clock::now();
-		g_state_mutex.lock()!!;
-		bool stop = g_stop;
-		bool connected = g_client.state == UiState.CONNECTED;
-		if (connected && now >= g_next_input)
-		{
-			// Skip missed ticks after a stall so a held key cannot cause a burst of movement.
-			g_next_input = now + INPUT_INTERVAL - (now - g_next_input) % INPUT_INTERVAL;
-			g_velocity = ease_velocity(g_velocity, input_direction(g_held));
-			int delay = mem::@atomic_load(g_sending_delay_ms);
-			g_prediction.push(g_velocity, now, time::ms(delay));
-		}
-		bool redraw = connected && (g_prediction.needs_frame(last_frame) || last_frame < g_remote_motion.active_until);
-		g_state_mutex.unlock();
-		if (stop) break;
-		if (redraw) (void)gpui::notify();
-		last_frame = now;
-	}
-	return 0;
-}
-
-fn bool send_world_request(tcp::TcpSocket* socket, String path, String body, char[] buffer,
-	http::Response* response, uint attempt)
-{
-	int delay = mem::@atomic_load(g_sending_delay_ms);
-	if (delay > 0) (void)thread::sleep_ms(delay);
-	if (!attempt_is_current(attempt)) return false;
-	return http::request(socket, "POST", path, body, buffer, response);
-}
-
-fn bool synchronize_inputs(tcp::TcpSocket* socket, char[] buffer, WorldState* world,
-	long* sent, long* applied, uint attempt)
-{
-	@pool()
-	{
-		MoveInput[shared::MAX_INPUT_BATCH] inputs;
-		g_state_mutex.lock()!!;
-		int outstanding = (int)(*sent - *applied);
-		int count = g_prediction.copy_ready(inputs[..], outstanding, clock::now());
-		g_state_mutex.unlock();
-
-		String body = count == 0 ? string::tformat("%d", world.self_id)
-			: shared::wire_encode_input(world.self_id, inputs[:count]);
-		http::Response response;
-		if (!attempt_is_current(attempt)) return false;
-		if (!http::request(socket, "POST", "/motion", body, buffer, &response))
-		{
-			set_error("Connection to the server was lost.", attempt);
-			return false;
-		}
-		*sent += count;
-		long acknowledged;
-		if (response.status != 200 || !shared::wire_decode_update(response.body, world, &acknowledged)
-			|| acknowledged < *applied || acknowledged > *sent
-			|| !set_world(world, attempt, (int)(acknowledged - *applied)))
-		{
-			set_error("The server returned an invalid world.", attempt);
-			return false;
-		}
-		*applied = acknowledged;
-		return true;
-	};
-}
-
-fn int network_thread(void* argument)
-{
-	@pool_init(mem, 1 << 16)
-	{
-		WorkerArg* worker_arg = (WorkerArg*)argument;
-		uint attempt          = worker_arg.attempt;
-		mem::free(worker_arg);
-
-		tcp::TcpSocket? connected = tcp::connect(
-			(String)g_connect_host[:g_connect_host_length],
-			g_connect_port,
-			time::sec(3)
-		);
-		if (catch err = connected)
-		{
-			set_error("Could not connect to the server.", attempt);
-			return 0;
-		}
-		tcp::TcpSocket socket = connected;
-
-		char[http::MAX_HEADER * 2] buffer;
-		http::Response response;
-		if (!send_world_request(&socket, "/join", "", buffer[..], &response, attempt) || response.status != 200)
-		{
-			set_error("The server rejected the join request.", attempt);
-			(void)socket.close();
-			return 0;
-		}
-
-		WorldState world;
-		if (!shared::wire_decode_state(response.body, &world) || world.self_id == 0 || !set_world(&world, attempt))
-		{
-			set_error("The server returned an invalid world.", attempt);
-			(void)socket.close();
-			return 0;
-		}
-
-		long sent = 0;
-		long applied = 0;
-
-		while (attempt_is_current(attempt))
-		{
-			if (!synchronize_inputs(&socket, buffer[..], &world, &sent, &applied, attempt)) break;
-			(void)thread::sleep_ms(16);
-		}
-
-		(void)socket.close();
-	};
-	return 0;
 }
 
 fn gpui::Element render_sending_delay()
@@ -607,9 +470,9 @@ fn gpui::Element render()
 	UiState state = g_client.state;
 	WorldState world = g_client.world;
 	Clock now = clock::now();
-	Position camera = g_prediction.position_at(now);
+	Position camera = g_prediction.position;
 	Position[shared::MAX_CLIENTS] positions;
-	for (int i = 0; i < world.count; i++) positions[i] = g_remote_motion.boxes[i].position_at(now);
+	for (int i = 0; i < world.count; i++) positions[i] = g_remote_motion.sample(&world.boxes[i], now);
 	char[256] error_buffer;
 	int error_length = g_client.error_length;
 	if (error_length > 0) mem::copy(&error_buffer, &g_client.error, error_length);
@@ -638,8 +501,11 @@ fn gpui::Element render()
 	return render_form(state, (String)error_buffer[:error_length]);
 }
 
-fn void main(String[] args)
+fn int main(String[] args)
 {
+	if (enet::enet_initialize() != 0) return 1;
+	defer enet::enet_deinitialize();
+	if (args.len == 4 && args[1] == "--probe") return probe(args[2], args[3].to_int() ?? 0);
 	g_state_mutex.init()!!;
 	g_client.state = UiState.DISCONNECTED;
 
@@ -666,12 +532,6 @@ fn void main(String[] args)
 	}
 	copy_buffer(g_host[..], &g_host_length, host);
 	copy_buffer(g_port[..], &g_port_length, port);
-	Thread animator;
-	if (catch err = animator.create(&animation_thread, null))
-	{
-		io::eprintn("Could not start the client animation thread.");
-		return;
-	}
 	if (auto_connect) connect_clicked();
 
 	(void)gpui::run(
@@ -685,5 +545,6 @@ fn void main(String[] args)
 	g_state_mutex.lock()!!;
 	g_stop = true;
 	g_state_mutex.unlock();
-	(void)animator.join();
+	if (g_network_running) (void)g_network.join();
+	return 0;
 }

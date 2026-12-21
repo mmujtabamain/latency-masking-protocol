@@ -1,103 +1,105 @@
 module client;
 
 import shared;
-import std::math;
 import std::time;
 
-const int MAX_PENDING_INPUTS = shared::MAX_QUEUED_DELTAS;
-const NanoDuration INPUT_INTERVAL = (NanoDuration)(shared::INPUT_STEP_MS * 1_000_000);
+// Covers the combined input delays and the snapshot timeout at 60 Hz.
+const int PENDING = 512;
 
-struct PendingDelta
+struct PredictedInput
 {
-	MoveInput delta;
-	Clock ready_at;
-}
-
-fn MoveInput ease_velocity(MoveInput velocity, MoveInput direction)
-{
-	int target_x = direction.dx * shared::MOVE_STEP;
-	int target_y = direction.dy * shared::MOVE_STEP;
-	return {
-		velocity.dx + math::clamp(target_x - velocity.dx, -2, 2),
-		velocity.dy + math::clamp(target_y - velocity.dy, -2, 2),
-	};
+	MoveInput direction;
+	Clock ready;
 }
 
 struct Prediction
 {
-	PendingDelta[MAX_PENDING_INPUTS] pending;
-	int head;
+	PredictedInput[PENDING] history;
+	long sequence;
+	long acknowledged;
+	Position position;
+}
+
+fn bool Prediction.push(Prediction* self, MoveInput direction, Clock ready)
+{
+	if (self.sequence - self.acknowledged >= PENDING) return false;
+	self.sequence++;
+	self.history[self.sequence % PENDING] = { direction, ready };
+	self.position = shared::simulate(self.position, direction);
+	return true;
+}
+
+fn int Prediction.batch(Prediction* self, long sent, Clock now, MoveInput[] out, long* newest)
+{
+	long last = sent;
+	while (last < self.sequence && self.history[(last + 1) % PENDING].ready <= now) last++;
+	if (last == sent) return 0;
+	long first = last - shared::INPUT_HISTORY + 1;
+	if (first <= self.acknowledged) first = self.acknowledged + 1;
+	for (long i = first; i <= last; i++) out[i - first] = self.history[i % PENDING].direction;
+	*newest = last;
+	return (int)(last - first + 1);
+}
+
+fn void Prediction.reconcile(Prediction* self, Position confirmed, long ack)
+{
+	assert(ack >= self.acknowledged && ack <= self.sequence);
+	self.acknowledged = ack;
+	self.position = confirmed;
+	for (long i = ack + 1; i <= self.sequence; i++)
+	{
+		self.position = shared::simulate(self.position, self.history[i % PENDING].direction);
+	}
+}
+
+// Play remote actors two snapshots behind the server on its fixed tick timeline.
+const int SAMPLES = 8;
+
+struct SnapshotHistory
+{
+	WorldState[SAMPLES] frames;
+	int latest;
 	int count;
-	int x;
-	int y;
-	Position from;
-	Clock started;
+	Clock anchor;
 }
 
-fn void Prediction.reset(Prediction* self, int x, int y, Clock now)
+fn void SnapshotHistory.record(SnapshotHistory* self, WorldState* world, Clock now)
 {
-	self.head = 0;
-	self.count = 0;
-	self.x = x;
-	self.y = y;
-	self.from = { (float)x, (float)y };
-	self.started = now;
-}
-
-fn Position Prediction.position_at(Prediction* self, Clock now)
-{
-	return shared::interpolate_position(self.from, self.x, self.y, now - self.started, INPUT_INTERVAL);
-}
-
-fn bool Prediction.needs_frame(Prediction* self, Clock last_frame)
-{
-	return last_frame - self.started < INPUT_INTERVAL &&
-		(self.from.x != (float)self.x || self.from.y != (float)self.y);
-}
-
-fn void Prediction.set_target(Prediction* self, int x, int y, Clock now)
-{
-	if (x == self.x && y == self.y) return;
-	self.from = self.position_at(now);
-	self.x = x;
-	self.y = y;
-	self.started = now;
-}
-
-fn void Prediction.push(Prediction* self, MoveInput delta, Clock now, Duration sending_delay = time::DURATION_ZERO)
-{
-	if ((delta.dx == 0 && delta.dy == 0) || self.count == MAX_PENDING_INPUTS) return;
-	int tail = (self.head + self.count) % MAX_PENDING_INPUTS;
-	self.pending[tail] = { delta, now + sending_delay };
-	self.count++;
-
-	int x = self.x;
-	int y = self.y;
-	shared::apply_delta(&x, &y, delta);
-	self.set_target(x, y, now);
-}
-
-fn int Prediction.copy_ready(Prediction* self, MoveInput[] batch, int outstanding, Clock now)
-{
-	int limit = math::min(self.count - outstanding, (int)batch.len);
-	int count = 0;
-	for (; count < limit; count++)
+	if (self.count)
 	{
-		PendingDelta next = self.pending[(self.head + outstanding + count) % MAX_PENDING_INPUTS];
-		if (next.ready_at > now) break;
-		batch[count] = next.delta;
+		long elapsed = world.tick - self.frames[self.latest].tick;
+		if (elapsed <= 0) return;
+		self.anchor = self.anchor + (NanoDuration)((long)shared::TICK * elapsed);
+		// Rebase when a stall exceeds the buffered timeline.
+		if (self.anchor > now || now - self.anchor > shared::TICK * shared::SNAPSHOT_TICKS * 2) self.anchor = now;
 	}
-	return count;
+	else { self.anchor = now; }
+	self.latest = (self.latest + 1) % SAMPLES;
+	self.frames[self.latest] = *world;
+	if (self.count < SAMPLES) self.count++;
 }
 
-fn void Prediction.reconcile(Prediction* self, int x, int y, int acknowledged, Clock now)
+fn Position SnapshotHistory.sample(SnapshotHistory* self, BoxState* box, Clock now)
 {
-	assert(acknowledged <= self.count);
-	self.head = (self.head + acknowledged) % MAX_PENDING_INPUTS;
-	self.count -= acknowledged;
-	for (int i = 0; i < self.count; i++)
+	Position newer = { box.x, box.y };
+	if (self.count < 2) return newer;
+	NanoDuration behind = shared::TICK * (2 * shared::SNAPSHOT_TICKS) - (now - self.anchor);
+	long latest_tick = self.frames[self.latest].tick;
+	NanoDuration newer_age = time::NANO_DURATION_ZERO;
+	for (int i = 1; i < self.count; i++)
 	{
-		shared::apply_delta(&x, &y, self.pending[(self.head + i) % MAX_PENDING_INPUTS].delta);
+		WorldState* older = &self.frames[(self.latest + SAMPLES - i) % SAMPLES];
+		int index = older.box_index(box.id);
+		if (index < 0 || behind <= newer_age) return newer;
+		BoxState* previous = &older.boxes[index];
+		NanoDuration age = (NanoDuration)((long)shared::TICK * (latest_tick - older.tick));
+		if (behind <= age)
+		{
+			float t = (float)(behind - newer_age) / (float)(age - newer_age);
+			return { newer.x + t * (previous.x - newer.x), newer.y + t * (previous.y - newer.y) };
+		}
+		newer = { previous.x, previous.y };
+		newer_age = age;
 	}
-	self.set_target(x, y, now);
+	return newer;
 }

@@ -4,72 +4,61 @@ import client;
 import shared;
 import std::time;
 
-fn void acknowledged_batch_preserves_newer_inputs_and_camera_motion() @test
+fn void prediction_and_replay_use_the_same_step_at_walls() @test
 {
-	Prediction prediction;
+	Prediction prediction = { .position = { 978, 100 } };
 	Clock at = (Clock)time::sec(1).to_nano();
-	int edge = shared::WORLD_WIDTH - shared::BOX_SIZE / 2;
-	int step = shared::MOVE_STEP;
-	prediction.reset(edge - step, 100, at);
-
-	prediction.push({ step, 0 }, at);
-	MoveInput[2] batch;
-	int sent = prediction.copy_ready(batch[..], 0, at);
-	assert(sent == 1 && batch[0].dx == step);
-
-	// These steps were sampled after the request left the client.
-	prediction.push({ step, 0 }, at + client::INPUT_INTERVAL);
-	prediction.push({ -step, 0 }, at + 2 * client::INPUT_INTERVAL);
-	Clock halfway = at + 2 * client::INPUT_INTERVAL + client::INPUT_INTERVAL / 2;
-	Position before = prediction.position_at(halfway);
-	assert(before.x > (float)(edge - step) && before.x < (float)edge);
-
-	prediction.reconcile(edge, 100, sent, halfway);
-	assert(prediction.count == 2 && prediction.x == edge - step);
-	assert(prediction.position_at(halfway).x == before.x);
-	assert(prediction.position_at(at + 3 * client::INPUT_INTERVAL).x == (float)(edge - step));
-	assert(prediction.copy_ready(batch[..], 0, halfway) == 2);
-	assert(batch[0].dx == step && batch[1].dx == -step);
+	assert(prediction.push({ 1, 0 }, at));
+	assert(prediction.position.x == 979);
+	assert(prediction.push({ -1, 0 }, at + shared::TICK));
+	assert(prediction.position.x == 975.5f);
+	prediction.reconcile({ 979, 100 }, 1);
+	assert(prediction.position.x == 975.5f);
+	prediction.reconcile({ 975.5f, 100 }, 2);
+	assert(prediction.position.x == 975.5f);
 }
 
-fn void correction_interpolates_from_the_current_camera_position() @test
+fn void delayed_commands_include_recent_unconfirmed_history() @test
 {
-	Prediction prediction;
+	Prediction prediction = { .position = { 100, 100 } };
 	Clock at = (Clock)time::sec(1).to_nano();
-	prediction.reset(100, 100, at);
-	prediction.push({ shared::MOVE_STEP, 0 }, at);
-	Clock halfway = at + client::INPUT_INTERVAL / 2;
-	Position before = prediction.position_at(halfway);
-	assert(before.x > 100 && before.x < 100 + shared::MOVE_STEP);
-
-	prediction.reconcile(100, 100, 1, halfway);
-	assert(prediction.count == 0);
-	assert(prediction.position_at(halfway).x == before.x);
-	assert(prediction.position_at(halfway + client::INPUT_INTERVAL).x == 100);
-	assert(prediction.needs_frame(halfway));
-	assert(!prediction.needs_frame(halfway + client::INPUT_INTERVAL));
+	assert(prediction.push({ 1, 0 }, at + time::ms(100)));
+	assert(prediction.push({}, at + time::ms(33)));
+	assert(prediction.position.x == 103.5f);
+	MoveInput[shared::INPUT_HISTORY] batch;
+	long newest;
+	assert(prediction.batch(0, at + time::ms(99), batch[..], &newest) == 0);
+	assert(prediction.batch(0, at + time::ms(100), batch[..], &newest) == 2);
+	assert(newest == 2 && batch[0].dx == 1 && batch[1].dx == 0);
+	prediction.reconcile({ 103.5f, 100 }, 1);
+	assert(prediction.push({ -1, 0 }, at + time::ms(110)));
+	assert(prediction.batch(2, at + time::ms(110), batch[..], &newest) == 2);
+	assert(newest == 3 && batch[0].dx == 0 && batch[1].dx == -1);
 }
 
-fn void release_eases_to_a_stop_and_sending_delay_preserves_delta_order() @test
+fn void prediction_history_wraps_without_losing_new_commands() @test
 {
-	Prediction prediction;
-	Clock at = (Clock)time::sec(1).to_nano();
-	prediction.reset(100, 100, at);
+	Prediction prediction = { .position = { 100, 100 } };
+	Clock now = (Clock)0;
+	for (int i = 0; i < client::PENDING; i++) assert(prediction.push({}, now));
+	assert(!prediction.push({}, now));
+	prediction.reconcile({ 100, 100 }, client::PENDING);
+	assert(prediction.push({ 0, -1 }, now));
+	assert(prediction.position.y == 96.5f);
+}
 
-	MoveInput velocity = { shared::MOVE_STEP, 0 };
-	int[4] expected = { 5, 3, 1, 0 };
-	foreach (step : expected)
-	{
-		velocity = client::ease_velocity(velocity, {});
-		assert(velocity.dx == step);
-	}
-
-	prediction.push({ 3, 0 }, at, time::ms(100));
-	prediction.push({ 1, 0 }, at + time::ms(33));
-	assert(prediction.x == 104);
-	MoveInput[2] batch;
-	assert(prediction.copy_ready(batch[..], 0, at + time::ms(99)) == 0);
-	assert(prediction.copy_ready(batch[..], 0, at + time::ms(100)) == 2);
-	assert(batch[0].dx == 3 && batch[1].dx == 1);
-	assert(prediction.copy_ready(batch[..], 1, at + time::ms(100)) == 1 && batch[0].dx == 1);
+fn void remote_interpolation_uses_ticks_and_ids_across_packet_loss() @test
+{
+	SnapshotHistory history;
+	WorldState state = { .tick = 2, .count = 2 };
+	state.boxes[0] = { 1, 100, 100, 1 };
+	state.boxes[1] = { 2, 200, 200, 1 };
+	Clock start = (Clock)time::sec(1).to_nano();
+	history.record(&state, start);
+	state.tick = 6;
+	state.boxes[1] = state.boxes[0];
+	state.boxes[0] = { 2, 214, 200, 1 };
+	history.record(&state, start + 4 * shared::TICK);
+	assert(history.sample(&state.boxes[0], start + 6 * shared::TICK).x == 207);
+	assert(history.sample(&state.boxes[0], start + 10 * shared::TICK).x == 214);
 }
