@@ -58,6 +58,7 @@ uint g_held;
 bool g_stop;
 bool g_focus_pending;
 bool g_show_server_positions;
+bool g_show_diagnostics;
 UiState g_last_ui_state;
 int g_sending_delay_ms;
 DelayField g_sending_delay = { .draft[0] = '0', .length = 1 };
@@ -331,6 +332,32 @@ fn gpui::Element render_server_positions_toggle()
 		.on_click(&toggle_server_positions);
 }
 
+fn void toggle_diagnostics()
+{
+	g_show_diagnostics = !g_show_diagnostics;
+	if (g_last_ui_state == UiState.CONNECTED) focus_world();
+	(void)gpui::notify();
+}
+
+fn gpui::Element render_diagnostics_toggle()
+{
+	return gpui::checkbox("Show peer diagnostics", g_show_diagnostics)
+		.text_size(12).text_color(0xD4D4D8FF)
+		.hover_bg(0x27272AFF).hover_text_color(0xFAFAFAFF)
+		.active_bg(0x3F3F46FF).active_text_color(0xFFFFFFFF)
+		.on_click(&toggle_diagnostics);
+}
+
+// Compact, optional: routes, RTTs, matched lead, pending previews, corrections and expiries.
+fn gpui::Element render_diagnostics(game::SessionStats* stats)
+{
+	String text = stats.describe(tmem);
+	gpui::Element panel = gpui::div().absolute().right(12).top(10).padding_x(10).padding_y(6).rounded(6)
+		.bg(0x18181BE6).flex().flex_col().gap(2);
+	foreach (line : text.tsplit("\n")) panel = panel.child(gpui::text(line).text_size(11).text_color(0xD4D4D8FF));
+	return panel;
+}
+
 fn gpui::Element render_form(UiState state, String error)
 {
 	gpui::Element status;
@@ -482,6 +509,7 @@ fn gpui::Element render()
 	Position camera = g_prediction.position;
 	Position[shared::MAX_CLIENTS] positions;
 	for (int i = 0; i < world.count; i++) positions[i] = g_display[i];
+	game::SessionStats stats = g_stats;
 	char[256] error_buffer;
 	int error_length = g_client.error_length;
 	if (error_length > 0) mem::copy(&error_buffer, &g_client.error, error_length);
@@ -500,12 +528,15 @@ fn gpui::Element render()
 
 	if (state == UiState.CONNECTED)
 	{
-		return gpui::div().size_full().relative().overflow_hidden()
+		gpui::Element view = gpui::div().size_full().relative().overflow_hidden()
 			.child(render_world(&world, camera, positions[:world.count]))
 			.child(gpui::div().absolute().left(12).bottom(8).padding_x(10).padding_y(6).rounded(6)
 				.bg(0x18181BFF).flex().flex_col().gap(6)
 				.child(render_sending_delay())
-				.child(render_server_positions_toggle()));
+				.child(render_server_positions_toggle())
+				.child(render_diagnostics_toggle()));
+		if (g_show_diagnostics) view = view.child(render_diagnostics(&stats));
+		return view;
 	}
 	return render_form(state, (String)error_buffer[:error_length]);
 }

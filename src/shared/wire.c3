@@ -70,6 +70,38 @@ const int CELL_SIZE = 200;
 const int CELLS_PER_SIDE = WORLD_WIDTH / CELL_SIZE;
 const int CELLS = CELLS_PER_SIDE * CELLS_PER_SIDE;
 
+// The cell of a box center, clamped to the grid.
+fn int cell_of(float x, float y)
+{
+	int cx = (int)x / CELL_SIZE;
+	int cy = (int)y / CELL_SIZE;
+	if (cx < 0) cx = 0;
+	if (cy < 0) cy = 0;
+	if (cx >= CELLS_PER_SIDE) cx = CELLS_PER_SIDE - 1;
+	if (cy >= CELLS_PER_SIDE) cy = CELLS_PER_SIDE - 1;
+	return cy * CELLS_PER_SIDE + cx;
+}
+
+fn ulong cell_group(int cell) => CELL_GROUP_BASE + (ulong)cell;
+
+fn bool cells_adjacent(int a, int b)
+{
+	int dx = a % CELLS_PER_SIDE - b % CELLS_PER_SIDE;
+	int dy = a / CELLS_PER_SIDE - b / CELLS_PER_SIDE;
+	return dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;
+}
+
+// The cell and its up to eight neighbours, clipped at the edges; returns the count.
+fn int neighbourhood(int cell, int[] out)
+{
+	int n;
+	for (int c = 0; c < CELLS; c++)
+	{
+		if (cells_adjacent(cell, c) && n < out.len) out[n++] = c;
+	}
+	return n;
+}
+
 fn int direction_code(MoveInput direction) => (direction.dx + 1) * 3 + direction.dy + 1;
 
 fn MoveInput direction_of(int code) => { code / 3 - 1, code % 3 - 1 };

@@ -60,6 +60,10 @@ struct Candidate
 	long useful_count;
 	long eligible;
 	double estimate;     // estimated saving, microseconds
+	bool estimate_known;
+	long last_report;
+	long last_report_useful;
+	double group_rate;
 	int low_evaluations;
 	long last_useful;
 }
@@ -243,6 +247,8 @@ fn void Discovery.cool(&self, ulong session, long now, bool declined)
 {
 	Cooldown* record = null;
 	foreach (&c : self.cooldowns) if (c.session == session) record = c;
+	// One incident cools once: a demotion followed by the loss of the same link does not double.
+	if (record && record.until > now) return;
 	if (!record)
 	{
 		long oldest = long::max;
@@ -616,6 +622,8 @@ fn void Discovery.finish_probe(&self, ClientCore* core, Link* l, bool ok, long n
 		{
 			c.state = CandidateState.STANDBY;
 			c.state_since = now;
+			// A fresh measurement is evaluated at once rather than at the next period.
+			self.next_evaluate = now;
 		}
 	}
 	else
@@ -626,7 +634,7 @@ fn void Discovery.finish_probe(&self, ClientCore* core, Link* l, bool ok, long n
 	}
 }
 
-fn bool Discovery.link_needed(&self, ClientCore* core, Link* l)
+fn bool Discovery.link_needed(&self, ClientCore* core, Link* l, long now)
 {
 	if (l.probing || !l.ready) return true;
 	foreach (&g : core.grants)
@@ -634,7 +642,15 @@ fn bool Discovery.link_needed(&self, ClientCore* core, Link* l)
 		if (g.used && (g.publisher == l.session || g.subscriber == l.session)) return true;
 	}
 	Candidate* c = self.candidate(l.session);
-	return c && (c.state == CandidateState.OFFERED || c.state == CandidateState.ACTIVE);
+	// Without a candidate here this side is only a potential recipient: the publisher's side
+	// decides, so the link is kept until it has been idle for the demotion period.
+	if (!c) return now - (l.last_used > l.since ? l.last_used : l.since) < self.config.idle_demote;
+	if (c.state == CandidateState.OFFERED || c.state == CandidateState.ACTIVE) return true;
+	// Adaptive selection keeps the link of a freshly measured, promising standby candidate until
+	// the next evaluation decides; other standby entries keep metadata only.
+	return self.selection == Selection.ADAPTIVE && c.state == CandidateState.STANDBY && c.measured_at &&
+		now - c.measured_at < self.config.stale_measurement && !self.cooling(c.session, now) &&
+		(!c.estimate_known || c.estimate >= (double)self.config.enter_saving);
 }
 
 // A session left the server: forget it as a candidate and close any link to it.
@@ -645,15 +661,27 @@ fn void Discovery.forget(&self, ClientCore* core, ulong session)
 	foreach (&l : self.links) if (l.used && l.session == session) self.hangup(core, l);
 }
 
-fn void Discovery.on_peer_lost(&self, ClientCore* core, ulong session)
+fn void Discovery.on_peer_lost(&self, ClientCore* core, ulong session, bool graceful = false)
 {
-	long now = 0;
+	bool had_link;
 	foreach (&l : self.links)
 	{
-		if (l.used && l.session == session) *l = {};
+		if (!l.used || l.session != session) continue;
+		had_link = true;
+		*l = {};
 	}
 	Candidate* c = self.candidate(session);
-	if (c)
+	// A link either side closed on purpose (an unneeded standby or probe link) is not a failure.
+	if (c && had_link && graceful && c.state != CandidateState.PROBING)
+	{
+		if (c.state == CandidateState.ACTIVE)
+		{
+			c.state = CandidateState.STANDBY;
+			c.state_since = c.measured_at;
+			c.grant = 0;
+		}
+	}
+	else if (c && had_link)
 	{
 		if (c.state == CandidateState.ACTIVE) self.metrics.demotions++;
 		self.cool(session, c.state_since, false);
@@ -706,6 +734,9 @@ fn void Discovery.on_grant(&self, ClientCore* core, ClientGrant* g, long now)
 	c.active_since = now;
 	c.grant = g.id;
 	c.request = 0;
+	c.last_report = 0;
+	c.low_evaluations = 0;
+	c.last_useful = now;
 }
 
 fn void Discovery.on_grant_gone(&self, ClientCore* core, ulong subscriber, long now)
@@ -740,11 +771,11 @@ fn void Discovery.ask_admission(&self, ClientCore* core, Candidate* c, long now,
 	c.request = ++self.next_request;
 	c.state = CandidateState.OFFERED;
 	c.state_since = now;
-	Msg ask = msg(MsgType.ADMIT_ASK, c.request, c.session, c.group, (ulong)(c.estimate > 0 ? c.estimate : 0));
+	Msg ask = msg(MsgType.ADMIT_ASK, c.request, c.session, c.group, (ulong)(c.estimate > 0 ? c.estimate : 0), 0);
 	if (replaces)
 	{
 		ask.flags = 1;
-		ask.f[3] = replaces;
+		ask.f[4] = replaces;
 		self.metrics.replacements++;
 	}
 	core.send(UPSTREAM, &ask);
@@ -796,6 +827,7 @@ fn void Discovery.service(&self, ClientCore* core, long now)
 		}
 		bool stale = c.state == CandidateState.STANDBY && now - c.measured_at > self.config.stale_measurement;
 		if ((c.state != CandidateState.DISCOVERED && !stale) || probing >= self.config.probe_budget) continue;
+		if (self.cooling(c.session, now)) continue;
 		c.state = CandidateState.PROBING;
 		c.state_since = now;
 		probing++;
@@ -849,7 +881,7 @@ fn void Discovery.service(&self, ClientCore* core, long now)
 	// Standby entries keep metadata without open sockets; unselected ones are removed after 60 s.
 	foreach (&l : self.links)
 	{
-		if (l.used && l.ready && !self.link_needed(core, l) && now - l.since > self.config.probe_timeout) self.hangup(core, l);
+		if (l.used && l.ready && !self.link_needed(core, l, now) && now - l.since > self.config.probe_timeout) self.hangup(core, l);
 	}
 	foreach (&c : self.candidates)
 	{

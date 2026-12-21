@@ -13,6 +13,8 @@ struct Player
 	Commands commands;
 	bool moving;
 	ulong session;
+	int cell;          // spatial mode: the cell the server last derived, or -1
+	bool interests;    // spatial memberships have been assigned
 }
 
 // Only the ENet service thread owns players. The GUI reads a published copy.

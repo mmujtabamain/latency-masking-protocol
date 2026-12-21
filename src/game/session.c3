@@ -67,6 +67,7 @@ struct SessionMetrics
 	long peer_events;
 	long peer_bounded;     // iterations that hit the peer event bound
 	long send_failures;
+	long cell_changes;
 }
 
 struct Session
@@ -87,11 +88,17 @@ struct Session
 	ulong publication_group;
 	SessionMetrics metrics;
 	lmp::Config config;
+	long next_measure;
+	long reported_drops;
+	bool spatial;
+	long group_since;     // first sequence published in the current publication group
 }
 
-fn bool Session.open(&self, String name, int port, Mode mode, lmp::Config config, lmp::ClientApp app, int peer_port = 0)
+fn bool Session.open(&self, String name, int port, Mode mode, lmp::Config config, lmp::ClientApp app, int peer_port = 0,
+	bool spatial = false)
 {
-	*self = { .mode = mode, .config = config, .publication_group = shared::GLOBAL_GROUP, .peer_port = peer_port };
+	*self = { .mode = mode, .config = config, .publication_group = shared::GLOBAL_GROUP, .peer_port = peer_port,
+		.spatial = spatial };
 	self.deadline = clock::now() + time::ms(shared::CLIENT_TIMEOUT_MS);
 	if (!self.upstream.open(name, port, 1, shared::CHANNELS, false, shared::PROTOCOL_VERSION)) return false;
 	if (mode.peers() && !self.peers.listen(PEER_SLOTS, shared::CHANNELS, &self.peer_port))
@@ -135,8 +142,12 @@ fn lmp::CoveredRx* Session.movement(&self)
 fn void Session.on_upstream_connected(&self)
 {
 	self.core.start();
-	self.core.subscribe(shared::GLOBAL_GROUP, lmp::ROLE_PUBLISH);
-	self.core.subscribe(shared::GLOBAL_GROUP, lmp::ROLE_SUBSCRIBE);
+	// With spatial interests the server derives movement rights from the confirmed position.
+	if (!self.spatial)
+	{
+		self.core.subscribe(shared::GLOBAL_GROUP, lmp::ROLE_PUBLISH);
+		self.core.subscribe(shared::GLOBAL_GROUP, lmp::ROLE_SUBSCRIBE);
+	}
 	self.core.subscribe(shared::LIST_GROUP, lmp::ROLE_SUBSCRIBE);
 	self.started = true;
 }
@@ -206,8 +217,31 @@ fn PollResult Session.poll(&self, uint timeout_ms)
 		}
 		if (handled == PEER_EVENTS_PER_ITERATION) self.metrics.peer_bounded++;
 	}
-	self.core.service(shared::now_us());
+	long now = shared::now_us();
+	if (now >= self.next_measure)
+	{
+		// Feed the transport's smoothed RTTs to the core: our own to the server, and each peer link's.
+		self.next_measure = now + self.config.reevaluate_interval;
+		uint rtt;
+		uint variance;
+		if (self.upstream.is_open() && self.upstream.rtt(0, &rtt, &variance)) self.core.set_server_rtt((long)rtt * lmp::MS, now);
+		if (self.peers.is_open())
+		{
+			for (int slot = 0; slot < PEER_SLOTS; slot++)
+			{
+				if (self.peers.rtt(slot, &rtt, &variance)) self.core.discovery.on_link_rtt(self.core, slot + 1, (long)rtt * lmp::MS, now);
+			}
+		}
+	}
+	self.core.service(now);
 	self.flush();
+	if (self.core.outbox.dropped > self.reported_drops)
+	{
+		// Failure path: a message that could not be encoded or queued is logged, never silent.
+		io::eprintfn("lmp: %d protocol messages could not be encoded or queued",
+			self.core.outbox.dropped - self.reported_drops);
+		self.reported_drops = self.core.outbox.dropped;
+	}
 	if (!activity && timeout_ms && result == PollResult.NOTHING) enet::wait(&self.upstream, &self.peers, timeout_ms);
 	return result;
 }
@@ -226,7 +260,7 @@ fn void Session.on_peer_event(&self, int kind, enet::Event* event, long now)
 				self.peers.drop(event.slot);
 			}
 		case enet::DISCONNECT:
-			self.core.peer_lost(conn);
+			self.core.peer_lost(conn, event.data == 1);
 		case enet::RECEIVE:
 			self.core.on_receive(conn, event.channel, event.bytes[:event.data], now);
 		default:
@@ -291,7 +325,23 @@ fn int Session.preview_inputs(&self, long newest, MoveInput[] inputs)
 	if (!self.mode.peers() || !inputs.len) return 0;
 	char[shared::INPUT_HISTORY] codes;
 	for (int i = 0; i < inputs.len; i++) codes[i] = (char)shared::direction_code(inputs[i]);
-	int sent = self.core.preview_covered(shared::MOVEMENT_STREAM, self.publication_group, (ulong)newest, 1, codes[:inputs.len]);
+	// Follow the publication group the server assigned. Batches are scoped to one publication
+	// generation: samples from before a cell change are trimmed, the server history covers them.
+	ulong group = self.core.publication_group(shared::MOVEMENT_STREAM);
+	if (!group) return 0;
+	if (group != self.publication_group)
+	{
+		self.publication_group = group;
+		self.group_since = newest;
+		self.metrics.cell_changes++;
+	}
+	int count = inputs.len;
+	if (self.group_since && newest - count < self.group_since)
+	{
+		long keep = newest - self.group_since + 1;
+		if (keep < count) count = (int)keep;
+	}
+	int sent = self.core.preview_covered(shared::MOVEMENT_STREAM, group, (ulong)newest, 1, codes[inputs.len - count:count]);
 	if (sent) self.flush();
 	return sent;
 }
@@ -311,6 +361,56 @@ struct SessionStats
 	long expired;
 	long previews;
 	long fallbacks;
+	int[8] routes_out;   // player IDs this client previews to
+	int[8] routes_in;    // player IDs this client receives previews from
+	int out_count;
+	int in_count;
+}
+
+fn void append_ms(DString* out, String label, long value)
+{
+	if (value < 0)
+	{
+		out.appendf("%s unknown", label);
+	}
+	else
+	{
+		out.appendf("%s %d ms", label, value);
+	}
+}
+
+fn void append_players(DString* out, int[] players)
+{
+	if (!players.len)
+	{
+		out.append("none");
+		return;
+	}
+	foreach (i, p : players)
+	{
+		if (i) out.append(", ");
+		out.appendf("%d", p);
+	}
+}
+
+// The optional diagnostics panel as lines of text. Unavailable measurements read "unknown".
+fn String SessionStats.describe(&self, Allocator allocator)
+{
+	DString out;
+	out.init(allocator, 256);
+	out.appendf("Mode %s · out %d · in %d · candidates %d\n", self.mode.name(), self.outgoing, self.incoming, self.candidates);
+	out.append("Routes to ");
+	append_players(&out, self.routes_out[:self.out_count]);
+	out.append(" · from ");
+	append_players(&out, self.routes_in[:self.in_count]);
+	out.append("\n");
+	append_ms(&out, "Server RTT", self.server_rtt_ms);
+	out.append(" · ");
+	append_ms(&out, "best peer RTT", self.peer_rtt_ms);
+	out.append(" · ");
+	append_ms(&out, "matched lead", self.lead_ms);
+	out.appendf("\nPending %d · corrections %d · expired %d · fallbacks %d", self.pending, self.corrections, self.expired, self.fallbacks);
+	return out.str_view();
 }
 
 fn SessionStats stats(Session* session, RemoteView* remote)
@@ -338,5 +438,12 @@ fn SessionStats stats(Session* session, RemoteView* remote)
 	}
 	s.corrections = remote.metrics.corrections;
 	s.fallbacks = remote.metrics.fallbacks;
+	lmp::ClientCore* core = session.core;
+	foreach (&g : core.grants)
+	{
+		if (!g.used) continue;
+		if (g.publisher == core.session && s.out_count < s.routes_out.len) s.routes_out[s.out_count++] = core.player_of(g.subscriber);
+		if (g.subscriber == core.session && s.in_count < s.routes_in.len) s.routes_in[s.in_count++] = core.player_of(g.publisher);
+	}
 	return s;
 }

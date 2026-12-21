@@ -117,6 +117,48 @@ struct Bot
 	ulong list_hash;
 	long list_previews;
 	long list_published;
+	// Spatial relevance, judged against this bot's latest authoritative snapshot.
+	int[shared::MAX_CLIENTS + 1] cell;          // by player ID, -1 unknown
+	long[shared::MAX_CLIENTS + 1] cell_changed; // when the cell last changed, microseconds
+	long relevant_previews;
+	long irrelevant_previews;
+}
+
+const long CELL_GRACE_US = 300_000;
+
+// A movement preview is relevant when the publisher's cell is in this player's 3x3 neighbourhood.
+// Around a cell change the server's rights and this snapshot can disagree for up to one control
+// round trip, so previews within the grace period of either player's change are not judged.
+fn void judge_preview(Bot* bot, ulong publisher, long now)
+{
+	int from = bot.session.core.player_of(publisher);
+	int self = bot.session.world.self_id;
+	if (from <= 0 || from > shared::MAX_CLIENTS || self <= 0 || self > shared::MAX_CLIENTS) return;
+	if (bot.cell[from] < 0 || bot.cell[self] < 0) return;
+	if (now - bot.cell_changed[from] < CELL_GRACE_US || now - bot.cell_changed[self] < CELL_GRACE_US) return;
+	if (shared::cells_adjacent(bot.cell[from], bot.cell[self]))
+	{
+		bot.relevant_previews++;
+	}
+	else
+	{
+		bot.irrelevant_previews++;
+		bot.trace.event(now, "irrelevant", "\"from\":%d,\"cell\":%d,\"self_cell\":%d", from, bot.cell[from], bot.cell[self]);
+	}
+}
+
+fn void track_cells(Bot* bot, WorldState* world, long now)
+{
+	foreach (&box : world.boxes[:world.count])
+	{
+		if (box.id <= 0 || box.id > shared::MAX_CLIENTS) continue;
+		int cell = shared::cell_of(box.x, box.y);
+		if (cell != bot.cell[box.id])
+		{
+			bot.cell[box.id] = cell;
+			bot.cell_changed[box.id] = now;
+		}
+	}
 }
 
 fn void on_event(void* context, lmp::Event* e)
@@ -128,6 +170,7 @@ fn void on_event(void* context, lmp::Event* e)
 		if (e.type == EventType.PREVIEW)
 		{
 			bot.remote.on_preview(bot.session.core, e.id.session, now);
+			if (bot.options.spatial) judge_preview(bot, e.id.session, now);
 			if (bot.options.trace_previews)
 			{
 				bot.trace.event(now, "pv", "\"id\":%d,\"seq\":%d", bot.session.core.player_of(e.id.session), e.id.sequence);
@@ -202,6 +245,7 @@ fn int run(Options* options)
 	Bot* bot = mem::new(Bot);
 	defer mem::free(bot);
 	bot.options = options;
+	foreach (&c : bot.cell) *c = -1;
 	if (!bot.trace.start(options.trace, "bot"))
 	{
 		io::eprintfn("Could not open trace %s", options.trace);
@@ -212,12 +256,14 @@ fn int run(Options* options)
 	Session* session = &bot.session;
 	enet::lmp_impair_seed(options.seed * 0x2545F4914F6CDD1D + 7);
 	if (!session.open(options.host, options.port, options.mode, session_config(options),
-		{ .context = bot, .on_event = &on_event, .install = &on_install }, options.peer_port))
+		{ .context = bot, .on_event = &on_event, .install = &on_install }, options.peer_port, options.spatial))
 	{
 		io::eprintn("Could not connect to the server.");
 		return 1;
 	}
 	defer session.close();
+	// The publisher's measured sampling-to-send time includes the injected sending delay.
+	session.core.upstream_queue = (long)options.send_delay_ms * lmp::MS;
 
 	Prediction prediction;
 	Script script;
@@ -267,6 +313,7 @@ fn int run(Options* options)
 			BoxState* self = game::local_box(&next);
 			prediction.reconcile({ self.x, self.y }, session.applied);
 			bot.history.record(&next, received);
+			track_cells(bot, &next, at);
 			bot.remote.on_snapshot(&next, session.movement(), session.core, at);
 			@pool()
 			{
@@ -393,11 +440,13 @@ fn int run(Options* options)
 	lmp::ClientMetrics* cm = &session.core.metrics;
 	RemoteMetrics* rm = &bot.remote.metrics;
 	bot.trace.event(shared::now_us(), "end",
-		"\"id\":%d,\"x\":%.2f,\"y\":%.2f,\"seq\":%d,\"ack\":%d,\"previews_sent\":%d,\"previews_dropped\":%d,\"relayed\":%d,\"unauthorized\":%d,\"corrections\":%d,\"correction_distance\":%.2f,\"snaps\":%d,\"fallbacks\":%d,\"list_count\":%d,\"list_hash\":\"%x\",\"list_published\":%d,\"list_previews\":%d,\"upstream_events\":%d,\"peer_events\":%d,\"peer_bounded\":%d",
+		"\"id\":%d,\"x\":%.2f,\"y\":%.2f,\"seq\":%d,\"ack\":%d,\"previews_sent\":%d,\"previews_dropped\":%d,\"relayed\":%d,\"unauthorized\":%d,\"stale_previews\":%d,\"corrections\":%d,\"correction_distance\":%.2f,\"snaps\":%d,\"fallbacks\":%d,\"list_count\":%d,\"list_hash\":\"%x\",\"list_published\":%d,\"list_previews\":%d,\"upstream_events\":%d,\"peer_events\":%d,\"peer_bounded\":%d,\"relevant\":%d,\"irrelevant\":%d,\"cell_changes\":%d,\"transfers\":%d,\"transfer_off_us\":%d,\"transfer_off_max_us\":%d",
 		session.world.self_id, self ? self.x : 0, self ? self.y : 0, prediction.sequence, session.applied,
-		cm.previews_sent, cm.previews_dropped, cm.relayed_received, cm.unauthorized_previews, rm.corrections,
+		cm.previews_sent, cm.previews_dropped, cm.relayed_received, cm.unauthorized_previews, cm.stale_previews, rm.corrections,
 		rm.correction_distance, rm.snaps, rm.fallbacks, bot.list_count, bot.list_hash, bot.list_published,
-		bot.list_previews, session.metrics.upstream_events, session.metrics.peer_events, session.metrics.peer_bounded);
+		bot.list_previews, session.metrics.upstream_events, session.metrics.peer_events, session.metrics.peer_bounded,
+		bot.relevant_previews, bot.irrelevant_previews, session.metrics.cell_changes, cm.transfers,
+		cm.transfer_off_count ? cm.transfer_off_sum / cm.transfer_off_count : -1, cm.transfer_off_max);
 	io::printfn("bot %d (%s) finished: %d inputs, %d acknowledged", session.world.self_id, options.mode.name(),
 		prediction.sequence, session.applied);
 	return 0;

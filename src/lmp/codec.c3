@@ -82,7 +82,7 @@ const Spec[*] SPECS = {
 	{ "qq", CHANNEL_CONTROL },   // PROBE_ASK: candidate session, group
 	{ "qqwhwb", CHANNEL_CONTROL }, // INTRODUCTION: pair id, partner session, ipv4, port, expiry ms, initiator
 	{ "qqwb", CHANNEL_CONTROL }, // PROBE_DONE: pair id, partner session, rtt us, ok
-	{ "qqqw", CHANNEL_CONTROL }, // ADMIT_ASK: request id, recipient session, group, estimated saving us
+	{ "qqqwq", CHANNEL_CONTROL }, // ADMIT_ASK: request id, recipient session, group, estimated saving us, replaced grant
 	{ "qqqw", CHANNEL_CONTROL }, // ADMIT_OFFER: request id, publisher session, group, estimated saving us
 	{ "qb", CHANNEL_CONTROL },   // ADMIT_REPLY: request id, accept
 	{ "qqqqqqw", CHANNEL_CONTROL }, // GRANT: grant, publisher, subscriber, group, pub gen, sub gen, lease ms

@@ -128,3 +128,23 @@ fn void configuration_defaults_are_valid_and_checked() @test
 	c.physical_cap = c.outgoing_cap + c.incoming_cap + 1;
 	assert(!c.valid());
 }
+
+// A replacement admission carries the full 64-bit grant it replaces; a wider estimate is refused
+// instead of being truncated, and the refusal is counted by the outbox.
+fn void replacement_admissions_carry_a_full_grant_id() @test
+{
+	char[lmp::PACKET_CEILING] buffer;
+	Msg ask = lmp::msg(MsgType.ADMIT_ASK, 7, 0xAB0E651200000002, 5, 123_000, 0xAB0E651200000009);
+	ask.flags = 1;
+	int n = lmp::encode(&ask, buffer[..]);
+	assert(n > 0);
+	Msg back;
+	assert(lmp::decode(buffer[:n], lmp::CHANNEL_CONTROL, &back));
+	assert(back.flags == 1 && back.f[4] == 0xAB0E651200000009 && back.f[3] == 123_000);
+	Outbox box;
+	box.init(4);
+	defer box.free();
+	Msg wide = lmp::msg(MsgType.ADMIT_ASK, 7, 1, 5, 0x1_0000_0000, 0);
+	assert(!box.push(0, &wide));
+	assert(box.dropped == 1 && box.count == 0);
+}

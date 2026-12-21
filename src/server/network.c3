@@ -72,6 +72,47 @@ fn void stop_protocol()
 }
 
 shared::Impairments g_impair;
+bool g_spatial;
+long g_cell_changes;
+
+// Spatial interests: the server derives every right from the confirmed box center. A player
+// publishes movement in its cell and subscribes to the 3x3 cells around it. A cell change moves
+// the publication (grant transfer for recipients that stay relevant, revocation for the rest)
+// and adjusts subscriptions; a client cannot widen its rights by reporting a position.
+fn void update_spatial(long now)
+{
+	foreach (conn, &player : g_players)
+	{
+		if (!player.box.id || !player.session) continue;
+		int slot = g_core.slot_of_conn((int)conn);
+		if (slot < 0 || !g_core.sessions[slot].hello) continue;
+		int cell = shared::cell_of(player.box.x, player.box.y);
+		if (player.interests && cell == player.cell) continue;
+		int[9] before;
+		int before_count = player.interests ? shared::neighbourhood(player.cell, before[..]) : 0;
+		int[9] after;
+		int after_count = shared::neighbourhood(cell, after[..]);
+		ulong from = player.interests ? shared::cell_group(player.cell) : 0;
+		// Subscribe to new cells first so that recipients staying relevant keep their routes.
+		for (int i = 0; i < after_count; i++)
+		{
+			bool had;
+			for (int j = 0; j < before_count; j++) if (before[j] == after[i]) had = true;
+			if (!had) g_core.subscribe(slot, shared::cell_group(after[i]), lmp::ROLE_SUBSCRIBE, now);
+		}
+		(void)g_core.move_publication(slot, shared::MOVEMENT_STREAM, from, shared::cell_group(cell), now);
+		for (int j = 0; j < before_count; j++)
+		{
+			bool kept;
+			for (int i = 0; i < after_count; i++) if (before[j] == after[i]) kept = true;
+			if (!kept) g_core.unsubscribe(slot, shared::cell_group(before[j]), lmp::ROLE_SUBSCRIBE, now);
+		}
+		if (player.interests) g_cell_changes++;
+		g_trace.event(now, "cell", "\"id\":%d,\"cell\":%d,\"from\":%d", player.box.id, cell, player.interests ? player.cell : -1);
+		player.cell = cell;
+		player.interests = true;
+	}
+}
 
 fn void drop_player(enet::Host* host, int slot, long now)
 {
@@ -200,6 +241,7 @@ fn int serve(void* argument)
 		{
 			WorldState state = advance_world(next);
 			state.tick = ++tick;
+			if (g_spatial) update_spatial(shared::clock_us(next));
 			if (tick % shared::SNAPSHOT_TICKS == 0) publish(host, state, next);
 			next = next + shared::TICK;
 		}

@@ -11,18 +11,21 @@ import std::io;
 const int N = 8;
 const ulong STREAM = 1;
 const ulong EVENTS = 2;
+const ulong EVENTS_B = 3;
 
 struct Seen
 {
 	int previews;
 	int matched;
 	int delivered;
+	int delivered_b;
 	long lead;
 }
 
 fn void record(void* context, lmp::Event* e)
 {
 	Seen* seen = (Seen*)context;
+	if (e.stream == EVENTS_B && e.type == EventType.DELIVER) seen.delivered_b++;
 	if (e.stream != EVENTS) return;
 	if (e.type == EventType.PREVIEW) seen.previews++;
 	if (e.type == EventType.DELIVER)
@@ -45,6 +48,9 @@ struct World
 	bool[N + 1] connected;
 	bool[N + 1][N + 1] linked;
 	Seen[N + 1] seen;
+	bool[N + 1] publishing;
+	long next_publish;
+	long next_timing;
 }
 
 fn ushort port_of(int endpoint) => (ushort)(40000 + endpoint);
@@ -59,6 +65,8 @@ fn void World.init(&self, ulong seed)
 	assert(self.server.register_stream(STREAM, Policy.COVERED, groups[..], 16));
 	ulong[1] events = { 5 };
 	assert(self.server.register_stream(EVENTS, Policy.SPECULATIVE, events[..], 64));
+	ulong[1] other = { 6 };
+	assert(self.server.register_stream(EVENTS_B, Policy.SPECULATIVE, other[..], 64));
 }
 
 fn void World.free(&self)
@@ -144,7 +152,8 @@ fn void World.flush(&self)
 				self.linked[i][conn] = false;
 				self.linked[conn][i] = false;
 				c.peer_lost(conn);
-				if (self.connected[conn]) self.clients[conn].peer_lost(i);
+				// The other side sees a deliberate close, as ENet reports it with data 1.
+				if (self.connected[conn]) self.clients[conn].peer_lost(i, true);
 				more = true;
 			}
 			if (c.outbox.count) more = true;
@@ -174,6 +183,29 @@ fn void World.run(&self, long until)
 			self.flush();
 		}
 		self.net.now = next;
+		// Adapter duties: report measured server RTTs, advertise server timing and publish.
+		if (next >= self.next_timing)
+		{
+			self.next_timing = next + lmp::SEC;
+			self.server.server_wait = 5 * lmp::MS;
+			self.server.advertise_timing(EVENTS);
+			for (int i = 1; i <= N; i++)
+			{
+				if (!self.connected[i]) continue;
+				self.clients[i].set_server_rtt(self.net.links[i][0].delay + self.net.links[0][i].delay, next);
+			}
+		}
+		if (next >= self.next_publish)
+		{
+			self.next_publish = next + 50 * lmp::MS;
+			for (int i = 1; i <= N; i++)
+			{
+				if (!self.connected[i] || !self.publishing[i]) continue;
+				char[2] payload = { (char)i, (char)(next / lmp::MS) };
+				OpId id;
+				(void)self.clients[i].publish(EVENTS, payload[..], &id);
+			}
+		}
 		self.server.service(next);
 		for (int i = 1; i <= N; i++) if (self.connected[i]) self.clients[i].service(next);
 		self.flush();
@@ -432,4 +464,205 @@ fn void a_full_upstream_queue_fails_the_publication_without_previews() @test
 		Msg m;
 		assert(lmp::decode(o.bytes[:o.length], o.channel, &m) && m.type == MsgType.RENEW);
 	}
+}
+
+fn World* adaptive_world(ulong seed, long server_leg, long direct)
+{
+	World* w = mem::new(World);
+	w.init(seed);
+	w.uniform(N, { .delay = server_leg });
+	for (int a = 1; a <= N; a++) for (int b = 1; b <= N; b++) if (a != b) w.net.set(a, b, { .delay = direct });
+	return w;
+}
+
+fn void destroy(World* w)
+{
+	w.free();
+	mem::free(w);
+}
+
+// 10 ms per server leg, 150 ms direct: the direct path is never worth a route.
+fn void adaptive_selection_never_admits_a_slower_direct_path() @test
+{
+	World* w = adaptive_world(21, 10 * lmp::MS, 150 * lmp::MS);
+	defer destroy(w);
+	ulong[1] g = { 5 };
+	for (int i = 1; i <= 2; i++)
+	{
+		w.join(i, lmp::default_config(), Selection.ADAPTIVE, g[..], g[..]);
+		w.publishing[i] = true;
+	}
+	w.run(12 * lmp::SEC);
+	assert(!w.route(1, 2) && !w.route(2, 1));
+	assert(w.clients[1].discovery.metrics.probe_successes > 0, "the candidate was never measured");
+}
+
+fn void adaptive_selection_admits_a_clearly_faster_direct_path() @test
+{
+	World* w = adaptive_world(22, 60 * lmp::MS, 3 * lmp::MS);
+	defer destroy(w);
+	ulong[1] g = { 5 };
+	for (int i = 1; i <= 2; i++)
+	{
+		w.join(i, lmp::default_config(), Selection.ADAPTIVE, g[..], g[..]);
+		w.publishing[i] = true;
+	}
+	w.run(8 * lmp::SEC);
+	assert(w.route(1, 2) && w.route(2, 1));
+	// Receivers report useful leads, so the route is measured rather than estimated.
+	w.run(14 * lmp::SEC);
+	Candidate* c = w.clients[1].discovery.candidate(w.clients[2].session);
+	assert(c && c.measured() && c.useful > 0.9 && c.lead > 80 * lmp::MS, "Q %f L %f", c.useful, c.lead);
+}
+
+// A route whose direct path turns slow is demoted after two low evaluations, not at once.
+fn void a_route_that_stops_helping_is_demoted_with_hysteresis() @test
+{
+	World* w = adaptive_world(23, 60 * lmp::MS, 3 * lmp::MS);
+	defer destroy(w);
+	ulong[1] g = { 5 };
+	for (int i = 1; i <= 2; i++)
+	{
+		w.join(i, lmp::default_config(), Selection.ADAPTIVE, g[..], g[..]);
+		w.publishing[i] = true;
+	}
+	w.run(10 * lmp::SEC);
+	assert(w.route(1, 2));
+	w.net.set(1, 2, { .delay = 300 * lmp::MS });
+	w.net.set(2, 1, { .delay = 300 * lmp::MS });
+	w.run(w.net.now + 2 * lmp::SEC + 500 * lmp::MS);
+	assert(w.route(1, 2), "demoted after a single evaluation");
+	w.run(w.net.now + 6 * lmp::SEC);
+	assert(!w.route(1, 2));
+	assert(w.clients[1].discovery.metrics.demotions >= 1);
+	// Previews over the demoted route stop; authority continues through the server.
+	int before = w.seen[2].delivered;
+	w.run(w.net.now + 2 * lmp::SEC);
+	assert(w.seen[2].delivered > before);
+}
+
+// With one outgoing slot, a clearly better challenger replaces the incumbent after its tenure.
+fn void a_better_candidate_replaces_the_weakest_route_after_tenure() @test
+{
+	World* w = adaptive_world(24, 60 * lmp::MS, 40 * lmp::MS);
+	defer destroy(w);
+	w.net.set(1, 3, { .delay = 2 * lmp::MS });
+	w.net.set(3, 1, { .delay = 2 * lmp::MS });
+	Config one = lmp::default_config();
+	one.outgoing_cap = 1;
+	one.physical_cap = 5;
+	ulong[1] g = { 5 };
+	ulong[] none = {};
+	w.join(1, one, Selection.ADAPTIVE, g[..], none);
+	w.publishing[1] = true;
+	w.join(2, lmp::default_config(), Selection.ADAPTIVE, none, g[..]);
+	w.run(8 * lmp::SEC);
+	assert(w.route(1, 2));
+	w.join(3, lmp::default_config(), Selection.ADAPTIVE, none, g[..]);
+	w.run(w.net.now + 4 * lmp::SEC);
+	// Minimum tenure protects the incumbent.
+	assert(w.route(1, 2) && !w.route(1, 3));
+	w.run(w.net.now + 30 * lmp::SEC);
+	assert(w.route(1, 3) && !w.route(1, 2), "no replacement");
+	assert(w.outgoing(1) == 1);
+	assert(w.clients[1].discovery.metrics.replacements >= 1);
+}
+
+// Spatial cell change: recipients still subscribed to the new group keep their route through a
+// grant transfer on the same link, with no new probe or admission; the others lose it.
+fn void a_publication_move_transfers_the_route_without_new_admission() @test
+{
+	World* w = adaptive_world(31, 30 * lmp::MS, 3 * lmp::MS);
+	defer destroy(w);
+	ulong[1] one = { 1 };
+	ulong[2] one_two = { 1, 2 };
+	ulong[] none = {};
+	w.join(1, lmp::default_config(), Selection.RANDOM, one[..], none);
+	w.join(2, lmp::default_config(), Selection.RANDOM, none, one_two[..]);
+	w.run(6 * lmp::SEC);
+	assert(w.route(1, 2, 1));
+	DiscoveryMetrics before = w.clients[1].discovery.metrics;
+	int slot = w.server.slot_of_conn(1);
+	assert(w.server.move_publication(slot, STREAM, 1, 2, w.net.now) != 0);
+	w.run(w.net.now + 500 * lmp::MS);
+	assert(w.route(1, 2, 2) && !w.route(1, 2, 1));
+	assert(w.clients[1].publication_group(STREAM) == 2);
+	assert(w.clients[2].metrics.transfers == 1);
+	DiscoveryMetrics after = w.clients[1].discovery.metrics;
+	assert(after.admissions == before.admissions && after.introductions == before.introductions, "transfer needed a new round");
+	assert(w.links(1) == 1);
+	// Moving to a group the recipient does not subscribe to retires the route.
+	assert(w.server.move_publication(slot, STREAM, 2, 3, w.net.now) != 0);
+	w.run(w.net.now + 500 * lmp::MS);
+	assert(!w.route(1, 2));
+}
+
+// Unsubscribing stops previews at once; a preview sent on the old grant can never be applied
+// after resubscription, because the new subscription generation does not match it.
+fn void no_stale_preview_survives_a_resubscription() @test
+{
+	World* w = adaptive_world(32, 40 * lmp::MS, 2 * lmp::MS);
+	defer destroy(w);
+	ulong[1] g = { 5 };
+	w.join(1, lmp::default_config(), Selection.RANDOM, g[..], g[..]);
+	w.join(2, lmp::default_config(), Selection.RANDOM, g[..], g[..]);
+	w.run(8 * lmp::SEC);
+	assert(w.route(1, 2, 5));
+	ClientCore* a = &w.clients[1];
+	ClientCore* b = &w.clients[2];
+	ulong old_grant;
+	foreach (&gr : a.grants) if (gr.used && gr.publisher == a.session && gr.subscriber == b.session) old_grant = gr.id;
+	b.unsubscribe(5, lmp::ROLE_SUBSCRIBE);
+	b.subscribe(5, lmp::ROLE_SUBSCRIBE);
+	w.flush();
+	int previews = w.seen[2].previews;
+	// In flight on the old grant while the server processes the resubscription.
+	char[1] payload = { 1 };
+	OpId id;
+	assert(a.publish(EVENTS, payload[..], &id) == Status.OK);
+	w.run(w.net.now + 30 * lmp::MS);
+	assert(w.seen[2].previews == previews, "a preview was applied without a subscription");
+	// After resubscription, a delayed preview carrying the old grant is refused.
+	w.run(w.net.now + lmp::SEC);
+	assert(b.subscription(5, lmp::ROLE_SUBSCRIBE) != null);
+	previews = w.seen[2].previews;
+	long refused = b.metrics.unauthorized_previews + b.metrics.stale_previews;
+	Msg stale = lmp::msg(MsgType.PREVIEW, old_grant, a.session, EVENTS, id.sequence + 100);
+	stale.payload = payload[..];
+	char[lmp::PACKET_CEILING] bytes;
+	int n = lmp::encode(&stale, bytes[..]);
+	b.on_receive(1, lmp::CHANNEL_PREVIEW, bytes[:n], w.net.now);
+	assert(w.seen[2].previews == previews, "a stale grant revived the old subscription");
+	assert(b.metrics.unauthorized_previews + b.metrics.stale_previews == refused + 1);
+	// Canonical delivery continues through the new subscription.
+	assert(w.seen[2].delivered >= 1);
+}
+
+// Non-spatial filtering in the generic fixture: canonical events reach only subscribers of the
+// stream's group.
+fn void canonical_delivery_is_filtered_by_subscription() @test
+{
+	World* w = adaptive_world(33, 10 * lmp::MS, 3 * lmp::MS);
+	defer destroy(w);
+	ulong[2] both = { 5, 6 };
+	ulong[] none = {};
+	ulong[1] five = { 5 };
+	ulong[1] six = { 6 };
+	w.join(1, lmp::default_config(), Selection.RANDOM, both[..], none);
+	w.join(2, lmp::default_config(), Selection.RANDOM, none, five[..]);
+	w.join(3, lmp::default_config(), Selection.RANDOM, none, six[..]);
+	w.run(3 * lmp::SEC);
+	char[1] payload = { 7 };
+	OpId id;
+	for (int i = 0; i < 5; i++)
+	{
+		assert(w.clients[1].publish(EVENTS, payload[..], &id) == Status.OK);
+		assert(w.clients[1].publish(EVENTS_B, payload[..], &id) == Status.OK);
+	}
+	w.run(w.net.now + lmp::SEC);
+	assert(w.seen[2].delivered == 5 && w.seen[2].delivered_b == 0);
+	assert(w.seen[3].delivered == 0 && w.seen[3].delivered_b == 5);
+	// Direct previews follow the same rule: no route exists between the two subscribers.
+	assert(!w.route(2, 3) && !w.route(3, 2));
+	assert(w.clients[2].metrics.unauthorized_previews == 0 && w.clients[3].metrics.unauthorized_previews == 0);
 }

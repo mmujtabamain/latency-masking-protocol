@@ -175,6 +175,12 @@ fn void ServerCore.on_discovery_message(&self, int slot, Msg* m, long now)
 		case MsgType.REPORT:
 			// Per-route aggregates are informational for the server.
 			break;
+		case MsgType.PEER_TIMING:
+			// A publisher asks again for a candidate's RTT; shared only within a common group.
+			int other = self.session_slot(m.f[0]);
+			if (other < 0 || !self.index.shared_group(slot, other)) return;
+			Msg timing = msg(MsgType.PEER_TIMING, m.f[0], (ulong)(self.sessions[other].rtt > 0 ? self.sessions[other].rtt : 0));
+			self.send(slot, &timing);
 		default:
 			self.metrics.invalid++;
 	}
@@ -211,11 +217,15 @@ fn void ServerCore.discover(&self, int slot, Msg* m, long now)
 	{
 		reply.list[reply.list_len++] = self.sessions[found[i]].id;
 		reply.list[reply.list_len++] = groups[i];
-		// Only the RTT estimates the publisher needs for these candidates are shared.
+	}
+	self.send(slot, &reply);
+	// Only the RTT estimates the publisher needs for these candidates are shared, after the
+	// candidates themselves on the same ordered channel. Zero means unknown.
+	for (int i = 0; i < count; i++)
+	{
 		Msg timing = msg(MsgType.PEER_TIMING, self.sessions[found[i]].id, (ulong)(self.sessions[found[i]].rtt > 0 ? self.sessions[found[i]].rtt : 0));
 		self.send(slot, &timing);
 	}
-	self.send(slot, &reply);
 }
 
 fn Introduction* ServerCore.introduction(&self, ulong pair)
@@ -304,7 +314,7 @@ fn void ServerCore.admit_ask(&self, int slot, Msg* m, long now)
 	ulong request = m.f[0];
 	int recipient = self.session_slot(m.f[1]);
 	ulong group = m.f[2];
-	ulong replaces = (m.flags & 1) ? m.f[3] : 0;
+	ulong replaces = (m.flags & 1) ? m.f[4] : 0;
 	if (self.admission_by_request(slot, request)) return; // a repeat of a pending request
 	if (recipient < 0 || recipient == slot || !self.index.generation(slot, group, ROLE_PUBLISH) ||
 		!self.index.generation(recipient, group, ROLE_SUBSCRIBE))

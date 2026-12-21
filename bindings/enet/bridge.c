@@ -102,7 +102,8 @@ int lmp_send(ENetHost *host, int slot, int channel, const void *bytes,
 }
 
 void lmp_drop(ENetHost *host, int slot) {
-    if (slot >= 0 && (size_t)slot < host->peerCount) enet_peer_disconnect_now(&host->peers[slot], 0);
+    // Data 1 tells the other side the close was deliberate, not a path failure.
+    if (slot >= 0 && (size_t)slot < host->peerCount) enet_peer_disconnect_now(&host->peers[slot], 1);
 }
 
 // The remote address of a slot, in host byte order.

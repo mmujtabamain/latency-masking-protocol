@@ -80,6 +80,7 @@ struct SessionRec
 	ushort peer_port;     // peer host port the client reports
 	char mode;
 	long rtt;             // client-reported RTT to the server, microseconds
+	bool hello;           // the client introduced itself and was welcomed
 	ulong[MAX_STREAMS] publication_group; // per stream slot: the current publication group
 }
 
@@ -294,6 +295,7 @@ fn void ServerCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 			self.sessions[slot].mode = (char)m.f[0];
 			self.sessions[slot].peer_port = (ushort)m.f[1];
 			self.set_caps(slot, m.f[2]);
+			self.sessions[slot].hello = true;
 			self.welcome(slot);
 		case MsgType.SUBSCRIBE:
 			self.subscribe(slot, m.f[0], (char)m.f[1], now);
@@ -647,7 +649,11 @@ fn ulong ServerCore.move_publication(&self, int slot, ulong stream, ulong from, 
 		self.send(g.subscriber, &t);
 		self.metrics.transfers++;
 	}
-	if (from) (void)self.index.remove(slot, from, ROLE_PUBLISH);
+	if (from && self.index.remove(slot, from, ROLE_PUBLISH))
+	{
+		Msg removed = msg(MsgType.SUBSCRIPTION, from, ROLE_PUBLISH, 0, 2);
+		self.send(slot, &removed);
+	}
 	return generation;
 }
 

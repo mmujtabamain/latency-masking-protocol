@@ -29,6 +29,11 @@ struct CoveredPublisher
 	long last_checkpoint;
 	CoveredOp[COVERED_RING] ring; // indexed by sequence % COVERED_RING
 	ulong newest;
+	// Usefulness, as seen by this receiver: settled operations, those previewed before their
+	// checkpoint, and the summed lead (checkpoint arrival minus preview arrival).
+	long eligible;
+	long useful;
+	long lead_sum;
 }
 
 struct CoveredMetrics
@@ -137,6 +142,19 @@ fn void CoveredRx.on_checkpoint(&self, ulong session, ulong coverage, long now)
 {
 	CoveredPublisher* p = self.publisher(session, true);
 	if (!p) return;
+	if (p.known && coverage > p.coverage && coverage - p.coverage <= COVERED_RING)
+	{
+		for (ulong sequence = p.coverage + 1; sequence <= coverage; sequence++)
+		{
+			p.eligible++;
+			CoveredOp* op = &p.ring[sequence % COVERED_RING];
+			if (op.sequence == sequence && op.length && now > op.arrived)
+			{
+				p.useful++;
+				p.lead_sum += now - op.arrived;
+			}
+		}
+	}
 	p.known = true;
 	p.last_checkpoint = now;
 	if (p.suspended)
