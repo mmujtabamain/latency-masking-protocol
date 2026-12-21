@@ -13,6 +13,12 @@
   "version": "0.1.0",
   // Sources compiled for all targets.
   "sources": ["bindings/**", "src/shared/**"],
+  "c-include-dirs": ["vendor/enet/include"],
+  "c-sources": [
+    "bindings/enet/bridge.c", "bindings/enet/platform.c",
+    "vendor/enet/callbacks.c", "vendor/enet/compress.c", "vendor/enet/host.c",
+    "vendor/enet/list.c", "vendor/enet/packet.c", "vendor/enet/peer.c", "vendor/enet/protocol.c"
+  ],
   // Test sources compiled for all targets.
   "test-sources": ["src/client/prediction.c3", "test/**"],
   // Build location, relative to project file.

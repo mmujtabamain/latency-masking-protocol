@@ -162,6 +162,7 @@ jobs:
           mkdir -p "$stage"
           cp "build/release/server$EXE_SUFFIX" "build/release/client$EXE_SUFFIX" "$stage/"
           cp "native/prebuilt/$PLATFORM/$HOST_LIBRARY" LICENSE "$stage/"
+          cp vendor/enet/LICENSE "$stage/ENET-LICENSE"
           cp vendor/gpui-dotnet/LICENSE "$stage/GPUI-NET-LICENSE"
           cp vendor/gpui-dotnet/NOTICE "$stage/GPUI-NET-NOTICE"
           cp -R assets "$stage/"
