@@ -31,6 +31,8 @@ POSITION_TOLERANCE = 24.0
 SIZE_TOLERANCE = 32.0
 WORK_AREA_TOLERANCE = 2.0
 OVERLAP_TOLERANCE = 1.0
+# Windows must keep the same geometry and focus for this long before checking.
+SETTLE_SECONDS = 1.2
 
 
 class PresetFailure(RuntimeError):
@@ -89,6 +91,7 @@ def _bash() -> str:
 
 
 MACOS_WINDOWS_SCRIPT = r"""
+ObjC.import('AppKit');
 ObjC.import('CoreGraphics');
 ObjC.import('Foundation');
 var raw = $.CGWindowListCopyWindowInfo(
@@ -96,12 +99,16 @@ var raw = $.CGWindowListCopyWindowInfo(
     $.kCGNullWindowID
 );
 var list = ObjC.castRefToObject(raw);
-var result = [];
+var windows = [];
 for (var i = 0; i < list.count; i++) {
     var window = list.objectAtIndex(i);
     if (ObjC.unwrap(window.objectForKey('kCGWindowLayer')) !== 0) continue;
+    var alpha = ObjC.unwrap(window.objectForKey('kCGWindowAlpha'));
+    if (alpha !== undefined && alpha !== null && alpha <= 0.01) continue;
+    var onscreen = ObjC.unwrap(window.objectForKey('kCGWindowIsOnscreen'));
+    if (onscreen !== undefined && onscreen !== null && onscreen === 0) continue;
     var bounds = ObjC.deepUnwrap(window.objectForKey('kCGWindowBounds'));
-    result.push({
+    windows.push({
         pid: ObjC.unwrap(window.objectForKey('kCGWindowOwnerPID')),
         x: bounds.X,
         y: bounds.Y,
@@ -109,7 +116,9 @@ for (var i = 0; i < list.count; i++) {
         height: bounds.Height
     });
 }
-JSON.stringify(result);
+var front = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+var frontmost_pid = front && !front.isNil() ? ObjC.unwrap(front.processIdentifier) : null;
+JSON.stringify({ frontmost_pid: frontmost_pid, windows: windows });
 """
 
 
@@ -119,7 +128,7 @@ def _choose_largest(rects: Dict[int, presets.Rect], pid: int, rect: presets.Rect
         rects[pid] = rect
 
 
-def _macos_windows(pids) -> Dict[int, presets.Rect]:
+def _macos_windows(pids) -> Tuple[Dict[int, presets.Rect], Optional[int]]:
     result = subprocess.run(
         ["osascript", "-l", "JavaScript", "-e", MACOS_WINDOWS_SCRIPT],
         capture_output=True,
@@ -130,9 +139,10 @@ def _macos_windows(pids) -> Dict[int, presets.Rect]:
         raise PresetFailure(f"Could not list macOS windows: {result.stderr.strip()}")
     lines = [line for line in result.stdout.splitlines() if line.strip()]
     if not lines:
-        return {}
+        return {}, None
+    data = json.loads(lines[-1])
     rects: Dict[int, presets.Rect] = {}
-    for item in json.loads(lines[-1]):
+    for item in data["windows"]:
         pid = int(item["pid"])
         if pid not in pids:
             continue
@@ -141,10 +151,11 @@ def _macos_windows(pids) -> Dict[int, presets.Rect]:
             pid,
             presets.Rect(float(item["x"]), float(item["y"]), float(item["width"]), float(item["height"])),
         )
-    return rects
+    focused = data.get("frontmost_pid")
+    return rects, int(focused) if focused is not None else None
 
 
-def _windows_windows(pids) -> Dict[int, presets.Rect]:
+def _windows_windows(pids) -> Tuple[Dict[int, presets.Rect], Optional[int]]:
     from ctypes import wintypes
 
     presets._enable_windows_dpi_awareness()
@@ -168,17 +179,24 @@ def _windows_windows(pids) -> Dict[int, presets.Rect]:
     user32.GetWindowThreadProcessId.restype = wintypes.DWORD
     user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(RECT)]
     user32.GetWindowRect.restype = wintypes.BOOL
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
+    user32.GetForegroundWindow.restype = wintypes.HWND
     dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
     dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
 
     rects: Dict[int, presets.Rect] = {}
 
     def callback(hwnd, _lparam):
-        if not user32.IsWindowVisible(hwnd):
+        if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
             return True
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         if pid.value not in pids:
+            return True
+        cloaked = wintypes.DWORD(0)
+        # DWMWA_CLOAKED = 14: hidden on another virtual desktop or suspended.
+        if dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0 and cloaked.value:
             return True
         rect = RECT()
         # DWMWA_EXTENDED_FRAME_BOUNDS = 9: the visible outer frame without the
@@ -199,10 +217,16 @@ def _windows_windows(pids) -> Dict[int, presets.Rect]:
         return True
 
     user32.EnumWindows(enum_proc_type(callback), 0)
-    return rects
+    focused_pid = None
+    foreground = user32.GetForegroundWindow()
+    if foreground:
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(foreground, ctypes.byref(pid))
+        focused_pid = pid.value or None
+    return rects, focused_pid
 
 
-def _linux_windows(pids, env: Dict[str, str]) -> Dict[int, presets.Rect]:
+def _linux_windows(pids, env: Dict[str, str]) -> Tuple[Dict[int, presets.Rect], Optional[int]]:
     rects: Dict[int, presets.Rect] = {}
     for pid in pids:
         search = subprocess.run(
@@ -215,6 +239,15 @@ def _linux_windows(pids, env: Dict[str, str]) -> Dict[int, presets.Rect]:
         if search.returncode != 0:
             continue
         for window_id in [line.strip() for line in search.stdout.splitlines() if line.strip()]:
+            state = subprocess.run(
+                ["xprop", "-id", window_id, "_NET_WM_STATE"],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=10,
+            )
+            if state.returncode == 0 and "_NET_WM_STATE_HIDDEN" in state.stdout:
+                continue
             geometry = subprocess.run(
                 ["xdotool", "getwindowgeometry", "--shell", window_id],
                 capture_output=True,
@@ -274,10 +307,42 @@ def _linux_windows(pids, env: Dict[str, str]) -> Dict[int, presets.Rect]:
                     float(height + top + bottom),
                 ),
             )
-    return rects
+
+    focused_pid = None
+    active = subprocess.run(
+        ["xprop", "-root", "-notype", "_NET_ACTIVE_WINDOW"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=10,
+    )
+    match = re.search(r"0x[0-9a-fA-F]+", active.stdout)
+    if active.returncode == 0 and match:
+        window_prop = subprocess.run(
+            ["xprop", "-id", match.group(0), "-notype", "_NET_WM_PID"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+        )
+        if window_prop.returncode == 0 and "=" in window_prop.stdout:
+            values = re.findall(r"\d+", window_prop.stdout.split("=", 1)[1])
+            if values:
+                focused_pid = int(values[0])
+        if focused_pid is None:
+            pid_result = subprocess.run(
+                ["xdotool", "getwindowpid", match.group(0)],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=10,
+            )
+            if pid_result.returncode == 0 and pid_result.stdout.strip().isdigit():
+                focused_pid = int(pid_result.stdout.strip())
+    return rects, focused_pid
 
 
-def _physical_windows(pids, desktop: presets.Desktop) -> Dict[int, presets.Rect]:
+def _physical_windows(pids, desktop: presets.Desktop) -> Tuple[Dict[int, presets.Rect], Optional[int]]:
     if MACOS:
         return _macos_windows(pids)
     if WINDOWS:
@@ -314,7 +379,13 @@ def intervals_overlap(a_start: float, a_size: float, b_start: float, b_size: flo
     return min(a_start + a_size, b_start + b_size) - max(a_start, b_start)
 
 
-def verify_layout(preset: presets.Preset, desktop: presets.Desktop, state: dict, actual: Dict[int, presets.Rect]) -> dict:
+def verify_layout(
+    preset: presets.Preset,
+    desktop: presets.Desktop,
+    state: dict,
+    actual: Dict[int, presets.Rect],
+    focused_pid: Optional[int],
+) -> dict:
     if desktop.area is None:
         raise PresetFailure("The desktop work area is unavailable; window placement cannot be verified.")
     if not state.get("placed"):
@@ -397,10 +468,21 @@ def verify_layout(preset: presets.Preset, desktop: presets.Desktop, state: dict,
         if "Joined ENet world as player" not in log_text:
             raise PresetFailure(f"{client['name']} did not report joining the server.")
 
+    expected_focus_pid = int(clients[-1]["pid"])
+    expected_focus_name = clients[-1]["name"]
+    names_by_pid = {pid: slot.name for slot, pid in expected_windows}
+    if focused_pid != expected_focus_pid:
+        focused_name = names_by_pid.get(focused_pid, f"pid {focused_pid}")
+        raise PresetFailure(
+            f"Focus check: expected {expected_focus_name} (pid {expected_focus_pid}) to be focused, "
+            f"but the focused process is {focused_name}."
+        )
+
     return {
         "work_area": area.as_dict(),
         "cell": [layout.cell_width, layout.cell_height],
         "windows": report_windows,
+        "focused": {"name": expected_focus_name, "pid": focused_pid},
     }
 
 
@@ -457,35 +539,47 @@ def test_preset(preset: presets.Preset) -> dict:
                     raise PresetFailure("Visible server process missing from state.json.")
                 pids.append(int(state["server"]["pid"]))
 
-            stability = {"windows": None, "since": 0.0}
+            expected_focus_pid = int(state["clients"][-1]["pid"])
+            stability = {"snapshot": None, "since": 0.0}
 
             def settled_windows():
                 found = _physical_windows(set(pids), desktop)
-                if len(found) != len(pids):
-                    stability["windows"] = None
+                rects, focused_pid = found
+                if len(rects) != len(pids):
+                    stability["snapshot"] = None
                     return None
+                snapshot = (rects, focused_pid)
                 now = time.monotonic()
-                if stability["windows"] == found:
-                    if now - stability["since"] >= 0.9:
-                        return found
+                if stability["snapshot"] == snapshot:
+                    if now - stability["since"] >= SETTLE_SECONDS:
+                        return (snapshot, now - stability["since"])
                 else:
-                    stability["windows"] = found
+                    stability["snapshot"] = snapshot
                     stability["since"] = now
                 return None
 
-            physical = wait_for(
-                f"{len(pids)} settled visible windows",
+            (physical, focused_pid), settled_for = wait_for(
+                f"{len(pids)} settled visible windows with {expected_focus_pid} focused",
                 settled_windows,
-                timeout=25,
+                timeout=30,
                 process=process,
                 log_path=launcher_log,
+            )
+            print(
+                f"  observed after settling {settled_for:.1f}s: "
+                + ", ".join(f"pid {pid} at ({rect.x:.0f},{rect.y:.0f} {rect.width:.0f}x{rect.height:.0f})" for pid, rect in physical.items())
+                + f"; focused pid {focused_pid}",
+                flush=True,
             )
             scale = desktop.scale or 1.0
             logical = {
                 pid: presets.Rect(rect.x / scale, rect.y / scale, rect.width / scale, rect.height / scale)
                 for pid, rect in physical.items()
             }
-            details = verify_layout(preset, desktop, state, logical)
+            details = verify_layout(preset, desktop, state, logical, focused_pid)
+            details["settled_seconds"] = round(settled_for, 2)
+            details["scale"] = desktop.scale
+            details["chrome_height"] = desktop.chrome_height
             if process.poll() is not None:
                 raise PresetFailure(f"Launcher exited early with status {process.returncode}.")
 
@@ -522,6 +616,55 @@ def test_preset(preset: presets.Preset) -> dict:
             raise
 
 
+def collect_diagnostics(preset_name: str, error: Exception) -> dict:
+    state_dir = STATE_ROOT / preset_name
+    launcher_log = STATE_ROOT / f"{preset_name}-launcher.log"
+    state = read_state(state_dir / "state.json")
+    logs: Dict[str, str] = {}
+    for log_name in ["server.log"] + [f"client-{index}.log" for index in range(1, 10)]:
+        path = state_dir / log_name
+        if path.exists():
+            logs[log_name] = _tail(path, 20)
+    environment = {
+        key: os.environ[key]
+        for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "GPUI_X11_SCALE_FACTOR", "GITHUB_ACTIONS")
+        if key in os.environ
+    }
+    return {
+        "preset": preset_name,
+        "error": str(error) or type(error).__name__,
+        "environment": environment,
+        "state": state,
+        "launcher_log": _tail(launcher_log, 60),
+        "process_logs": logs,
+    }
+
+
+def failure_annotation(preset_name: str, message: str, diagnostics: dict) -> str:
+    parts = [message]
+    state = diagnostics.get("state")
+    if state:
+        processes = []
+        if state.get("server"):
+            processes.append(f"server pid {state['server']['pid']}")
+        for client in state.get("clients", []):
+            processes.append(f"{client['name']} pid {client['pid']}")
+        parts.append("processes: " + ", ".join(processes))
+    else:
+        parts.append("state.json was not written")
+    launcher_tail = diagnostics.get("launcher_log", "").strip()
+    if launcher_tail:
+        parts.append("launcher log tail:\n" + "\n".join(launcher_tail.splitlines()[-10:]))
+    for log_name, content in diagnostics.get("process_logs", {}).items():
+        tail = content.strip().splitlines()[-4:]
+        if tail:
+            parts.append(f"{log_name} tail:\n" + "\n".join(tail))
+    text = "\n".join(parts)
+    if len(text) > 3500:
+        text = text[:3500] + "\n... (truncated; see uploaded presets-<platform> artifact)"
+    return text
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("presets", nargs="*", help="Preset names to test (default: all)")
@@ -539,6 +682,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "results": [],
     }
+    try:
+        desktop = presets.detect_desktop()
+        report["desktop"] = {
+            "area": desktop.area.as_dict() if desktop.area else None,
+            "chrome_height": desktop.chrome_height,
+            "scale": desktop.scale,
+            "env": desktop.env,
+            "warning": desktop.warning,
+        }
+    except Exception as error:
+        report["desktop"] = {"error": str(error) or type(error).__name__}
     failed = False
     for name in selected_names:
         preset = presets.PRESETS[name]
@@ -548,11 +702,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         except Exception as error:
             failed = True
             message = str(error) or type(error).__name__
+            diagnostics = collect_diagnostics(name, error)
             print(f"FAIL {name}: {message}", file=sys.stderr, flush=True)
+            print("DIAGNOSTICS:\n" + json.dumps(diagnostics, indent=2), flush=True)
             if os.environ.get("GITHUB_ACTIONS") == "true":
-                escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-                print(f"::error title=Preset {name} failed::{escaped}", flush=True)
-            report["results"].append({"preset": name, "status": "failed", "error": message})
+                annotation = failure_annotation(name, message, diagnostics)
+                escaped = annotation.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                print(f"::error title=Preset {name} failed on {sys.platform}::{escaped}", flush=True)
+            report["results"].append(
+                {"preset": name, "status": "failed", "error": message, "diagnostics": diagnostics}
+            )
             break
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")

@@ -25,6 +25,8 @@ WINDOW_GAP = 8
 # outside that size, so reserve room for them when deriving a grid cell.
 WINDOWS_CHROME_HEIGHT = 40.0
 LINUX_CHROME_HEIGHT = 32.0
+# Give each window a moment to appear and take focus before opening the next.
+CLIENT_LAUNCH_SETTLE_SECONDS = 0.15
 
 
 @dataclass(frozen=True)
@@ -133,6 +135,7 @@ class ManagedProcess:
     slot: WindowSlot
     proc: subprocess.Popen
     log_path: Path
+    native_window: Optional[str] = None
 
 
 class StopRequested(Exception):
@@ -595,6 +598,334 @@ def detect_desktop() -> Desktop:
 
 
 # ---------------------------------------------------------------------------
+# Window placement and focus
+
+_X11_CLIENT_MESSAGE = 33
+_X11_SUBSTRUCTURE_MASK = 0x80000 | 0x100000
+_X11_STATIC_GRAVITY = 10
+_X11_SOURCE_APPLICATION = 1
+_X11_SOURCE_PAGER = 2
+
+
+class _XClientMessageData(ctypes.Union):
+    _fields_ = [
+        ("b", ctypes.c_char * 20),
+        ("s", ctypes.c_short * 10),
+        ("l", ctypes.c_long * 5),
+    ]
+
+
+class _XClientMessageEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("window", ctypes.c_ulong),
+        ("message_type", ctypes.c_ulong),
+        ("format", ctypes.c_int),
+        ("data", _XClientMessageData),
+    ]
+
+
+class _XEvent(ctypes.Union):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("xclient", _XClientMessageEvent),
+        ("pad", ctypes.c_long * 24),
+    ]
+
+
+def _x11_find_window(pid: int, env: Dict[str, str], timeout: float = 10.0) -> int:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = _run(["xprop", "-root", "-notype", "_NET_CLIENT_LIST"], env=env)
+        if result.returncode == 0:
+            for window_hex in re.findall(r"0x[0-9a-fA-F]+", result.stdout):
+                pid_result = _run(["xprop", "-id", window_hex, "-notype", "_NET_WM_PID"], env=env)
+                if pid_result.returncode != 0 or "=" not in pid_result.stdout:
+                    continue
+                values = re.findall(r"\d+", pid_result.stdout.split("=", 1)[1])
+                if values and int(values[0]) == pid:
+                    return int(window_hex, 16)
+        time.sleep(0.05)
+    raise RuntimeError(f"Could not find an X11 window for process {pid}.")
+
+
+def _x11_outer_rect(window_id: int, env: Dict[str, str]) -> Optional[Rect]:
+    window_hex = f"0x{window_id:x}"
+    info = _run(["xwininfo", "-id", window_hex], env=env)
+    if info.returncode != 0:
+        return None
+    fields = {}
+    for label, key in (
+        (r"Absolute upper-left X:\s*(-?\d+)", "x"),
+        (r"Absolute upper-left Y:\s*(-?\d+)", "y"),
+        (r"Width:\s*(\d+)", "width"),
+        (r"Height:\s*(\d+)", "height"),
+    ):
+        match = re.search(label, info.stdout)
+        if not match:
+            return None
+        fields[key] = int(match.group(1))
+    left = right = top = bottom = 0
+    extent = _run(["xprop", "-id", window_hex, "-notype", "_NET_FRAME_EXTENTS"], env=env)
+    if extent.returncode == 0 and "=" in extent.stdout:
+        values = [int(value) for value in re.findall(r"-?\d+", extent.stdout.split("=", 1)[1])]
+        if len(values) >= 4:
+            left, right, top, bottom = values[:4]
+    return Rect(
+        float(fields["x"] - left),
+        float(fields["y"] - top),
+        float(fields["width"] + left + right),
+        float(fields["height"] + top + bottom),
+    )
+
+
+def _x11_send_client_message(window_id: int, atom_name: str, values: List[int]) -> None:
+    library = ctypes.CDLL("libX11.so.6")
+    library.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    library.XOpenDisplay.restype = ctypes.c_void_p
+    library.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    library.XDefaultRootWindow.restype = ctypes.c_ulong
+    library.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    library.XInternAtom.restype = ctypes.c_ulong
+    library.XSendEvent.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.c_int,
+        ctypes.c_long,
+        ctypes.POINTER(_XEvent),
+    ]
+    library.XSendEvent.restype = ctypes.c_int
+    library.XFlush.argtypes = [ctypes.c_void_p]
+    library.XCloseDisplay.argtypes = [ctypes.c_void_p]
+
+    display = library.XOpenDisplay(None)
+    if not display:
+        raise RuntimeError("Could not open the X11 display.")
+    try:
+        root = library.XDefaultRootWindow(display)
+        atom = library.XInternAtom(display, atom_name.encode("ascii"), 0)
+        event = _XEvent()
+        event.xclient.type = _X11_CLIENT_MESSAGE
+        event.xclient.serial = 0
+        event.xclient.send_event = 1
+        event.xclient.display = display
+        event.xclient.window = window_id
+        event.xclient.message_type = atom
+        event.xclient.format = 32
+        for index, value in enumerate(values[:5]):
+            event.xclient.data.l[index] = value
+        library.XSendEvent(display, root, 0, _X11_SUBSTRUCTURE_MASK, ctypes.byref(event))
+        library.XFlush(display)
+    finally:
+        library.XCloseDisplay(display)
+
+
+def _x11_request_moveresize(window_id: int, outer: Rect, scale: float) -> None:
+    # StaticGravity makes the rectangle refer to the complete frame, including
+    # window-manager decorations.
+    flags = _X11_STATIC_GRAVITY | (0xF << 8) | (_X11_SOURCE_APPLICATION << 12)
+    _x11_send_client_message(
+        window_id,
+        "_NET_MOVERESIZE_WINDOW",
+        [
+            flags,
+            round(outer.x * scale),
+            round(outer.y * scale),
+            round(outer.width * scale),
+            round(outer.height * scale),
+        ],
+    )
+
+
+def _x11_request_focus(window_id: int) -> None:
+    _x11_send_client_message(window_id, "_NET_ACTIVE_WINDOW", [_X11_SOURCE_PAGER, 0, 0])
+
+
+def _rects_close(first: Rect, second: Rect, tolerance: float = 2.0) -> bool:
+    return (
+        abs(first.x - second.x) <= tolerance
+        and abs(first.y - second.y) <= tolerance
+        and abs(first.width - second.width) <= tolerance
+        and abs(first.height - second.height) <= tolerance
+    )
+
+
+def _x11_place_window(
+    pid: int,
+    outer: Rect,
+    scale: float,
+    env: Dict[str, str],
+    timeout: float = 10.0,
+) -> Tuple[int, Rect]:
+    window_id = _x11_find_window(pid, env, timeout=timeout)
+    target = Rect(outer.x * scale, outer.y * scale, outer.width * scale, outer.height * scale)
+    deadline = time.monotonic() + min(timeout, 6.0)
+    actual: Optional[Rect] = None
+    while time.monotonic() < deadline:
+        _x11_request_moveresize(window_id, outer, scale)
+        time.sleep(0.12)
+        actual = _x11_outer_rect(window_id, env)
+        if actual is not None and _rects_close(actual, target):
+            return window_id, actual
+    raise RuntimeError(
+        f"X11 window for process {pid} did not reach the requested position: "
+        f"wanted ({target.x:.0f},{target.y:.0f} {target.width:.0f}x{target.height:.0f}), "
+        f"got ({actual.x:.0f},{actual.y:.0f} {actual.width:.0f}x{actual.height:.0f})."
+        if actual is not None
+        else f"X11 window for process {pid} did not become measurable."
+    )
+
+
+class _WindowsWindowOps:
+    def __init__(self):
+        _enable_windows_dpi_awareness()
+        from ctypes import wintypes
+
+        self.wintypes = wintypes
+        self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+
+        class RECT(ctypes.Structure):
+            _fields_ = [
+                ("left", wintypes.LONG),
+                ("top", wintypes.LONG),
+                ("right", wintypes.LONG),
+                ("bottom", wintypes.LONG),
+            ]
+
+        self.RECT = RECT
+        u = self.user32
+        d = self.dwmapi
+        self.enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        u.EnumWindows.argtypes = [self.enum_proc_type, wintypes.LPARAM]
+        u.EnumWindows.restype = wintypes.BOOL
+        u.IsWindowVisible.argtypes = [wintypes.HWND]
+        u.IsWindowVisible.restype = wintypes.BOOL
+        u.IsIconic.argtypes = [wintypes.HWND]
+        u.IsIconic.restype = wintypes.BOOL
+        u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(RECT)]
+        u.GetWindowRect.restype = wintypes.BOOL
+        u.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.GetWindowLongW.restype = wintypes.LONG
+        u.SetWindowPos.argtypes = [
+            wintypes.HWND,
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        u.SetWindowPos.restype = wintypes.BOOL
+        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.ShowWindow.restype = wintypes.BOOL
+        u.SetForegroundWindow.argtypes = [wintypes.HWND]
+        u.SetForegroundWindow.restype = wintypes.BOOL
+        u.BringWindowToTop.argtypes = [wintypes.HWND]
+        u.BringWindowToTop.restype = wintypes.BOOL
+        u.SetFocus.argtypes = [wintypes.HWND]
+        u.SetFocus.restype = wintypes.HWND
+        d.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        d.DwmGetWindowAttribute.restype = ctypes.c_long
+
+    def _window_rect(self, hwnd) -> "self.RECT":
+        rect = self.RECT()
+        if not self.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            raise RuntimeError("Could not read the Windows window rectangle.")
+        return rect
+
+    def _visible_rect(self, hwnd) -> "self.RECT":
+        rect = self.RECT()
+        # DWMWA_EXTENDED_FRAME_BOUNDS = 9
+        if self.dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(rect), ctypes.sizeof(rect)) == 0:
+            return rect
+        return self._window_rect(hwnd)
+
+    def find_window(self, pid: int, timeout: float = 10.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            found = []
+
+            def callback(hwnd, _lparam):
+                if not self.user32.IsWindowVisible(hwnd):
+                    return True
+                window_pid = self.wintypes.DWORD()
+                self.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(window_pid))
+                if window_pid.value != pid:
+                    return True
+                if self.user32.GetWindowLongW(hwnd, -20) & 0x80:  # WS_EX_TOOLWINDOW
+                    return True
+                rect = self.RECT()
+                if self.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                    found.append(((rect.right - rect.left) * (rect.bottom - rect.top), int(hwnd)))
+                return True
+
+            self.user32.EnumWindows(self.enum_proc_type(callback), 0)
+            if found:
+                return max(found)[1]
+            time.sleep(0.05)
+        raise RuntimeError(f"Could not find a Windows top-level window for process {pid}.")
+
+    def place_window(self, hwnd, outer: Rect, scale: float, focus: bool = False, timeout: float = 6.0) -> Rect:
+        desired = (
+            round(outer.x * scale),
+            round(outer.y * scale),
+            round(outer.width * scale),
+            round(outer.height * scale),
+        )
+        SWP_NOZORDER = 0x0004
+        SWP_NOACTIVATE = 0x0010
+        deadline = time.monotonic() + timeout
+        actual = None
+        while time.monotonic() < deadline:
+            window_rect = self._window_rect(hwnd)
+            visible = self._visible_rect(hwnd)
+            left = desired[0] - (visible.left - window_rect.left)
+            top = desired[1] - (visible.top - window_rect.top)
+            right = desired[0] + desired[2] + (window_rect.right - visible.right)
+            bottom = desired[1] + desired[3] + (window_rect.bottom - visible.bottom)
+            flags = 0 if focus else SWP_NOZORDER | SWP_NOACTIVATE
+            if not self.user32.SetWindowPos(hwnd, 0, left, top, right - left, bottom - top, flags):
+                raise RuntimeError("SetWindowPos failed while placing a preset window.")
+            time.sleep(0.1)
+            visible = self._visible_rect(hwnd)
+            actual = Rect(
+                float(visible.left),
+                float(visible.top),
+                float(visible.right - visible.left),
+                float(visible.bottom - visible.top),
+            )
+            target = Rect(float(desired[0]), float(desired[1]), float(desired[2]), float(desired[3]))
+            if _rects_close(actual, target):
+                return actual
+        raise RuntimeError(
+            f"Windows window {hwnd} did not reach the requested position: "
+            f"wanted ({desired[0]},{desired[1]} {desired[2]}x{desired[3]}), "
+            f"got ({actual.x:.0f},{actual.y:.0f} {actual.width:.0f}x{actual.height:.0f})."
+        )
+
+    def focus_window(self, hwnd) -> None:
+        u = self.user32
+        if u.IsIconic(hwnd):
+            u.ShowWindow(hwnd, 9)  # SW_RESTORE
+        SWP_NOSIZE = 0x0001
+        SWP_NOMOVE = 0x0002
+        SWP_SHOWWINDOW = 0x0040
+        # A topmost/not-topmost round trip lets a background launcher hand focus
+        # to its last client even when Windows foreground locks are active.
+        u.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+        u.SetWindowPos(hwnd, ctypes.c_void_p(-2), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+        u.SetForegroundWindow(hwnd)
+        u.BringWindowToTop(hwnd)
+        u.SetFocus(hwnd)
+
+
+# ---------------------------------------------------------------------------
 # Process supervision
 
 
@@ -643,6 +974,18 @@ def _terminate_processes(processes: List[ManagedProcess]) -> None:
                 pass
 
 
+def _macos_activate_pid(pid: int) -> None:
+    script = (
+        "ObjC.import('AppKit');"
+        f"var app = $.NSRunningApplication.runningApplicationWithProcessIdentifier({pid});"
+        "if (app && !app.isNil()) app.activateWithOptions(3);"
+    )
+    try:
+        _run(["osascript", "-l", "JavaScript", "-e", script], timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 class PresetRunner:
     def __init__(self, root: Path, preset: Preset, build_preset: str):
         self.root = root.resolve()
@@ -655,6 +998,10 @@ class PresetRunner:
         self.clients: List[ManagedProcess] = []
         self.desktop = detect_desktop()
         self.layout: Optional[Layout] = None
+        self.windows_ops: Optional[_WindowsWindowOps] = None
+        self.native_handles: Dict[str, object] = {}
+        if sys.platform == "win32" and self.desktop.area is not None:
+            self.windows_ops = _WindowsWindowOps()
 
     def cleanup(self) -> None:
         # Clients first so the server can observe disconnects before it closes.
@@ -707,6 +1054,7 @@ class PresetRunner:
                 "log": str(item.log_path),
                 "window": item.slot.window_dict() if has_window else None,
                 "outer": item.slot.outer.as_dict() if has_window else None,
+                "native_window": item.native_window,
             }
 
         return {
@@ -727,6 +1075,38 @@ class PresetRunner:
     def _write_state(self, all_connected: bool) -> None:
         _atomic_write_json(self.state_path, self._state(all_connected))
 
+    def _place_window(self, item: ManagedProcess) -> None:
+        if self.layout is None:
+            return
+        scale = self.desktop.scale or 1.0
+        if sys.platform == "win32" and self.windows_ops is not None:
+            hwnd = self.windows_ops.find_window(item.proc.pid)
+            self.windows_ops.place_window(hwnd, item.slot.outer, scale)
+            self.native_handles[item.slot.name] = hwnd
+            item.native_window = f"0x{int(hwnd):x}"
+        elif sys.platform.startswith("linux"):
+            env = os.environ.copy()
+            env.update(self.desktop.env)
+            window_id, _actual = _x11_place_window(
+                item.proc.pid, item.slot.outer, scale, env
+            )
+            self.native_handles[item.slot.name] = window_id
+            item.native_window = f"0x{window_id:x}"
+
+    def _focus_window(self, item: ManagedProcess) -> None:
+        if self.layout is None:
+            return
+        if sys.platform == "win32" and self.windows_ops is not None:
+            hwnd = self.native_handles.get(item.slot.name)
+            if hwnd is not None:
+                self.windows_ops.focus_window(hwnd)
+        elif sys.platform.startswith("linux"):
+            window_id = self.native_handles.get(item.slot.name)
+            if isinstance(window_id, int):
+                _x11_request_focus(window_id)
+        elif sys.platform == "darwin":
+            _macos_activate_pid(item.proc.pid)
+
     def _wait_for_server(self, timeout: float = 20.0) -> None:
         assert self.server is not None
         deadline = time.monotonic() + timeout
@@ -743,23 +1123,20 @@ class PresetRunner:
             f"Timed out waiting for the server to listen.\n{_tail(self.server.log_path)}"
         )
 
-    def _wait_for_clients(self, timeout: float = 25.0) -> None:
+    def _wait_for_client(self, client: ManagedProcess, timeout: float = 20.0) -> None:
         deadline = time.monotonic() + timeout
-        pending = list(self.clients)
-        while pending and time.monotonic() < deadline:
-            for item in list(pending):
-                if item.proc.poll() is not None:
-                    raise RuntimeError(
-                        f"{item.slot.name} exited with status {item.proc.returncode} before joining.\n"
-                        f"{_tail(item.log_path)}"
-                    )
-                if "Joined ENet world" in _read_text(item.log_path):
-                    pending.remove(item)
-            if pending:
-                time.sleep(0.05)
-        if pending:
-            details = "\n".join(f"{item.slot.name}: {_tail(item.log_path, 4)}" for item in pending)
-            raise RuntimeError(f"Timed out waiting for clients to join:\n{details}")
+        while time.monotonic() < deadline:
+            if client.proc.poll() is not None:
+                raise RuntimeError(
+                    f"{client.slot.name} exited with status {client.proc.returncode} before joining.\n"
+                    f"{_tail(client.log_path)}"
+                )
+            if "Joined ENet world" in _read_text(client.log_path):
+                return
+            time.sleep(0.05)
+        raise RuntimeError(
+            f"Timed out waiting for {client.slot.name} to join.\n{_tail(client.log_path)}"
+        )
 
     def run(self) -> int:
         if self.log_dir.exists():
@@ -788,6 +1165,9 @@ class PresetRunner:
 
         self.server = self._spawn(server_slot, "server", server_args, "server.log")
         self._wait_for_server()
+        if self.preset.server_visible:
+            self._place_window(self.server)
+            self._write_state(False)
 
         client_slots = (
             self.layout.client_slots()
@@ -804,8 +1184,14 @@ class PresetRunner:
             client = self._spawn(slot, "client", args, f"{slot.name}.log")
             self.clients.append(client)
             self._write_state(False)
+            self._wait_for_client(client)
+            self._place_window(client)
+            # Sequential admission keeps join order and window focus
+            # deterministic; the last client opened ends up focused.
+            time.sleep(CLIENT_LAUNCH_SETTLE_SECONDS)
 
-        self._wait_for_clients()
+        self._focus_window(self.clients[-1])
+        time.sleep(CLIENT_LAUNCH_SETTLE_SECONDS)
         self._write_state(True)
 
         if self.layout is not None:
