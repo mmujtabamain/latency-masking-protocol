@@ -12,7 +12,7 @@
   // Version using semantic versioning.
   "version": "0.1.0",
   // Sources compiled for all targets.
-  "sources": ["bindings/**", "src/shared/**"],
+  "sources": ["bindings/**", "src/shared/**", "src/lmp/**"],
   "c-include-dirs": ["vendor/enet/include"],
   "c-sources": [
     "bindings/enet/bridge.c", "bindings/enet/platform.c",
