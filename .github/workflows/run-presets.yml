@@ -60,7 +60,13 @@ jobs:
             "https://github.com/c3lang/c3c/releases/download/$C3_VERSION/$C3_ARCHIVE" \
             --output ".c3/$C3_ARCHIVE"
           case "$C3_ARCHIVE" in
-            *.zip) unzip -q ".c3/$C3_ARCHIVE" -d .c3 ;;
+            *.zip)
+              if command -v python >/dev/null 2>&1; then
+                python -m zipfile -e ".c3/$C3_ARCHIVE" .c3
+              else
+                python3 -m zipfile -e ".c3/$C3_ARCHIVE" .c3
+              fi
+              ;;
             *.tar.gz) tar -xzf ".c3/$C3_ARCHIVE" -C .c3 ;;
           esac
           compiler=$(find .c3 -type f -name "c3c$EXE_SUFFIX" -print | head -n 1)
