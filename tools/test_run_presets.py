@@ -547,8 +547,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             report["results"].append(result)
         except Exception as error:
             failed = True
-            print(f"FAIL {name}: {error}", file=sys.stderr, flush=True)
-            report["results"].append({"preset": name, "status": "failed", "error": str(error)})
+            message = str(error) or type(error).__name__
+            print(f"FAIL {name}: {message}", file=sys.stderr, flush=True)
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                print(f"::error title=Preset {name} failed::{escaped}", flush=True)
+            report["results"].append({"preset": name, "status": "failed", "error": message})
             break
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
