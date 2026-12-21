@@ -150,6 +150,7 @@ struct Discovery
 	ulong next_request;
 	ulong next_nonce;
 	bool bootstrapped;
+	bool refresh_wanted;
 	long last_request;
 	int incoming_pending;
 	DiscoveryMetrics metrics;
@@ -286,8 +287,20 @@ fn void Discovery.on_membership(&self, ClientCore* core)
 {
 	// Coalesce candidate refreshes on membership change to at most one request per period.
 	if (!self.enabled) return;
-	long soonest = self.next_discover;
-	if (!self.bootstrapped || soonest == 0) self.next_discover = 1;
+	if (!self.bootstrapped)
+	{
+		self.next_discover = 1;
+		return;
+	}
+	// Spatial crossings change memberships about once a second: refresh at most once per period.
+	self.refresh_wanted = true;
+}
+
+// The publication moved (a spatial crossing): candidates found for the old group are tried in
+// the new one; the server rechecks relevance at introduction and admission.
+fn void Discovery.on_publication_moved(&self, ulong from, ulong to)
+{
+	foreach (&c : self.candidates) if (c.used && c.group == from && c.state != CandidateState.ACTIVE) c.group = to;
 }
 
 fn bool Discovery.publishing(&self, ClientCore* core)
@@ -798,10 +811,12 @@ fn void Discovery.service(&self, ClientCore* core, long now)
 	}
 	// Fill vacancies: while fewer candidates than the outgoing budget are known, refresh at the
 	// coalesced membership-refresh rate instead of waiting for the next exploration round.
-	if (publishing && self.bootstrapped && !self.next_discover && self.candidate_count() < self.config.outgoing_cap &&
+	if (publishing && self.bootstrapped && !self.next_discover &&
+		(self.candidate_count() < self.config.outgoing_cap || self.refresh_wanted) &&
 		now - self.last_request >= self.config.refresh_coalesce)
 	{
 		self.next_discover = now;
+		self.refresh_wanted = false;
 	}
 	if (publishing && self.next_explore && now >= self.next_explore)
 	{

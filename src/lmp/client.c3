@@ -734,7 +734,11 @@ fn void ClientCore.on_subscription(&self, Msg* m)
 			if (!s.active || s.role != ROLE_PUBLISH || s.group == group) continue;
 			ClientStream* covered = null;
 			foreach (&st : self.streams) if (st.used && st.policy == Policy.COVERED && st.permits(group) && st.permits(s.group)) covered = st;
-			if (covered) *s = {};
+			if (covered)
+			{
+				self.discovery.on_publication_moved(s.group, group);
+				*s = {};
+			}
 		}
 	}
 	self.discovery.on_membership(self);
