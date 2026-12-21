@@ -82,7 +82,16 @@ Add `release` after a preset name for an optimized build, and use
 `./run.sh --list` to print the available presets. The launcher fits the grid to
 the usable area of the active desktop (excluding the macOS menu bar and Dock,
 the Windows taskbar, or the X11 work area) and stops the server when all client
-windows close or on Ctrl-C. Logs are written to `.tmp/presets/<preset>/`.
+windows close or on Ctrl-C. Logs and a `state.json` placement report are
+written to `.tmp/presets/<preset>/`.
+
+Clients start one at a time and the launcher waits for each to join before
+opening the next, so window focus ends on the last client (the bottom-right
+slot). On Windows and X11 the launcher also enforces the final outer frame
+rectangle and activates that last window directly; on X11 it sends the EWMH
+move/resize and active-window requests and corrects for the window manager's
+decoration handling. `python3 tools/test_run_presets.py` checks every preset's
+window count, placement, focus, join logs and shutdown cleanup.
 
 On Wayland desktops that also provide XWayland, presets use X11 so window
 placement can be enforced. Pure Wayland does not allow applications to position

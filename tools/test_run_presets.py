@@ -263,29 +263,32 @@ def _linux_windows(pids, env: Dict[str, str]) -> Tuple[Dict[int, presets.Rect], 
                 env=env,
                 timeout=10,
             )
-            fields = {}
-            for line in geometry.stdout.splitlines():
-                if "=" in line:
-                    key, value = line.split("=", 1)
-                    fields[key.strip()] = value.strip()
-            try:
-                x = int(fields["X"])
-                y = int(fields["Y"])
-                width = int(fields["WIDTH"])
-                height = int(fields["HEIGHT"])
-            except (KeyError, ValueError):
-                abs_x = re.search(r"Absolute upper-left X:\s*(-?\d+)", info.stdout)
-                abs_y = re.search(r"Absolute upper-left Y:\s*(-?\d+)", info.stdout)
-                win_w = re.search(r"Width:\s*(\d+)", info.stdout)
-                win_h = re.search(r"Height:\s*(\d+)", info.stdout)
-                if not (abs_x and abs_y and win_w and win_h):
-                    continue
+            # Prefer xwininfo's absolute root coordinates and geometry; this is
+            # the same measurement the launcher uses to verify placement.
+            abs_x = re.search(r"Absolute upper-left X:\s*(-?\d+)", info.stdout)
+            abs_y = re.search(r"Absolute upper-left Y:\s*(-?\d+)", info.stdout)
+            win_w = re.search(r"Width:\s*(\d+)", info.stdout)
+            win_h = re.search(r"Height:\s*(\d+)", info.stdout)
+            if abs_x and abs_y and win_w and win_h:
                 x, y, width, height = (
                     int(abs_x.group(1)),
                     int(abs_y.group(1)),
                     int(win_w.group(1)),
                     int(win_h.group(1)),
                 )
+            else:
+                fields = {}
+                for line in geometry.stdout.splitlines():
+                    if "=" in line:
+                        key, value = line.split("=", 1)
+                        fields[key.strip()] = value.strip()
+                try:
+                    x = int(fields["X"])
+                    y = int(fields["Y"])
+                    width = int(fields["WIDTH"])
+                    height = int(fields["HEIGHT"])
+                except (KeyError, ValueError):
+                    continue
             left = right = top = bottom = 0
             frame = subprocess.run(
                 ["xprop", "-id", window_id, "_NET_FRAME_EXTENTS"],
@@ -447,7 +450,8 @@ def verify_layout(
             or rect.y + rect.height > area.y + area.height + WORK_AREA_TOLERANCE
         ):
             problems.append(
-                f"outside work area ({area.x:.0f},{area.y:.0f} {area.width:.0f}x{area.height:.0f})"
+                f"outside work area ({area.x:.0f},{area.y:.0f} {area.width:.0f}x{area.height:.0f}), "
+                f"got ({rect.x:.0f},{rect.y:.0f} {rect.width:.0f}x{rect.height:.0f})"
             )
         if (
             abs(rect.x - expected.x) > POSITION_TOLERANCE

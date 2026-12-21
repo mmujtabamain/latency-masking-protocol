@@ -958,7 +958,16 @@ def _atomic_write_json(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    os.replace(temporary, path)
+    # On Windows a concurrent reader (tests poll state.json) can briefly make
+    # the destination un-replaceable; retry briefly instead of failing startup.
+    for attempt in range(40):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if attempt == 39:
+                raise
+            time.sleep(0.025)
 
 
 def _terminate_processes(processes: List[ManagedProcess]) -> None:
