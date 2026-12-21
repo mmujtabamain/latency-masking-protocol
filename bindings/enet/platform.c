@@ -2,7 +2,9 @@
 // impairment stage beneath ENet's datagram send so that delay, jitter and loss act on the
 // wire: ENet's retransmissions, RTT estimates and ordering then respond as on a real path.
 #ifdef _WIN32
+#define enet_socket_send lmp_real_socket_send
 #include "../../vendor/enet/win32.c"
+#undef enet_socket_send
 #else
 #define HAS_FCNTL 1
 #define HAS_INET_PTON 1
@@ -52,9 +54,17 @@ static int lmp_active;
 static uint64_t lmp_dropped, lmp_delayed_count, lmp_overflow;
 
 static uint64_t lmp_now_us(void) {
+#ifdef _WIN32
+    LARGE_INTEGER frequency, counter;
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&counter);
+    return (uint64_t)(counter.QuadPart / frequency.QuadPart) * 1000000ull +
+           (uint64_t)(counter.QuadPart % frequency.QuadPart) * 1000000ull / (uint64_t)frequency.QuadPart;
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)ts.tv_nsec / 1000ull;
+#endif
 }
 
 static uint64_t lmp_random(void) {
