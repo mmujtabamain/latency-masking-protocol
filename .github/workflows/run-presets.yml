@@ -61,10 +61,12 @@ jobs:
             --output ".c3/$C3_ARCHIVE"
           case "$C3_ARCHIVE" in
             *.zip)
-              if command -v python >/dev/null 2>&1; then
+              if [[ $RUNNER_OS == Windows ]]; then
+                # The Windows runner does not provide unzip; Python's zipfile
+                # extracts the compiler without needing Unix mode bits.
                 python -m zipfile -e ".c3/$C3_ARCHIVE" .c3
               else
-                python3 -m zipfile -e ".c3/$C3_ARCHIVE" .c3
+                unzip -q ".c3/$C3_ARCHIVE" -d .c3
               fi
               ;;
             *.tar.gz) tar -xzf ".c3/$C3_ARCHIVE" -C .c3 ;;
