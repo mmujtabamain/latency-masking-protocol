@@ -34,10 +34,13 @@ def wait_for_text(path, text, process, timeout=20):
 
 
 def run_trial(build, out, bots=3, seed=1, duration=8.0, mode="server", script="onsets",
-              server_args=(), bot_args=None, stagger=0.2, extra_wait=6.0):
+              server_args=(), bot_args=None, stagger=0.2, extra_wait=6.0, common=(), start_delays=None,
+              modes=None, env=None):
     """Start a server and `bots` bots; return the trial directory once every bot has finished.
 
     bot_args: optional list (one entry per bot) of extra argument lists.
+    common: arguments every bot gets. start_delays: seconds to wait before starting each bot
+    (late joiners). modes: optional per-bot delivery modes overriding `mode`.
     """
     build, out = Path(build).resolve(), Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -45,7 +48,8 @@ def run_trial(build, out, bots=3, seed=1, duration=8.0, mode="server", script="o
         stale.unlink()
     port = free_port()
     config = {"bots": bots, "seed": seed, "duration": duration, "mode": mode, "script": script,
-              "server_args": list(server_args), "bot_args": bot_args, "port": port}
+              "server_args": list(server_args), "bot_args": bot_args, "common": list(common),
+              "start_delays": start_delays, "modes": modes, "port": port}
     (out / "config.json").write_text(json.dumps(config, indent=2))
     server_log = out / "server.log"
     with server_log.open("wb") as log:
@@ -55,15 +59,24 @@ def run_trial(build, out, bots=3, seed=1, duration=8.0, mode="server", script="o
     try:
         wait_for_text(server_log, "ENet listening", server)
         processes = []
-        for index in range(bots):
+        started = time.monotonic()
+        order = sorted(range(bots), key=lambda i: (start_delays[i] if start_delays else 0, i))
+        launched = {}
+        for index in order:
+            if start_delays:
+                wait = started + start_delays[index] - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
             extra = list(bot_args[index]) if bot_args else []
+            bot_mode = modes[index] if modes else mode
             log = (out / f"bot-{index + 1}.log").open("wb")
-            processes.append((subprocess.Popen(
+            launched[index] = (subprocess.Popen(
                 [str(build / f"bot{SUFFIX}"), "--port", str(port), "--seed", str(seed * 1000 + index + 1),
-                 "--duration", str(duration), "--script", script, "--mode", mode,
-                 "--trace", str(out / f"bot-{index + 1}.jsonl"), *extra],
-                stdout=log, stderr=subprocess.STDOUT), log))
+                 "--duration", str(duration), "--script", script, "--mode", bot_mode,
+                 "--trace", str(out / f"bot-{index + 1}.jsonl"), *common, *extra],
+                stdout=log, stderr=subprocess.STDOUT, env=env), log)
             time.sleep(stagger)
+        processes = [launched[i] for i in range(bots)]
         failures = []
         for index, (process, log) in enumerate(processes):
             try:

@@ -16,6 +16,7 @@ struct BoxState
 	float x;
 	float y;
 	uint color;
+	long coverage; // consumed-through sequence: every earlier command of this player is settled
 }
 
 struct WorldState
@@ -47,15 +48,31 @@ fn uint box_color(int id)
 	}
 }
 
-// ENet connect data identifies the protocol. Each channel has one payload type.
-const uint PROTOCOL_VERSION = 0x4c4d5002;
+// ENet connect data identifies the protocol. Wire version 3 has five channels: the two dedicated
+// movement channels below, then LMP previews (2), control (3) and generic events (4).
+const uint PROTOCOL_VERSION = 0x4c4d5003;
 const int INPUT_CHANNEL = 0;
 const int SNAPSHOT_CHANNEL = 1;
-const int CHANNELS = 2;
+const int CHANNELS = 5;
 const int INPUT_HISTORY = 6;
 const int INPUT_HEADER = 8;
-const int SNAPSHOT_HEADER = 20;
-const int BOX_BYTES = 8;
+const int SNAPSHOT_HEADER = 12;
+const int BOX_BYTES = 16;
+
+// LMP streams and groups of the demo. Movement is one COVERED stream per player session, published
+// in the global group (and, with spatial interests, in the player's current cell group).
+const ulong MOVEMENT_STREAM = 1;
+const ulong GLOBAL_GROUP = 1;
+const ulong LIST_STREAM = 2;
+const ulong LIST_GROUP = 2;
+const ulong CELL_GROUP_BASE = 100;
+const int CELL_SIZE = 200;
+const int CELLS_PER_SIDE = WORLD_WIDTH / CELL_SIZE;
+const int CELLS = CELLS_PER_SIDE * CELLS_PER_SIDE;
+
+fn int direction_code(MoveInput direction) => (direction.dx + 1) * 3 + direction.dy + 1;
+
+fn MoveInput direction_of(int code) => { code / 3 - 1, code % 3 - 1 };
 const int MAX_SNAPSHOT = SNAPSHOT_HEADER + MAX_CLIENTS * BOX_BYTES;
 
 fn int WorldState.box_index(WorldState* self, int id)
@@ -92,20 +109,22 @@ fn int decode_inputs(char[] bytes, MoveInput[] out, long* sequence)
 	return count;
 }
 
-// Absolute snapshots are independent. Color is derived from the player ID.
-fn int encode_snapshot(WorldState* world, long applied, char[] out)
+// Absolute snapshots are independent: recipient u32, server tick u64, then per player its ID u32,
+// x and y u16 at SUBPIXELS precision and its consumed-through sequence u64. Each record is the
+// checkpoint of that player's COVERED movement stream. Color is derived from the player ID.
+fn int encode_snapshot(WorldState* world, char[] out)
 {
 	int size = SNAPSHOT_HEADER + world.count * BOX_BYTES;
 	if (world.count < 1 || world.count > MAX_CLIENTS || size > out.len) return 0;
 	bitorder::store_be(out.ptr, world.self_id);
-	bitorder::store_be(&out[4], applied);
-	bitorder::store_be(&out[12], world.tick);
+	bitorder::store_be(&out[4], world.tick);
 	foreach (i, box : world.boxes[:world.count])
 	{
 		int offset = SNAPSHOT_HEADER + (int)i * BOX_BYTES;
 		bitorder::store_be(&out[offset], box.id);
 		bitorder::store_be(&out[offset + 4], (ushort)(box.x * SUBPIXELS));
 		bitorder::store_be(&out[offset + 6], (ushort)(box.y * SUBPIXELS));
+		bitorder::store_be(&out[offset + 8], box.coverage);
 	}
 	return size;
 }
@@ -115,20 +134,23 @@ fn bool decode_snapshot(char[] bytes, WorldState* world, long* applied)
 	if (bytes.len < SNAPSHOT_HEADER || bytes.len > MAX_SNAPSHOT || (bytes.len - SNAPSHOT_HEADER) % BOX_BYTES != 0) return false;
 	WorldState next;
 	next.self_id = bitorder::load_be((int*)bytes.ptr);
-	long ack = bitorder::load_be((long*)&bytes[4]);
-	next.tick = bitorder::load_be((long*)&bytes[12]);
-	if (next.tick <= 0 || next.self_id <= 0 || ack < 0) return false;
+	next.tick = bitorder::load_be((long*)&bytes[4]);
+	if (next.tick <= 0 || next.self_id <= 0) return false;
 	for (usz offset = SNAPSHOT_HEADER; offset < bytes.len; offset += BOX_BYTES)
 	{
 		int id = bitorder::load_be((int*)&bytes[offset]);
 		float x = (float)bitorder::load_be((ushort*)&bytes[offset + 4]) / SUBPIXELS;
 		float y = (float)bitorder::load_be((ushort*)&bytes[offset + 6]) / SUBPIXELS;
+		long coverage = bitorder::load_be((long*)&bytes[offset + 8]);
 		float half = BOX_SIZE / 2;
 		if (id <= 0 || next.box_index(id) >= 0 || x < half || x > WORLD_WIDTH - half || y < half || y > WORLD_HEIGHT - half) return false;
-		next.boxes[next.count++] = { id, x, y, box_color(id) };
+		if (coverage < 0) return false;
+		next.boxes[next.count++] = { id, x, y, box_color(id), coverage };
 	}
-	if (next.box_index(next.self_id) < 0) return false;
+	int self_index = next.box_index(next.self_id);
+	if (self_index < 0) return false;
 	*world = next;
-	*applied = ack;
+	// The local acknowledgement is the recipient's own record.
+	*applied = next.boxes[self_index].coverage;
 	return true;
 }

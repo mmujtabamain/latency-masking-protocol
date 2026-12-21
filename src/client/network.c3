@@ -2,6 +2,7 @@ module client;
 
 import enet;
 import game;
+import lmp;
 import gpui;
 import shared;
 import std::core::mem;
@@ -13,6 +14,22 @@ import std::time::clock;
 Thread g_network;
 bool g_network_running;
 
+Mode g_mode = Mode.SERVER;
+RemoteView g_remote;
+Position[shared::MAX_CLIENTS] g_display;
+game::SessionStats g_stats;
+
+fn void on_protocol_event(void* context, lmp::Event* e)
+{
+	Session* session = (Session*)context;
+	if (e.stream == shared::MOVEMENT_STREAM && e.type == EventType.PREVIEW)
+	{
+		g_remote.on_preview(session.core, e.id.session, shared::now_us());
+	}
+}
+
+// The network thread owns both ENet hosts and the protocol core. It publishes the world, the
+// display positions of remote players and the diagnostics under the state mutex.
 fn int network_thread(void* argument)
 {
 	WorkerArg* arg = (WorkerArg*)argument;
@@ -25,32 +42,39 @@ fn int network_thread(void* argument)
 		(void)thread::sleep_ms(4);
 	}
 
-	Connection connection;
-	if (!connection.open((String)g_connect_host[:g_connect_host_length], g_connect_port))
+	Session* session = mem::new(Session);
+	defer mem::free(session);
+	lmp::Config config = lmp::default_config();
+	config.expiry_initial = 4 * lmp::SEC + 500 * lmp::MS;
+	if (!session.open((String)g_connect_host[:g_connect_host_length], g_connect_port, g_mode, config,
+		{ .context = session, .on_event = &on_protocol_event }))
 	{
 		set_error("Could not connect to the server.", attempt);
 		return 0;
 	}
-	defer connection.close();
+	defer session.close();
 	Clock next = {};
+	long next_frame;
 	while (attempt_is_current(attempt))
 	{
-		WorldState world;
-		ReceiveStatus status = connection.receive(&world);
-		if (status == game::ReceiveStatus.FAILED) break;
-		if (status == game::ReceiveStatus.SNAPSHOT)
+		PollResult result = session.poll(1);
+		if (result == PollResult.FAILED) break;
+		if (result == PollResult.SNAPSHOT)
 		{
-			if (!set_world(&world, attempt, connection.applied)) return 0;
+			if (!set_world(&session.world, attempt, session)) return 0;
 			if (!next)
 			{
-				io::eprintfn("Joined ENet world as player %d", world.self_id);
+				io::eprintfn("Joined ENet world as player %d (%s mode)", session.world.self_id, g_mode.name());
 				next = clock::now();
 			}
 		}
-		if (!connection.id) continue;
+		if (!session.id) continue;
 		Clock now = clock::now();
 		MoveInput[shared::INPUT_HISTORY] inputs;
+		MoveInput[shared::INPUT_HISTORY] recent;
 		long newest;
+		long recent_newest;
+		int recent_count;
 		g_state_mutex.lock()!!;
 		bool sampled = now >= next;
 		if (now - next > 4 * shared::TICK) next = now;
@@ -65,12 +89,26 @@ fn int network_thread(void* argument)
 			}
 			next = next + shared::TICK;
 		}
-		int count = g_prediction.batch(connection.sent, now, inputs[..], &newest);
+		int count = g_prediction.batch(session.sent, now, inputs[..], &newest);
+		if (sampled) recent_count = g_prediction.recent(recent[..], &recent_newest);
+		long at = shared::now_us();
+		bool frame = at >= next_frame;
+		if (frame)
+		{
+			next_frame = at + 4_000;
+			WorldState* world = &g_client.world;
+			for (int i = 0; i < world.count; i++)
+			{
+				g_display[i] = g_remote.display(&world.boxes[i], &g_remote_motion, session.movement(), now, at);
+			}
+			g_stats = game::stats(session, &g_remote);
+		}
 		g_state_mutex.unlock();
-		if (sampled) (void)gpui::notify();
-		if (count && !connection.send(newest, inputs[:count])) break;
+		if (sampled || frame) (void)gpui::notify();
+		if (count && !session.send_inputs(newest, inputs[:count])) break;
+		if (recent_count) (void)session.preview_inputs(recent_newest, recent[:recent_count]);
 	}
-	set_error(connection.id ? "Connection to the server was lost." : "Could not join the server.", attempt);
+	set_error(session.id ? "Connection to the server was lost." : "Could not join the server.", attempt);
 	return 0;
 }
 

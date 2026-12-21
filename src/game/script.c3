@@ -101,5 +101,3 @@ fn MoveInput Script.sample(Script* self, long tick, bool* onset)
 			return self.direction;
 	}
 }
-
-fn int direction_code(MoveInput direction) => (direction.dx + 1) * 3 + direction.dy + 1;

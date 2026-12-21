@@ -51,13 +51,13 @@ fn void remote_interpolation_uses_ticks_and_ids_across_packet_loss() @test
 {
 	SnapshotHistory history;
 	WorldState state = { .tick = 2, .count = 2 };
-	state.boxes[0] = { 1, 100, 100, 1 };
-	state.boxes[1] = { 2, 200, 200, 1 };
+	state.boxes[0] = { 1, 100, 100, 1, 0 };
+	state.boxes[1] = { 2, 200, 200, 1, 0 };
 	Clock start = (Clock)time::sec(1).to_nano();
 	history.record(&state, start);
 	state.tick = 6;
 	state.boxes[1] = state.boxes[0];
-	state.boxes[0] = { 2, 214, 200, 1 };
+	state.boxes[0] = { 2, 214, 200, 1, 0 };
 	history.record(&state, start + 4 * shared::TICK);
 	assert(history.sample(&state.boxes[0], start + 6 * shared::TICK).x == 207);
 	assert(history.sample(&state.boxes[0], start + 10 * shared::TICK).x == 214);

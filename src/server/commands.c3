@@ -20,6 +20,7 @@ struct Commands
 	int count;
 	long received;
 	long applied;
+	double wait_us; // smoothed time from a command becoming due to its consumption
 }
 
 fn bool Commands.receive(Commands* self, char[] bytes, Clock due)
@@ -58,6 +59,8 @@ fn MoveInput Commands.consume(Commands* self, Clock now)
 		self.head = (self.head + 1) % QUEUE_SIZE;
 		self.count--;
 		self.applied = command.sequence;
+		double waited = (double)(now - command.due) / 1000.0;
+		self.wait_us += 0.05 * (waited - self.wait_us);
 		if (command.direction.dx || command.direction.dy) return command.direction;
 	}
 	return {};

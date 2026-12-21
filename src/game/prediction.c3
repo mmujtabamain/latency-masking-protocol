@@ -103,3 +103,17 @@ fn Position SnapshotHistory.sample(SnapshotHistory* self, BoxState* box, Clock n
 	}
 	return newer;
 }
+
+// The most recent sampled commands regardless of their upstream readiness: peer previews are
+// built from these, so a delayed upstream send cursor never holds them back.
+fn int Prediction.recent(Prediction* self, MoveInput[] out, long* newest)
+{
+	if (!self.sequence) return 0;
+	long first = self.sequence - (long)out.len + 1;
+	if (first <= self.acknowledged) first = self.acknowledged + 1;
+	if (first < 1) first = 1;
+	if (first > self.sequence) return 0;
+	for (long i = first; i <= self.sequence; i++) out[i - first] = self.history[i % PENDING].direction;
+	*newest = self.sequence;
+	return (int)(self.sequence - first + 1);
+}

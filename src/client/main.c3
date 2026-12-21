@@ -109,8 +109,9 @@ fn void set_error(String message, uint attempt)
 	(void)gpui::notify();
 }
 
-fn bool set_world(WorldState* world, uint attempt, long acknowledged)
+fn bool set_world(WorldState* world, uint attempt, Session* session)
 {
+	long acknowledged = session.applied;
 	BoxState* self = game::local_box(world);
 	if (!self) return false;
 
@@ -124,9 +125,17 @@ fn bool set_world(WorldState* world, uint attempt, long acknowledged)
 	{
 		g_prediction = {};
 		g_remote_motion = {};
+		g_remote = {};
+		for (int i = 0; i < world.count; i++) g_display[i] = { world.boxes[i].x, world.boxes[i].y };
 	}
 	g_prediction.reconcile({ self.x, self.y }, acknowledged);
 	g_remote_motion.record(world, clock::now());
+	long now_us = shared::now_us();
+	g_remote.on_snapshot(world, session.movement(), session.core, now_us);
+	for (int i = 0; i < world.count; i++)
+	{
+		g_display[i] = g_remote.display(&world.boxes[i], &g_remote_motion, session.movement(), clock::now(), now_us);
+	}
 	g_client.world = *world;
 	g_client.state = UiState.CONNECTED;
 	g_state_mutex.unlock();
@@ -472,7 +481,7 @@ fn gpui::Element render()
 	Clock now = clock::now();
 	Position camera = g_prediction.position;
 	Position[shared::MAX_CLIENTS] positions;
-	for (int i = 0; i < world.count; i++) positions[i] = g_remote_motion.sample(&world.boxes[i], now);
+	for (int i = 0; i < world.count; i++) positions[i] = g_display[i];
 	char[256] error_buffer;
 	int error_length = g_client.error_length;
 	if (error_length > 0) mem::copy(&error_buffer, &g_client.error, error_length);
@@ -516,6 +525,11 @@ fn int main(String[] args)
 	int positional    = 0;
 	for (int i = 1; i < (int)args.len; i++)
 	{
+		if (args[i] == "--mode" && i + 1 < (int)args.len)
+		{
+			if (!game::parse_mode(args[++i], &g_mode)) io::eprintfn("Unknown mode %s; using server.", args[i]);
+			continue;
+		}
 		if (args[i] == "--connect")
 		{
 			auto_connect = true;

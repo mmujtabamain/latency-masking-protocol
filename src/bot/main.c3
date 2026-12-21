@@ -2,15 +2,18 @@ module bot;
 
 import enet;
 import game;
+import lmp;
 import shared;
+import std::core::mem;
 import std::io;
 import std::math;
-import std::thread;
 import std::time;
 import std::time::clock;
 
-// Headless scripted client. It runs the same transport, prediction and remote display model as
-// the GUI client, plays a seeded motion script and writes a JSON-lines trace for the evaluation.
+// Headless scripted client. It runs the same session, prediction and remote display model as the
+// GUI client, plays a seeded motion script in a chosen delivery mode and writes a JSON-lines
+// trace for the evaluation. Render submission (the display proxy below) stands in for frame
+// presentation, which a headless process does not have.
 struct Options
 {
 	String host;
@@ -20,19 +23,26 @@ struct Options
 	ScriptKind script;
 	String trace;
 	int send_delay_ms;
-	String mode;
+	Mode mode;
+	double list_rate;
+	bool trace_previews;
+	int outgoing_cap;
+	int incoming_cap;
+	bool spatial;
 }
 
 fn void usage()
 {
 	io::eprintn("Usage: bot [--host <address>] [--port <port>] [--seed <n>] [--duration <seconds>]");
-	io::eprintn("           [--script onsets|continuous|idle] [--trace <file>] [--send-delay <ms>] [--mode server]");
+	io::eprintn("           [--script onsets|continuous|idle] [--trace <file>] [--send-delay <ms>]");
+	io::eprintn("           [--mode server|relay|mesh|random|adaptive] [--list-rate <per second>]");
+	io::eprintn("           [--trace-previews 1] [--caps <outgoing> <incoming>] [--spatial 1]");
 }
 
 fn bool parse(String[] args, Options* options)
 {
 	*options = { .host = shared::DEFAULT_HOST, .port = shared::DEFAULT_PORT, .seed = 1, .duration = 10,
-		.script = ScriptKind.ONSETS, .mode = "server" };
+		.script = ScriptKind.ONSETS, .mode = Mode.SERVER };
 	for (int i = 1; i < (int)args.len; i++)
 	{
 		String arg = args[i];
@@ -51,8 +61,15 @@ fn bool parse(String[] args, Options* options)
 				options.send_delay_ms = value.to_int() ?? -1;
 				if (options.send_delay_ms < 0 || options.send_delay_ms > shared::MAX_DELAY_MS) return false;
 			case "--mode":
-				if (value != "server") return false;
-				options.mode = value;
+				if (!game::parse_mode(value, &options.mode)) return false;
+			case "--list-rate": options.list_rate = value.to_double() ?? 0;
+			case "--trace-previews": options.trace_previews = value == "1";
+			case "--spatial": options.spatial = value == "1";
+			case "--caps":
+				if (i + 1 >= (int)args.len) return false;
+				options.outgoing_cap = value.to_int() ?? -1;
+				options.incoming_cap = args[++i].to_int() ?? -1;
+				if (options.outgoing_cap < 1 || options.incoming_cap < 1) return false;
 			case "--script":
 				switch (value)
 				{
@@ -68,8 +85,7 @@ fn bool parse(String[] args, Options* options)
 	return options.duration > 0;
 }
 
-// Display proxy for one remote player: what a renderer would draw now, and whether that
-// drawing just started moving after a rest. Render submission is a proxy for presentation.
+// Display proxy for one remote player: whether the drawn position just started moving after a rest.
 struct Watched
 {
 	int id;
@@ -81,29 +97,122 @@ struct Watched
 const long REST_US = 200_000;
 const long FRAME_US = 4_000;
 
+struct Bot
+{
+	Options* options;
+	Session session;
+	shared::Trace trace;
+	RemoteView remote;
+	SnapshotHistory history;
+	// The generic list (LIST_STREAM) as this subscriber sees it.
+	long list_count;
+	ulong list_hash;
+	long list_previews;
+	long list_published;
+}
+
+fn void on_event(void* context, lmp::Event* e)
+{
+	Bot* bot = (Bot*)context;
+	long now = shared::now_us();
+	if (e.stream == shared::MOVEMENT_STREAM)
+	{
+		if (e.type == EventType.PREVIEW)
+		{
+			bot.remote.on_preview(bot.session.core, e.id.session, now);
+			if (bot.options.trace_previews)
+			{
+				bot.trace.event(now, "pv", "\"id\":%d,\"seq\":%d", bot.session.core.player_of(e.id.session), e.id.sequence);
+			}
+		}
+		return;
+	}
+	if (e.stream != shared::LIST_STREAM) return;
+	switch (e.type)
+	{
+		case EventType.PREVIEW:
+			bot.list_previews++;
+		case EventType.DELIVER:
+			bot.list_count++;
+			bot.list_hash = mix(bot.list_hash, e.payload);
+		default:
+	}
+}
+
+// Baselines carry the committed count; the running hash covers entries delivered after it.
+fn void on_install(void* context, ulong stream, ulong revision, char[] state)
+{
+	Bot* bot = (Bot*)context;
+	if (stream != shared::LIST_STREAM || state.len < 4) return;
+	bot.list_count = (long)state[0] << 24 | (long)state[1] << 16 | (long)state[2] << 8 | (long)state[3];
+	// The baseline carries the retained tail of entries in order; the hash restarts from it.
+	bot.list_hash = 0;
+	usz at = 4;
+	while (at < state.len)
+	{
+		usz length = state[at++];
+		if (at + length > state.len) break;
+		bot.list_hash = mix(bot.list_hash, state[at:length]);
+		at += length;
+	}
+	bot.trace.event(shared::now_us(), "baseline", "\"stream\":%d,\"revision\":%d,\"count\":%d", stream, revision, bot.list_count);
+}
+
+fn ulong mix(ulong hash, char[] bytes)
+{
+	ulong h = hash ^ 0x9E3779B97F4A7C15;
+	foreach (b : bytes) h = (h ^ b) * 0x100000001B3;
+	return h ^ ((ulong)bytes.len * 0x2545F4914F6CDD1D);
+}
+
+fn lmp::Config session_config(Options* options)
+{
+	lmp::Config config = lmp::default_config();
+	if (options.outgoing_cap)
+	{
+		config.outgoing_cap = options.outgoing_cap;
+		config.incoming_cap = options.incoming_cap;
+		config.physical_cap = options.outgoing_cap + options.incoming_cap;
+		int larger = options.outgoing_cap > options.incoming_cap ? options.outgoing_cap : options.incoming_cap;
+		config.candidate_cap = 2 * larger;
+	}
+	if (options.mode == Mode.MESH)
+	{
+		// Full mesh: experimental budgets of n - 1 in every direction.
+		config.outgoing_cap = shared::MAX_CLIENTS - 1;
+		config.incoming_cap = shared::MAX_CLIENTS - 1;
+		config.physical_cap = shared::MAX_CLIENTS - 1;
+		config.candidate_cap = shared::MAX_CLIENTS - 1;
+	}
+	// The movement demo allows for intentionally injected delays of up to four seconds combined.
+	config.expiry_initial = 4 * lmp::SEC + 500 * lmp::MS;
+	return config;
+}
+
 fn int run(Options* options)
 {
-	shared::Trace trace;
-	if (!trace.start(options.trace, "bot"))
+	Bot* bot = mem::new(Bot);
+	defer mem::free(bot);
+	bot.options = options;
+	if (!bot.trace.start(options.trace, "bot"))
 	{
 		io::eprintfn("Could not open trace %s", options.trace);
 		return 1;
 	}
-	defer trace.stop();
+	defer bot.trace.stop();
 
-	Connection connection;
-	if (!connection.open(options.host, options.port))
+	Session* session = &bot.session;
+	if (!session.open(options.host, options.port, options.mode, session_config(options),
+		{ .context = bot, .on_event = &on_event, .install = &on_install }))
 	{
 		io::eprintn("Could not connect to the server.");
 		return 1;
 	}
-	defer connection.close();
+	defer session.close();
 
 	Prediction prediction;
-	SnapshotHistory remote;
 	Script script;
 	script.init(options.script, options.seed);
-	WorldState world;
 	Watched[shared::MAX_CLIENTS] watched;
 	int watched_count;
 	long tick_index;
@@ -111,52 +220,52 @@ fn int run(Options* options)
 	Clock stop_at;
 	long next_frame;
 	long pending_onset;
-	long last_snapshot_tick;
-	trace.event(shared::now_us(), "start", "\"mode\":\"%s\",\"seed\":%d,\"send_delay_ms\":%d",
-		options.mode, options.seed, options.send_delay_ms);
+	long next_list;
+	game::Rng list_rng = { options.seed * 77 + 5 };
+	WorldState world;
+	bot.trace.event(shared::now_us(), "start", "\"mode\":\"%s\",\"seed\":%d,\"send_delay_ms\":%d",
+		options.mode.name(), options.seed, options.send_delay_ms);
 
 	while (true)
 	{
 		Clock now = clock::now();
 		if (stop_at && now >= stop_at) break;
-		// Drain every waiting event before sampling, so input never waits behind a backlog.
-		for (int drained = 0; drained < 64; drained++)
+		PollResult result = session.poll(1);
+		if (result == PollResult.FAILED)
 		{
-			WorldState next;
-			ReceiveStatus status = connection.receive(&next, drained ? 0 : 1);
-			if (status == ReceiveStatus.FAILED)
-			{
-				trace.event(shared::now_us(), "lost");
-				io::eprintn(connection.id ? "Connection to the server was lost." : "Could not join the server.");
-				return 1;
-			}
-			if (status != ReceiveStatus.SNAPSHOT) break;
+			bot.trace.event(shared::now_us(), "lost");
+			io::eprintn(session.id ? "Connection to the server was lost." : "Could not join the server.");
+			return 1;
+		}
+		if (result == PollResult.SNAPSHOT)
+		{
 			long at = shared::now_us();
 			Clock received = clock::now();
-			BoxState* self = game::local_box(&next);
-			if (!connection.tick || !stop_at)
+			WorldState next = session.world;
+			if (!stop_at)
 			{
-				if (!stop_at)
-				{
-					stop_at = received + time::ms((long)(options.duration * 1000));
-					next_tick = received;
-					trace.event(at, "join", "\"id\":%d", next.self_id);
-				}
+				stop_at = received + time::ms((long)(options.duration * 1000));
+				next_tick = received;
+				next_list = at;
+				bot.trace.event(at, "join", "\"id\":%d", next.self_id);
+				if (options.list_rate > 0) session.core.subscribe(shared::LIST_GROUP, lmp::ROLE_PUBLISH);
 			}
-			prediction.reconcile({ self.x, self.y }, connection.applied);
-			remote.record(&next, received);
+			BoxState* self = game::local_box(&next);
+			prediction.reconcile({ self.x, self.y }, session.applied);
+			bot.history.record(&next, received);
+			bot.remote.on_snapshot(&next, session.movement(), session.core, at);
 			@pool()
 			{
-				trace.event(at, "snap", "\"tick\":%d,\"ack\":%d,\"moved\":[%s]", next.tick, connection.applied,
-					moved_list(&world, &next));
+				bot.trace.event(at, "snap", "\"tick\":%d,\"ack\":%d,\"moved\":[%s]%s", next.tick, session.applied,
+					moved_list(&world, &next), options.trace_previews ? coverage_list(&next) : "");
 			};
 			world = next;
-			last_snapshot_tick = next.tick;
 		}
 		if (!stop_at) continue;
 
 		now = clock::now();
 		if (now - next_tick > 4 * shared::TICK) next_tick = now;
+		bool sampled;
 		while (now >= next_tick)
 		{
 			bool onset;
@@ -167,32 +276,55 @@ fn int run(Options* options)
 				io::eprintn("Input history exhausted.");
 				return 1;
 			}
+			sampled = true;
 			if (onset)
 			{
 				pending_onset = prediction.sequence;
-				trace.event(shared::clock_us(next_tick), "gen", "\"seq\":%d,\"dir\":%d", prediction.sequence,
-					game::direction_code(direction));
+				bot.trace.event(shared::clock_us(next_tick), "gen", "\"seq\":%d,\"dir\":%d", prediction.sequence,
+					shared::direction_code(direction));
 			}
 			next_tick = next_tick + shared::TICK;
 		}
+		// Upstream first: every sampled command entered the scheduled upstream queue (the
+		// prediction history, held there by any injected sending delay) before it is previewed.
 		MoveInput[shared::INPUT_HISTORY] inputs;
 		long newest;
-		int count = prediction.batch(connection.sent, now, inputs[..], &newest);
+		int count = prediction.batch(session.sent, now, inputs[..], &newest);
 		if (count)
 		{
-			if (!connection.send(newest, inputs[:count]))
+			if (!session.send_inputs(newest, inputs[:count]))
 			{
 				io::eprintn("Could not send input.");
 				return 1;
 			}
 			if (pending_onset && newest >= pending_onset)
 			{
-				trace.event(shared::now_us(), "dispatch", "\"seq\":%d", pending_onset);
+				bot.trace.event(shared::now_us(), "dispatch", "\"seq\":%d", pending_onset);
+				if (!session.mode.peers()) pending_onset = 0;
+			}
+		}
+		if (sampled && session.mode.peers())
+		{
+			// Peer histories are built from newly sampled commands, independent of the upstream cursor.
+			int n = prediction.recent(inputs[..], &newest);
+			int routes = session.preview_inputs(newest, inputs[:n]);
+			if (pending_onset && newest >= pending_onset)
+			{
+				if (routes) bot.trace.event(shared::now_us(), "preview_sent", "\"seq\":%d,\"routes\":%d", pending_onset, routes);
 				pending_onset = 0;
 			}
 		}
 
 		long at = shared::now_us();
+		if (options.list_rate > 0 && at >= next_list)
+		{
+			next_list = at + (long)(1_000_000 / options.list_rate);
+			char[12] entry;
+			int length = list_rng.range(0, 12);
+			for (int i = 0; i < length; i++) entry[i] = (char)list_rng.range(0, 255);
+			OpId id;
+			if (session.core.publish(shared::LIST_STREAM, entry[:length], &id) == Status.OK) bot.list_published++;
+		}
 		if (at >= next_frame)
 		{
 			next_frame = at + FRAME_US;
@@ -200,7 +332,7 @@ fn int run(Options* options)
 			{
 				BoxState* box = &world.boxes[i];
 				if (box.id == world.self_id) continue;
-				Position shown = remote.sample(box, now);
+				Position shown = bot.remote.display(box, &bot.history, session.movement(), now, at);
 				Watched* seen = find(watched[:watched_count], box.id);
 				if (!seen)
 				{
@@ -214,17 +346,40 @@ fn int run(Options* options)
 					if (!seen.resting && at - seen.still_since >= REST_US) seen.resting = true;
 					continue;
 				}
-				if (seen.resting) trace.event(at, "vis", "\"id\":%d,\"x\":%.2f,\"y\":%.2f", box.id, shown.x, shown.y);
+				if (seen.resting) bot.trace.event(at, "vis", "\"id\":%d,\"x\":%.2f,\"y\":%.2f", box.id, shown.x, shown.y);
 				seen.resting = false;
 				seen.shown = shown;
 				seen.still_since = at;
 			}
 		}
 	}
-	BoxState* self = game::local_box(&world);
-	trace.event(shared::now_us(), "end", "\"id\":%d,\"tick\":%d,\"x\":%.2f,\"y\":%.2f,\"seq\":%d,\"ack\":%d",
-		world.self_id, last_snapshot_tick, self ? self.x : 0, self ? self.y : 0, prediction.sequence, connection.applied);
-	io::printfn("bot %d finished: %d inputs, %d acknowledged", world.self_id, prediction.sequence, connection.applied);
+	// Let in-flight decisions settle before reporting the final state.
+	Clock drain_until = clock::now() + time::ms(800);
+	while (clock::now() < drain_until) (void)session.poll(1);
+	long final_at = shared::now_us();
+	@pool()
+	{
+		DString shown = dstring::temp();
+		foreach (&box : session.world.boxes[:session.world.count])
+		{
+			if (box.id == session.world.self_id) continue;
+			Position p = bot.remote.display(box, &bot.history, session.movement(), clock::now(), final_at);
+			if (shown.len()) shown.append(",");
+			shown.appendf("[%d,%.2f,%.2f,%.2f,%.2f]", box.id, p.x, p.y, box.x, box.y);
+		}
+		bot.trace.event(final_at, "final", "\"remote\":[%s]", shown.str_view());
+	};
+	BoxState* self = game::local_box(&session.world);
+	lmp::ClientMetrics* cm = &session.core.metrics;
+	RemoteMetrics* rm = &bot.remote.metrics;
+	bot.trace.event(shared::now_us(), "end",
+		"\"id\":%d,\"x\":%.2f,\"y\":%.2f,\"seq\":%d,\"ack\":%d,\"previews_sent\":%d,\"previews_dropped\":%d,\"relayed\":%d,\"unauthorized\":%d,\"corrections\":%d,\"correction_distance\":%.2f,\"snaps\":%d,\"fallbacks\":%d,\"list_count\":%d,\"list_hash\":\"%x\",\"list_published\":%d,\"list_previews\":%d,\"upstream_events\":%d,\"peer_events\":%d,\"peer_bounded\":%d",
+		session.world.self_id, self ? self.x : 0, self ? self.y : 0, prediction.sequence, session.applied,
+		cm.previews_sent, cm.previews_dropped, cm.relayed_received, cm.unauthorized_previews, rm.corrections,
+		rm.correction_distance, rm.snaps, rm.fallbacks, bot.list_count, bot.list_hash, bot.list_published,
+		bot.list_previews, session.metrics.upstream_events, session.metrics.peer_events, session.metrics.peer_bounded);
+	io::printfn("bot %d (%s) finished: %d inputs, %d acknowledged", session.world.self_id, options.mode.name(),
+		prediction.sequence, session.applied);
 	return 0;
 }
 
@@ -245,6 +400,19 @@ fn String moved_list(WorldState* before, WorldState* after)
 		if (out.len()) out.append(",");
 		out.appendf("[%d,%.2f,%.2f]", box.id, box.x, box.y);
 	}
+	return out.str_view();
+}
+
+fn String coverage_list(WorldState* world)
+{
+	DString out = dstring::temp();
+	out.append(",\"cov\":[");
+	foreach (i, &box : world.boxes[:world.count])
+	{
+		if (i) out.append(",");
+		out.appendf("[%d,%d]", box.id, box.coverage);
+	}
+	out.append("]");
 	return out.str_view();
 }
 

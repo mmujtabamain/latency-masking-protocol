@@ -81,6 +81,15 @@ struct PeerLink
 	bool ready;   // Peer hello validated in both directions
 }
 
+// Application identities bound to session incarnations by the server (PLAYER records).
+struct Binding
+{
+	ulong session;
+	int player;
+}
+
+const int MAX_BINDINGS = 256;
+
 struct ClientMetrics
 {
 	long published;
@@ -113,6 +122,7 @@ struct ClientCore
 	ClientMetrics metrics;
 	long next_renew;
 	long server_rtt;
+	Binding[MAX_BINDINGS] bindings;
 	Discovery discovery;
 }
 
@@ -464,9 +474,52 @@ fn void ClientCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 			}
 		case MsgType.RELAY:
 			self.on_relay(&m, now);
+		case MsgType.PLAYER:
+			self.bind_player(m.f[0], (int)m.f[1], m.f[2] != 0);
 		default:
 			self.discovery.on_upstream(self, &m, now);
 	}
+}
+
+fn void ClientCore.bind_player(&self, ulong session, int player, bool present)
+{
+	foreach (&b : self.bindings)
+	{
+		if (b.session == session || (present && b.player == player))
+		{
+			if (present)
+			{
+				*b = { session, player };
+			}
+			else
+			{
+				*b = {};
+				self.discard_publisher(session);
+			}
+			return;
+		}
+	}
+	if (!present) return;
+	foreach (&b : self.bindings)
+	{
+		if (b.session) continue;
+		*b = { session, player };
+		return;
+	}
+}
+
+fn ulong ClientCore.session_of(&self, int player)
+{
+	if (player == self.player) return self.session;
+	foreach (&b : self.bindings) if (b.session && b.player == player) return b.session;
+	return 0;
+}
+
+fn int ClientCore.player_of(&self, ulong session)
+{
+	if (session == self.session) return self.player;
+	foreach (&b : self.bindings) if (b.session == session) return b.player;
+	return 0;
 }
 
 fn void ClientCore.on_subscription(&self, Msg* m)

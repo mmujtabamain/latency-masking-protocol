@@ -227,6 +227,7 @@ fn void ServerCore.on_disconnect(&self, int conn, long now)
 {
 	int slot = self.slot_of_conn(conn);
 	if (slot < 0) return;
+	self.announce(slot, false);
 	self.revoke_session(slot, 1);
 	self.index.remove_session(slot);
 	for (int i = 0; i < self.stream_count; i++)
@@ -241,6 +242,24 @@ fn void ServerCore.on_disconnect(&self, int conn, long now)
 		}
 	}
 	self.sessions[slot] = {};
+}
+
+// Binds the application's player ID to the session incarnation for every client, so previews
+// (keyed by session) and snapshots (keyed by player) refer to the same participant.
+fn void ServerCore.announce(&self, int slot, bool present)
+{
+	SessionRec* s = &self.sessions[slot];
+	Msg m = msg(MsgType.PLAYER, s.id, (ulong)s.player, present ? 1 : 0);
+	for (int i = 0; i < MAX_SESSIONS; i++)
+	{
+		if (!self.sessions[i].used || i == slot) continue;
+		self.send(i, &m);
+		if (present)
+		{
+			Msg other = msg(MsgType.PLAYER, self.sessions[i].id, (ulong)self.sessions[i].player, 1);
+			self.send(slot, &other);
+		}
+	}
 }
 
 fn void ServerCore.send(&self, int slot, Msg* m)

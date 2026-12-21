@@ -1,34 +1,159 @@
 module server;
 
 import enet;
+import lmp;
 import shared;
 import std::core::mem;
 import std::io;
 import std::time;
 import std::time::clock;
 
+lmp::ServerCore* g_core;
+bool g_relay_enabled = true;
+long g_last_timing;
+long g_last_service;
+
+// The generic ordered list (LIST_STREAM): accepts every entry and keeps the most recent ones as
+// its baseline. It exercises SPECULATIVE delivery end to end over ENet.
+const int LIST_KEEP = 256;
+char[24][LIST_KEEP] g_list;
+int[LIST_KEEP] g_list_length;
+int g_list_count;
+
+fn Decision list_decide(void* context, ulong stream, OpId id, char[] payload, char[] scratch)
+{
+	if (payload.len > 24) return { .outcome = Outcome.REJECTED, .reason = lmp::REJECT_TOO_LARGE };
+	int index = g_list_count % LIST_KEEP;
+	if (payload.len) g_list[index][:payload.len] = payload[..];
+	g_list_length[index] = (int)payload.len;
+	g_list_count++;
+	return { .outcome = Outcome.ACCEPTED };
+}
+
+// Baseline: total committed count u32, then the retained tail as (length u8, bytes).
+fn int list_baseline(void* context, ulong stream, char[] out)
+{
+	int first = g_list_count > LIST_KEEP ? g_list_count - LIST_KEEP : 0;
+	int at = 4;
+	out[0] = (char)(g_list_count >> 24);
+	out[1] = (char)(g_list_count >> 16);
+	out[2] = (char)(g_list_count >> 8);
+	out[3] = (char)g_list_count;
+	for (int i = first; i < g_list_count; i++)
+	{
+		int index = i % LIST_KEEP;
+		int length = g_list_length[index];
+		if ((usz)(at + 1 + length) > out.len) break;
+		out[at++] = (char)length;
+		if (length) out[at:length] = g_list[index][:length];
+		at += length;
+	}
+	return at;
+}
+
+fn bool start_protocol(ulong run)
+{
+	g_core = mem::new(lmp::ServerCore);
+	g_core.init(lmp::default_config(), run, { .decide = &list_decide, .baseline = &list_baseline });
+	ulong[1 + shared::CELLS] movement_groups;
+	movement_groups[0] = shared::GLOBAL_GROUP;
+	for (int i = 0; i < shared::CELLS; i++) movement_groups[i + 1] = shared::CELL_GROUP_BASE + (ulong)i;
+	ulong[1] list_groups = { shared::LIST_GROUP };
+	return g_core.register_stream(shared::MOVEMENT_STREAM, Policy.COVERED, movement_groups[..], 16) &&
+		g_core.register_stream(shared::LIST_STREAM, Policy.SPECULATIVE, list_groups[..], 24);
+}
+
+fn void stop_protocol()
+{
+	if (!g_core) return;
+	g_core.free();
+	mem::free(g_core);
+	g_core = null;
+}
+
+fn void drop_player(enet::Host* host, int slot, long now)
+{
+	Player* player = &g_players[slot];
+	if (player.box.id) g_trace.event(now, "leave", "\"id\":%d", player.box.id);
+	g_core.on_disconnect(slot, now);
+	*player = {};
+}
+
 fn void handle_event(enet::Host* host, int kind, enet::Event* event, Clock now)
 {
+	long now_us = shared::clock_us(now);
 	Player* player = &g_players[event.slot];
 	switch (kind)
 	{
 		case enet::CONNECT:
-			if (event.data == shared::PROTOCOL_VERSION)
+			if (event.data != shared::PROTOCOL_VERSION)
 			{
-				join_player(event.slot, now);
+				// Unsupported versions (and peer-link connect data) are refused cleanly.
+				host.drop(event.slot);
+				*player = {};
 				return;
 			}
+			join_player(event.slot, now);
+			uint ipv4;
+			int port;
+			(void)host.address(event.slot, &ipv4, &port);
+			player.session = g_core.on_connect(event.slot, player.box.id, ipv4, (ushort)port);
+			if (!player.session)
+			{
+				host.drop(event.slot);
+				*player = {};
+				return;
+			}
+			g_core.announce(g_core.slot_of_conn(event.slot), true);
 		case enet::RECEIVE:
-			if (player.box.id && now >= player.joined_at && event.channel == shared::INPUT_CHANNEL &&
-				player.commands.receive(event.bytes[:event.data], now + time::ms(mem::@atomic_load(g_processing_delay_ms)))) return;
+			if (!player.box.id) return;
+			char[] bytes = event.bytes[:event.data];
+			switch (event.channel)
+			{
+				case shared::INPUT_CHANNEL:
+					if (now < player.joined_at ||
+						!player.commands.receive(bytes, now + time::ms(mem::@atomic_load(g_processing_delay_ms))))
+					{
+						drop_player(host, event.slot, now_us);
+						host.drop(event.slot);
+						return;
+					}
+					if (g_relay_enabled) relay_inputs(event.slot, bytes);
+				case lmp::CHANNEL_CONTROL:
+				case lmp::CHANNEL_EVENTS:
+					g_core.on_receive(event.slot, event.channel, bytes, now_us);
+				default:
+					// Clients never send previews or snapshots upstream.
+			}
 		case enet::DISCONNECT:
-			*player = {};
-			return;
+			drop_player(host, event.slot, now_us);
 		default:
 			return;
 	}
-	host.drop(event.slot);
-	*player = {};
+}
+
+// Server-relayed preview mode: forward the batch as soon as it arrives, as direction codes.
+fn void relay_inputs(int slot, char[] bytes)
+{
+	MoveInput[shared::INPUT_HISTORY] inputs;
+	long sequence;
+	int count = shared::decode_inputs(bytes, inputs[..], &sequence);
+	if (!count) return;
+	char[shared::INPUT_HISTORY] codes;
+	for (int i = 0; i < count; i++) codes[i] = (char)shared::direction_code(inputs[i]);
+	int core_slot = g_core.slot_of_conn(slot);
+	if (core_slot >= 0) g_core.relay(core_slot, shared::MOVEMENT_STREAM, (ulong)sequence, 1, codes[:count]);
+}
+
+fn void flush_protocol(enet::Host* host)
+{
+	while (lmp::Out* out = g_core.outbox.pop())
+	{
+		if (!host.deliver(out.conn, out.channel, out.bytes[:out.length], (int)lmp::channel_delivery(out.channel).ordinal))
+		{
+			io::eprintfn("lmp: could not queue %d bytes for slot %d", out.length, out.conn);
+		}
+	}
 }
 
 fn void publish(enet::Host* host, WorldState state, Clock now)
@@ -38,11 +163,11 @@ fn void publish(enet::Host* host, WorldState state, Clock now)
 	{
 		if (!player.box.id || now < player.joined_at) continue;
 		state.self_id = player.box.id;
-		int size = shared::encode_snapshot(&state, player.commands.applied, bytes[..]);
+		int size = shared::encode_snapshot(&state, bytes[..]);
 		if (!host.send((int)slot, shared::SNAPSHOT_CHANNEL, bytes[:size], false))
 		{
+			drop_player(host, (int)slot, shared::clock_us(now));
 			host.drop((int)slot);
-			*player = {};
 		}
 	}
 	host.flush();
@@ -56,7 +181,7 @@ fn int serve(void* argument)
 	while (mem::@atomic_load(g_accepting))
 	{
 		enet::Event event;
-		int kind = host.poll(&event, 2);
+		int kind = host.poll(&event, 1);
 		if (kind < 0)
 		{
 			io::eprintn("ENet service failed.");
@@ -64,6 +189,7 @@ fn int serve(void* argument)
 		}
 		if (kind > 0) handle_event(host, kind, &event, clock::now());
 		Clock now = clock::now();
+		long now_us = shared::clock_us(now);
 		// Bound catch-up after suspension. Never advance movement from a packet callback.
 		if (now - next > 4 * shared::TICK) next = now;
 		while (now >= next)
@@ -73,6 +199,21 @@ fn int serve(void* argument)
 			if (tick % shared::SNAPSHOT_TICKS == 0) publish(host, state, next);
 			next = next + shared::TICK;
 		}
+		if (now_us - g_last_service >= 10 * lmp::MS)
+		{
+			g_last_service = now_us;
+			g_core.service(now_us);
+		}
+		if (now_us - g_last_timing >= g_core.config.reevaluate_interval)
+		{
+			g_last_timing = now_us;
+			long processing = (long)mem::@atomic_load(g_processing_delay_ms) * lmp::MS;
+			g_core.processing_delay = processing;
+			// Mean wait from receipt to simulation, plus half a snapshot interval, plus the delay.
+			g_core.server_wait = processing + (long)g_consume_wait + (long)shared::TICK * shared::SNAPSHOT_TICKS / 2000;
+			g_core.advertise_timing(shared::MOVEMENT_STREAM);
+		}
+		flush_protocol(host);
 	}
 	return 0;
 }

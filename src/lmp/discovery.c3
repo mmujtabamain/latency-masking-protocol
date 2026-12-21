@@ -58,3 +58,31 @@ fn void Discovery.on_peer(&self, ClientCore* core, int conn, Msg* m, long now)
 fn void Discovery.service(&self, ClientCore* core, long now)
 {
 }
+
+// A physical connection the adapter should open (to ipv4:port, host byte order).
+struct Dial
+{
+	ulong pair;
+	ulong partner;
+	uint ipv4;
+	ushort port;
+}
+
+fn Dial* Discovery.next_dial(&self) => null;
+
+fn void Discovery.dialed(&self, ClientCore* core, Dial* dial, int conn, long now)
+{
+}
+
+// A peer connection the adapter should close, or 0.
+fn int Discovery.next_hangup(&self) => 0;
+
+// An inbound or outbound peer connection completed; returns false to refuse it.
+fn bool Discovery.on_peer_connected(&self, ClientCore* core, int conn, uint data, uint ipv4, ushort port, long now)
+{
+	return false;
+}
+
+fn int Discovery.candidate_count(&self) => 0;
+fn long Discovery.best_rtt_ms(&self) => -1;
+fn long Discovery.mean_lead_ms(&self) => -1;

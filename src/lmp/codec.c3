@@ -52,6 +52,7 @@ enum MsgType : char
 	PROBE,
 	PROBE_REPLY,
 	REPORT,
+	PLAYER,
 }
 
 const int MAX_FIELDS = 8;
@@ -102,6 +103,7 @@ const Spec[*] SPECS = {
 	{ "qqq", CHANNEL_PREVIEW },  // PROBE: pair id, nonce, sender timestamp
 	{ "qqq", CHANNEL_PREVIEW },  // PROBE_REPLY: pair id, nonce, echoed timestamp
 	{ "qqww", CHANNEL_CONTROL }, // REPORT: grant, matched count, mean lead us, useful count
+	{ "qwb", CHANNEL_CONTROL },  // PLAYER: session, application player id, present
 };
 
 struct Msg

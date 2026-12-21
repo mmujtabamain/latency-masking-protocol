@@ -7,6 +7,7 @@ import std::core::mem;
 import std::io;
 import std::math;
 import std::thread;
+import std::time::clock;
 bool g_headless;
 bool g_accepting = true;
 String g_bind    = shared::DEFAULT_HOST;
@@ -163,6 +164,13 @@ fn int main(String[] args)
 		return 1;
 	}
 	defer host.close();
+	// Session and grant IDs are scoped to this server run.
+	if (!start_protocol((ulong)clock::now() ^ (ulong)g_port << 40))
+	{
+		io::eprintn("Could not register the LMP streams.");
+		return 1;
+	}
+	defer stop_protocol();
 	io::eprintfn("ENet listening on %s:%d", g_bind, g_port);
 	defer g_trace.stop();
 	if (g_headless)

@@ -52,6 +52,8 @@ fn ReceiveStatus Connection.receive(Connection* self, WorldState* world, uint ti
 	int kind = self.host.poll(&event, timeout);
 	if (kind < 0 || kind == enet::DISCONNECT || clock::now() > self.deadline) return ReceiveStatus.FAILED;
 	if (kind != enet::RECEIVE) return ReceiveStatus.WAITING;
+	// LMP control and preview traffic is not for the movement-only connection.
+	if (event.channel > shared::SNAPSHOT_CHANNEL) return ReceiveStatus.WAITING;
 	long ack;
 	if (event.channel != shared::SNAPSHOT_CHANNEL ||
 		!shared::decode_snapshot(event.bytes[:event.data], world, &ack) ||
