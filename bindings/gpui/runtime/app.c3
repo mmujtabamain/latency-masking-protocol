@@ -61,16 +61,20 @@ fn int dispatch_open(WindowState* window, ulong application_id)
 	String title = window.options.title;
 	if (title.len == 0) title = "GPUI";
 
+	// Bit 0 of the host's Open flags marks an explicit top-left position; bit 1 activates
+	// the window. Without the position bit the host centers the window.
+	bool positioned = window.options.has_position;
+	ushort flags = positioned ? 3 : 2;
 	abi::NativeApplicationCommand command = {
 		.window_id = window.id,
 		.command = 1,
-		.flags = 2,
+		.flags = flags,
 		.reserved = 0,
 		.title = title.ptr,
 		.title_length = (int)title.len,
 		.reserved2 = 0,
-		.left = 0,
-		.top = 0,
+		.left = positioned ? window.options.left : 0,
+		.top = positioned ? window.options.top : 0,
 		.width = window.options.width,
 		.height = window.options.height,
 	};

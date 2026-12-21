@@ -8,6 +8,10 @@ struct AppOptions
 	float width;
 	float height;
 	RenderFn render;
+	// When set, the host opens the window at (left, top) instead of centering it.
+	bool has_position;
+	float left;
+	float top;
 }
 
 fn int run(AppOptions options)
