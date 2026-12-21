@@ -82,7 +82,8 @@ fn gpui::Element render_controls(int player_count)
 			.child(gpui::input("processing-delay").width(80).value(g_processing_delay.value())
 				.on_change(&processing_delay_changed).on_submit(&submit_processing_delay))
 			.child(gpui::button("Apply").flex_none().padding_x(14).height(32).rounded(6)
-				.bg(0xE4E4E7FF).text_color(0x18181BFF).on_click(&apply_processing_delay)))
+				.bg(0xE4E4E7FF).text_color(0x18181BFF)
+				.hover_bg(0xF4F4F5FF).active_bg(0xD4D4D8FF).on_click(&apply_processing_delay)))
 		.child(status.text_size(12));
 }
 

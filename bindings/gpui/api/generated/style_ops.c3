@@ -304,6 +304,42 @@ fn Element Element.border_color(Element self, uint color)
 	return self;
 }
 
+fn Element Element.hover_bg(Element self, uint color)
+{
+	protocol::op_u32(self, abi::OP_HOVER_BACKGROUND_RGBA, color);
+	return self;
+}
+
+fn Element Element.hover_text_color(Element self, uint color)
+{
+	protocol::op_u32(self, abi::OP_HOVER_TEXT_RGBA, color);
+	return self;
+}
+
+fn Element Element.hover_border_color(Element self, uint color)
+{
+	protocol::op_u32(self, abi::OP_HOVER_BORDER_RGBA, color);
+	return self;
+}
+
+fn Element Element.active_bg(Element self, uint color)
+{
+	protocol::op_u32(self, abi::OP_ACTIVE_BACKGROUND_RGBA, color);
+	return self;
+}
+
+fn Element Element.active_text_color(Element self, uint color)
+{
+	protocol::op_u32(self, abi::OP_ACTIVE_TEXT_RGBA, color);
+	return self;
+}
+
+fn Element Element.active_border_color(Element self, uint color)
+{
+	protocol::op_u32(self, abi::OP_ACTIVE_BORDER_RGBA, color);
+	return self;
+}
+
 fn Element Element.rounded(Element self, float radius)
 {
 	protocol::op_f32(self, abi::OP_RADIUS_PX, radius);

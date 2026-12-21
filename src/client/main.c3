@@ -306,7 +306,8 @@ fn gpui::Element render_sending_delay()
 				.on_change(&sending_delay_changed).on_submit(&submit_sending_delay)
 				.on_focus_changed(&sending_delay_focus_changed))
 			.child(gpui::button("Apply").flex_none().padding_x(10).height(30).rounded(6)
-				.bg(0xE4E4E7FF).text_color(0x18181BFF).on_click(&apply_sending_delay)))
+				.bg(0xE4E4E7FF).text_color(0x18181BFF)
+				.hover_bg(0xF4F4F5FF).active_bg(0xD4D4D8FF).on_click(&apply_sending_delay)))
 		.child(status.text_size(12));
 }
 
@@ -320,7 +321,10 @@ fn void toggle_server_positions()
 fn gpui::Element render_server_positions_toggle()
 {
 	return gpui::checkbox("Show server positions", g_show_server_positions)
-		.text_size(12).text_color(0xD4D4D8FF).on_click(&toggle_server_positions);
+		.text_size(12).text_color(0xD4D4D8FF)
+		.hover_bg(0x27272AFF).hover_text_color(0xFAFAFAFF)
+		.active_bg(0x3F3F46FF).active_text_color(0xFFFFFFFF)
+		.on_click(&toggle_server_positions);
 }
 
 fn gpui::Element render_form(UiState state, String error)
@@ -341,7 +345,8 @@ fn gpui::Element render_form(UiState state, String error)
 
 	gpui::Element button = gpui::button("Connect");
 	if (state != UiState.CONNECTING) button = button.on_click(&connect_clicked);
-	button = button.padding(12).rounded(8).bg(0x3B82F6FF).text_color(0xFFFFFFFF);
+	button = button.padding(12).rounded(8).bg(0x3B82F6FF).text_color(0xFFFFFFFF)
+		.hover_bg(0x2563EBFF).active_bg(0x1D4ED8FF);
 
 	return gpui::div().size_full().flex().items_center().justify_center().bg(0x0B0B0FFF)
 		.child(gpui::div().width(380).flex().flex_col().gap(10).padding(24).rounded(14).bg(0x18181BFF).border(1)
