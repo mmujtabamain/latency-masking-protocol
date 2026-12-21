@@ -4,6 +4,10 @@ on:
   push:
   workflow_dispatch:
 
+concurrency:
+  group: run-presets-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -91,7 +95,7 @@ jobs:
       - uses: actions/cache/restore@v4
         id: native
         with:
-          key: gpui-host-${{ matrix.runner }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('native/build_host.sh', 'native/patches/**', 'tools/patch_macho.py', 'assets/fonts/**') }}
+          key: gpui-host-presets-${{ github.ref_name }}-${{ matrix.runner }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('native/build_host.sh', 'native/patches/**', 'tools/patch_macho.py', 'assets/fonts/**') }}
           path: |
             native/prebuilt/${{ matrix.platform }}/${{ matrix.library }}
             vendor/gpui-dotnet/LICENSE

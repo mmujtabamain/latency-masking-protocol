@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -354,18 +355,40 @@ def _physical_windows(pids, desktop: presets.Desktop) -> Tuple[Dict[int, presets
     raise PresetFailure(f"Unsupported platform for window checks: {sys.platform}")
 
 
-def wait_for(description: str, condition, timeout: float, process: Optional[subprocess.Popen] = None, log_path: Optional[Path] = None):
+def wait_for(
+    description: str,
+    condition,
+    timeout: float,
+    process: Optional[subprocess.Popen] = None,
+    log_path: Optional[Path] = None,
+    context=None,
+):
+    def extra_text() -> str:
+        parts = []
+        if context is not None:
+            try:
+                detail = context()
+                if detail:
+                    parts.append(str(detail))
+            except Exception as error:  # diagnostics must never mask the real failure
+                parts.append(f"could not collect wait context: {error}")
+        if log_path:
+            tail = _tail(log_path)
+            if tail:
+                parts.append(tail)
+        return ("\n" + "\n".join(parts)) if parts else ""
+
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         value = condition()
         if value:
             return value
         if process is not None and process.poll() is not None:
-            extra = f"\n{_tail(log_path)}" if log_path else ""
-            raise PresetFailure(f"Launcher exited with status {process.returncode} while waiting for {description}.{extra}")
+            raise PresetFailure(
+                f"Launcher exited with status {process.returncode} while waiting for {description}.{extra_text()}"
+            )
         time.sleep(0.15)
-    extra = f"\n{_tail(log_path)}" if log_path else ""
-    raise PresetFailure(f"Timed out waiting for {description}.{extra}")
+    raise PresetFailure(f"Timed out waiting for {description}.{extra_text()}")
 
 
 def read_state(state_path: Path) -> Optional[dict]:
@@ -540,21 +563,20 @@ def test_preset(preset: presets.Preset) -> dict:
                 pids.append(int(state["server"]["pid"]))
 
             expected_focus_pid = int(state["clients"][-1]["pid"])
-            stability = {"snapshot": None, "since": 0.0}
+            stability = {"rects": None, "since": 0.0, "focused": None}
 
             def settled_windows():
-                found = _physical_windows(set(pids), desktop)
-                rects, focused_pid = found
+                rects, focused_pid = _physical_windows(set(pids), desktop)
+                stability["focused"] = focused_pid
                 if len(rects) != len(pids):
-                    stability["snapshot"] = None
+                    stability["rects"] = None
                     return None
-                snapshot = (rects, focused_pid)
                 now = time.monotonic()
-                if stability["snapshot"] == snapshot:
-                    if now - stability["since"] >= SETTLE_SECONDS:
-                        return (snapshot, now - stability["since"])
+                if stability["rects"] == rects:
+                    if now - stability["since"] >= SETTLE_SECONDS and focused_pid == expected_focus_pid:
+                        return ((rects, focused_pid), now - stability["since"])
                 else:
-                    stability["snapshot"] = snapshot
+                    stability["rects"] = rects
                     stability["since"] = now
                 return None
 
@@ -564,6 +586,10 @@ def test_preset(preset: presets.Preset) -> dict:
                 timeout=30,
                 process=process,
                 log_path=launcher_log,
+                context=lambda: (
+                    f"last focus pid: {stability['focused']} (expected {expected_focus_pid}); "
+                    f"visible target windows: {len(stability['rects'] or {})}/{len(pids)}"
+                ),
             )
             print(
                 f"  observed after settling {settled_for:.1f}s: "
@@ -608,11 +634,27 @@ def test_preset(preset: presets.Preset) -> dict:
         except Exception:
             if process.poll() is None:
                 try:
-                    process.terminate()
-                    process.wait(timeout=10)
+                    state_dir.mkdir(parents=True, exist_ok=True)
+                    (state_dir / "stop").write_text("stop\n", encoding="utf-8")
+                    process.wait(timeout=8)
                 except Exception:
-                    process.kill()
-                    process.wait(timeout=5)
+                    try:
+                        process.terminate()
+                        process.wait(timeout=5)
+                    except Exception:
+                        process.kill()
+                        process.wait(timeout=5)
+            state = read_state(state_path)
+            if state:
+                for item in [state.get("server")] + list(state.get("clients", [])):
+                    if not item:
+                        continue
+                    pid = int(item["pid"])
+                    if _pid_alive(pid):
+                        try:
+                            os.kill(pid, signal.SIGTERM)
+                        except OSError:
+                            pass
             raise
 
 

@@ -723,21 +723,10 @@ def _x11_send_client_message(window_id: int, atom_name: str, values: List[int]) 
         library.XCloseDisplay(display)
 
 
-def _x11_request_moveresize(window_id: int, outer: Rect, scale: float) -> None:
-    # StaticGravity makes the rectangle refer to the complete frame, including
-    # window-manager decorations.
+def _x11_request_moveresize(window_id: int, values: List[int]) -> None:
+    # StaticGravity is the EWMH way to resize and position the complete frame.
     flags = _X11_STATIC_GRAVITY | (0xF << 8) | (_X11_SOURCE_APPLICATION << 12)
-    _x11_send_client_message(
-        window_id,
-        "_NET_MOVERESIZE_WINDOW",
-        [
-            flags,
-            round(outer.x * scale),
-            round(outer.y * scale),
-            round(outer.width * scale),
-            round(outer.height * scale),
-        ],
-    )
+    _x11_send_client_message(window_id, "_NET_MOVERESIZE_WINDOW", [flags, *values])
 
 
 def _x11_request_focus(window_id: int) -> None:
@@ -762,21 +751,45 @@ def _x11_place_window(
 ) -> Tuple[int, Rect]:
     window_id = _x11_find_window(pid, env, timeout=timeout)
     target = Rect(outer.x * scale, outer.y * scale, outer.width * scale, outer.height * scale)
+    # Window managers disagree on whether StaticGravity applies to the client
+    # or the frame (Openbox uses the client area). Measure the actual outer
+    # frame after each request and feed the error back into the next request.
+    request = [
+        round(target.x),
+        round(target.y),
+        round(target.width),
+        round(target.height),
+    ]
     deadline = time.monotonic() + min(timeout, 6.0)
     actual: Optional[Rect] = None
     while time.monotonic() < deadline:
-        _x11_request_moveresize(window_id, outer, scale)
-        time.sleep(0.12)
+        _x11_request_moveresize(window_id, request)
+        time.sleep(0.16)
         actual = _x11_outer_rect(window_id, env)
-        if actual is not None and _rects_close(actual, target):
+        if actual is None:
+            continue
+        error = [
+            target.x - actual.x,
+            target.y - actual.y,
+            target.width - actual.width,
+            target.height - actual.height,
+        ]
+        if all(abs(value) <= 1.5 for value in error):
             return window_id, actual
-    raise RuntimeError(
-        f"X11 window for process {pid} did not reach the requested position: "
-        f"wanted ({target.x:.0f},{target.y:.0f} {target.width:.0f}x{target.height:.0f}), "
-        f"got ({actual.x:.0f},{actual.y:.0f} {actual.width:.0f}x{actual.height:.0f})."
-        if actual is not None
-        else f"X11 window for process {pid} did not become measurable."
-    )
+        request = [
+            round(request[0] + error[0]),
+            round(request[1] + error[1]),
+            max(1, round(request[2] + error[2])),
+            max(1, round(request[3] + error[3])),
+        ]
+    if actual is not None:
+        raise RuntimeError(
+            f"X11 window for process {pid} did not reach the requested position: "
+            f"wanted ({target.x:.0f},{target.y:.0f} {target.width:.0f}x{target.height:.0f}), "
+            f"got ({actual.x:.0f},{actual.y:.0f} {actual.width:.0f}x{actual.height:.0f}) "
+            f"using request x={request[0]} y={request[1]} {request[2]}x{request[3]}."
+        )
+    raise RuntimeError(f"X11 window for process {pid} did not become measurable.")
 
 
 class _WindowsWindowOps:
