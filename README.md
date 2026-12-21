@@ -24,7 +24,16 @@ Omit `--headless` to open the server window.
 
 - `server` — authoritative ENet server. Opens a GPUI window by default and
   shows the shared world. Pass `--headless` to run without a window.
-- `client` — GPUI connect form and world view.
+- `client` — GPUI connect form and world view. `--mode server|relay|mesh|random|adaptive`
+  chooses how remote movement is previewed (see [docs/lmp.md](docs/lmp.md)).
+- `bot` — headless scripted client for trials: same network path as the client,
+  seeded movement scripts, JSON-lines traces.
+- `scale` — in-memory discovery scale harness (10 to 10,000 sessions).
+
+The Latency Masking Protocol (LMP) itself lives in `src/lmp/`: a sans-I/O core
+shared by the server, the client and the bot. [docs/lmp.md](docs/lmp.md) explains
+the protocol, the modes, the trial tools and the milestone gates;
+[docs/eval/report.md](docs/eval/report.md) is the evaluation report.
 
 ## GPUI bindings
 
@@ -109,8 +118,14 @@ Manual commands:
 ## Server options
 
 ```text
-server [--headless] [--bind <address>] [--port <port>]
+server [--headless] [--bind <address>] [--port <port>] [--window <x> <y> <w> <h>]
+       [--processing-delay <ms>] [--trace <file>] [--spatial]
+       [--impair server[:<port>][@<start ms>]=<delay ms>[/<jitter ms>[/<loss %>]]]...
 ```
+
+`--spatial` derives movement interests from 200 × 200 cells; `--impair` injects
+seeded delay, jitter and loss beneath ENet for trials; `--trace` writes a
+JSON-lines trace.
 
 Defaults are `127.0.0.1:8080`. Use `--bind 0.0.0.0` to accept connections from
 other machines. The server assigns each client an ID, spawn position, and color.
@@ -153,20 +168,25 @@ diagonals. The server allows one movement step per player per tick.
 | ENet channel | Delivery | Payload |
 | --- | --- | --- |
 | 0 | Unreliable, sequenced | Newest input sequence and up to six consecutive directions |
-| 1 | Unreliable, sequenced | Server tick, acknowledged sequence and absolute world |
+| 1 | Unreliable, sequenced | Server tick and absolute world with per-player coverage |
+| 2 | Unreliable, unsequenced | LMP previews (direct or server-relayed) and RTT probes |
+| 3 | Reliable, ordered | LMP control: membership, discovery, grants, timing, recovery |
+| 4 | Reliable, ordered | LMP generic event submissions and canonical outcomes |
 
-Connect data identifies protocol version 2. Inputs carry a 64-bit sequence
-followed by one byte per direction, oldest first. The byte is
-`(dx + 1) * 3 + dy + 1` for components in −1, 0, 1. Clients repeat recent
-unacknowledged commands. The server ignores duplicates, skips gaps beyond the
-history window and identifies the player by peer. It never accepts client
-coordinates. If input runs out, movement stops.
+Connect data identifies protocol version 3 (`0x4c4d5003`); peer-to-peer links
+use `0x4c4d5083`. Inputs carry a 64-bit sequence followed by one byte per
+direction, oldest first. The byte is `(dx + 1) * 3 + dy + 1` for components in
+−1, 0, 1. Clients repeat recent unacknowledged commands. The server ignores
+duplicates, skips gaps beyond the history window and identifies the player by
+peer. It never accepts client coordinates. If input runs out, movement stops.
 
-Snapshots contain a 32-bit recipient ID, 64-bit last consumed input sequence,
-64-bit server tick and one record per player (32-bit ID and two 16-bit
-coordinates at 1/64 world unit precision). Integers use network byte order.
-Colors derive from IDs. A 32-player snapshot is 276 bytes before transport
-headers. Losing a snapshot does not affect decoding the next one.
+Snapshots contain a 32-bit recipient ID, a 64-bit server tick and one record per
+player: 32-bit ID, two 16-bit coordinates at 1/64 world unit precision and the
+64-bit input sequence the server has consumed through (its coverage). Integers
+use network byte order. Colors derive from IDs. A 32-player snapshot is 524
+bytes before transport headers. Losing a snapshot does not affect decoding the
+next one. Channels 2 to 4 carry the LMP envelope described in
+[docs/lmp.md](docs/lmp.md).
 
 To verify a running server without opening a window, use
 `./client --probe 127.0.0.1 8080`. The probe joins, sends two moves, checks
