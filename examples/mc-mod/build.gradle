@@ -6,11 +6,29 @@ plugins {
 version = "v${project.mod_version}+mc-${project.minecraft_version}"
 group = project.maven_group
 
+// Loom still handles Mojang downloads on a normal network. A prefilled
+// artifact cache also supports networks where libraries.minecraft.net resets.
+def localLibraries = file('.gradle/demo/maven')
 repositories {
 	// Loom adds the essential Minecraft/Fabric maven repos automatically; only add
 	// repositories for the mods you depend on.
-	maven { url "https://api.modrinth.com/maven" }       // Fzzy Config
-	maven { url "https://maven.terraformersmc.com/releases/" } // Mod Menu
+	if (localLibraries.isDirectory()) {
+		removeAll { it instanceof MavenArtifactRepository && it.url?.host == 'libraries.minecraft.net' }
+		def local = maven {
+			url = localLibraries
+			metadataSources { artifact() }
+		}
+		remove(local)
+		addFirst(local)
+	}
+	maven {
+		url "https://api.modrinth.com/maven"
+		content { includeGroup("maven.modrinth") } // Fzzy Config
+	}
+	maven {
+		url "https://maven.terraformersmc.com/releases/"
+		content { includeGroup("com.terraformersmc") } // Mod Menu
+	}
 }
 
 loom {
@@ -22,14 +40,16 @@ loom {
 		clientAlice {
 			client()
 			name "Client Alice"
+			if (project.hasProperty("tileDemo")) vmArg "-Dlmp.demo.side=0"
 			runDir "run/alice"
-			programArgs "--username", "Alice", "--quickPlayMultiplayer", "localhost:25565"
+			programArgs "--username", "Alice", "--quickPlayMultiplayer", "127.0.0.1:25565"
 		}
 		clientBob {
 			client()
 			name "Client Bob"
+			if (project.hasProperty("tileDemo")) vmArg "-Dlmp.demo.side=1"
 			runDir "run/bob"
-			programArgs "--username", "Bob", "--quickPlayMultiplayer", "localhost:25565"
+			programArgs "--username", "Bob", "--quickPlayMultiplayer", "127.0.0.1:25565"
 		}
 		server {
 			runDir "run/server"
