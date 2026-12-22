@@ -1,6 +1,7 @@
 package com.mmujtabamain.lmpnetplay.server;
 
 import com.mmujtabamain.lmpnetplay.LmpNetplay;
+import com.mmujtabamain.lmpnetplay.Trace;
 import com.mmujtabamain.lmpnetplay.config.ServerConfig;
 import com.mmujtabamain.lmpnetplay.mixin.ConnectionAccessor;
 import com.mmujtabamain.lmpnetplay.mixin.ServerCommonPacketListenerImplAccessor;
@@ -8,6 +9,7 @@ import com.mmujtabamain.lmpnetplay.net.DelayHandler;
 import io.netty.channel.Channel;
 import me.fzzyhmstrs.fzzy_config.api.ConfigApiJava;
 import com.mmujtabamain.lmpnetplay.lmp.Lmp;
+import com.mmujtabamain.lmpnetplay.lmp.CoverageGate;
 import com.mmujtabamain.lmpnetplay.lmp.LmpConfig;
 import com.mmujtabamain.lmpnetplay.lmp.LmpServer;
 import com.mmujtabamain.lmpnetplay.net.ActionSequencePayload;
@@ -28,8 +30,8 @@ import net.minecraft.server.level.ServerPlayer;
 
 /**
  * Server adapter: Minecraft's entity tracking decides interest (a player who starts tracking
- * another subscribes to their actions), LMP records ride {@link LmpPayload}, and after each tick
- * the server tells subscribers which action sequence its vanilla updates now cover.
+ * another subscribes to their actions), LMP records ride {@link LmpPayload}, and after a tick that
+ * broadcast a player the server tells subscribers which of their sequences that state covers.
  */
 public final class ServerSide {
 	/** The server settings (Fzzy Config), registered by {@link LmpNetplay}. */
@@ -42,8 +44,7 @@ public final class ServerSide {
 	/** Tracking pairs (publisher entity id, viewer entity id) seen from Minecraft, applied once both said HELLO. */
 	private static final Set<Long> tracking = new HashSet<>();
 	private static final Set<Integer> ready = new HashSet<>();
-	private static final Map<Integer, Long> received = new HashMap<>();
-	private static final Map<Integer, Long> covered = new HashMap<>();
+	private static final CoverageGate coverage = new CoverageGate();
 	private static long nextLog;
 
 	private ServerSide() {}
@@ -70,6 +71,7 @@ public final class ServerSide {
 			players.clear();
 			tracking.clear();
 			ready.clear();
+			coverage.clear();
 		});
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, s) -> {
 			ServerPlayer p = handler.getPlayer();
@@ -89,8 +91,7 @@ public final class ServerSide {
 			int id = handler.getPlayer().getId();
 			players.remove(id);
 			ready.remove(id);
-			received.remove(id);
-			covered.remove(id);
+			coverage.remove(id);
 			tracking.removeIf(k -> (int) (k >> 32) == id || (int) (long) k == id);
 			if (core != null) core.disconnect(id);
 		});
@@ -121,20 +122,19 @@ public final class ServerSide {
 		ServerPlayNetworking.registerGlobalReceiver(ActionSequencePayload.TYPE, (payload, context) -> {
 			// Handled on the server thread in order with the vanilla movement packet before it.
 			int id = context.player().getId();
-			received.merge(id, payload.sequence(), Math::max);
+			coverage.received(id, payload.sequence());
+			Trace.log("server-handle", "state", id, payload.sequence());
 			if (core != null) core.relay(id, payload.sequence(), payload.action());
 		});
 		ServerTickEvents.END_SERVER_TICK.register(s -> {
 			if (core == null) return;
 			long now = now();
 			applySettings();
-			// Vanilla broadcast this tick's player positions during the tick: cover what it saw.
-			for (Map.Entry<Integer, Long> e : received.entrySet()) {
-				Long before = covered.get(e.getKey());
-				if (before != null && before >= e.getValue()) continue;
-				covered.put(e.getKey(), e.getValue());
-				core.coverage(e.getKey(), e.getValue());
-			}
+			// Only players whose state vanilla evaluated for its viewers this tick: cover what that saw.
+			coverage.drain((id, sequence) -> {
+				core.coverage(id, sequence);
+				Trace.log("server-coverage", "state", id, sequence);
+			});
 			core.service(now);
 			if (now >= nextLog) {
 				nextLog = now + 10 * Lmp.SEC;
@@ -144,6 +144,12 @@ public final class ServerSide {
 				}
 			}
 		});
+	}
+
+	/** Vanilla is sending this player's state to its viewers now (ServerEntityMixin). */
+	public static void broadcast(ServerPlayer player) {
+		coverage.broadcast(player.getId());
+		Trace.log("server-broadcast", "state", player.getId(), 0);
 	}
 
 	/**

@@ -62,6 +62,9 @@ public final class LmpBot {
 	long seq;
 	/** Vanilla entity updates received per entity id, and when the last one arrived. */
 	final Map<Integer, Integer> vanillaUpdates = new HashMap<>();
+	/** Coverage records received, and those with no vanilla position since the one before (spec 7.2). */
+	int coverages, earlyCoverages;
+	private boolean movedSinceCoverage;
 	long serverRtt = 2_000;
 
 	private final Map<String, Integer> loginOut = ids(LoginProtocols.SERVERBOUND_TEMPLATE.details());
@@ -311,11 +314,22 @@ public final class LmpBot {
 				String identifier = in.readUtf();
 				if (!"lmp-netplay:lmp".equals(identifier)) return;
 				LmpPayload payload = LmpPayload.CODEC.decode(in);
-				tasks.add(() -> lmp.receiveUpstream(payload.channel(), payload.record(), now()));
+				tasks.add(() -> {
+					long before = lmp.metrics.coverageReceived;
+					lmp.receiveUpstream(payload.channel(), payload.record(), now());
+					if (lmp.metrics.coverageReceived == before) return;
+					coverages++;
+					if (!movedSinceCoverage) earlyCoverages++;
+					movedSinceCoverage = false;
+				});
 			}
 			case "move_entity_pos", "move_entity_pos_rot", "entity_position_sync" -> {
 				int entity = in.readVarInt();
-				tasks.add(() -> vanillaUpdates.merge(entity, 1, Integer::sum));
+				tasks.add(() -> {
+					vanillaUpdates.merge(entity, 1, Integer::sum);
+					Long session = lmp.sessionOf(entity);
+					if (session != null) movedSinceCoverage = true;
+				});
 			}
 			default -> {
 			}

@@ -46,6 +46,9 @@ public final class LmpBotCheck {
 		failures += check(alice.lmp.metrics.unauthorized == 0 && bob.lmp.metrics.unauthorized == 0, "no unauthorized previews");
 		int vanilla = alice.vanillaUpdates.values().stream().mapToInt(Integer::intValue).sum();
 		failures += check(vanilla > 0, "vanilla entity updates still arrive alongside (" + vanilla + ")");
+		// Both keep moving, so each confirmation must come with a new vanilla position (a few at the start may not).
+		int early = alice.earlyCoverages + bob.earlyCoverages, coverages = alice.coverages + bob.coverages;
+		failures += check(early * 20 <= coverages, "coverage follows the vanilla position it confirms (" + early + " early of " + coverages + ")");
 		// Phase 1b: Alice switches to relay mode live (the protocol's relay-only mode): her
 		// routes go, the server relays Bob's actions to her instead; then back to adaptive.
 		alice.lmp.setMode(Lmp.MODE_RELAY, alice.peerPort);

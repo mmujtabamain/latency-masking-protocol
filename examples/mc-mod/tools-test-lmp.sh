@@ -21,7 +21,8 @@ done
 javac -d "$out" -cp "$cache/junit.jar:$cache/gson.jar$libs" \
     src/main/java/com/mmujtabamain/lmpnetplay/lmp/*.java src/test/java/com/mmujtabamain/lmpnetplay/lmp/*.java \
     src/main/java/com/mmujtabamain/lmpnetplay/config/Settings.java src/test/java/com/mmujtabamain/lmpnetplay/config/*.java \
+    src/main/java/com/mmujtabamain/lmpnetplay/action/*.java src/test/java/com/mmujtabamain/lmpnetplay/action/*.java \
     src/main/java/com/mmujtabamain/lmpnetplay/net/DelayHandler.java src/test/java/com/mmujtabamain/lmpnetplay/net/*.java
 java -jar "$cache/junit.jar" execute -cp "$out:$cache/gson.jar$libs" \
     --select-package com.mmujtabamain.lmpnetplay.lmp --select-package com.mmujtabamain.lmpnetplay.config \
-    --select-package com.mmujtabamain.lmpnetplay.net --disable-banner --details=tree "$@"
+    --select-package com.mmujtabamain.lmpnetplay.net --select-package com.mmujtabamain.lmpnetplay.action --disable-banner --details=tree "$@"
