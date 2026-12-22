@@ -357,10 +357,16 @@ public final class LmpClient {
 					grants.put(g.id, g);
 				}
 			}
-			case COVERAGE -> coverage(m.f[1], m.f[2], now);
+			case COVERAGE -> {
+				if (m.f[0] == LmpServer.OPERATION_STREAM) {
+					if (operations != null && m.f[1] != session) operations.completed(m.f[1], m.f[2]);
+				} else {
+					coverage(m.f[1], m.f[2], now);
+				}
+			}
 			case RELAY -> relayed(m, now);
-			case CANONICAL -> decided(m.f[2], m.f[3], m.f[4], true);
-			case REJECT -> decided(m.f[0], m.f[1], m.f[2], false);
+			case CANONICAL -> decided(m.f[2], m.f[3], m.f[4], true, now);
+			case REJECT -> decided(m.f[0], m.f[1], m.f[2], false, now);
 			default -> metrics.peerInvalid++;
 		}
 	}
@@ -483,9 +489,9 @@ public final class LmpClient {
 		return seq;
 	}
 
-	private void decided(long publisher, long stream, long seq, boolean accept) {
+	private void decided(long publisher, long stream, long seq, boolean accept, long now) {
 		if (stream != LmpServer.OPERATION_STREAM || publisher == session || operations == null) return;
-		operations.decided(publisher, seq, accept);
+		operations.decided(publisher, seq, accept, now);
 	}
 
 	private boolean operation(Msg m, long publisher, long stream, long seq, long now) {

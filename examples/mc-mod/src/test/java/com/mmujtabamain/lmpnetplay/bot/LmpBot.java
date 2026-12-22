@@ -1,7 +1,7 @@
 package com.mmujtabamain.lmpnetplay.bot;
 
 import com.mmujtabamain.lmpnetplay.action.Action;
-import com.mmujtabamain.lmpnetplay.action.Kind;
+import com.mmujtabamain.lmpnetplay.speculative.Carried;
 import com.mmujtabamain.lmpnetplay.lmp.Operations;
 import com.mmujtabamain.lmpnetplay.lmp.Lmp;
 import com.mmujtabamain.lmpnetplay.lmp.LmpClient;
@@ -37,6 +37,7 @@ import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.login.LoginProtocols;
 import net.minecraft.server.network.EventLoopGroupHolder;
+import net.minecraft.network.protocol.Packet;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -67,9 +68,12 @@ public final class LmpBot {
 	/** Coverage records received, and those with no vanilla position since the one before (spec 7.2). */
 	int coverages, earlyCoverages;
 	private boolean movedSinceCoverage;
-	/** Punches of the other bot seen here (spec 9.8), and vanilla swings with and without a decision right before. */
-	int punchesShown, punchesAccepted, acceptedAfterShown, punchesRejected, punchesExpired, swings, undecidedSwings;
-	private boolean decided;
+	/** Actions of the other bot seen here (spec 9.8), by outcome, and vanilla swings. */
+	int shown, accepted, rejected, expired, completed, swings;
+	/** This bot's screen, when it runs a hidden server (BotScreen). */
+	Operations.Handler screen;
+	java.util.function.Consumer<ByteBuf> game;
+	int entity;
 	long serverRtt = 2_000;
 
 	private final Map<String, Integer> loginOut = ids(LoginProtocols.SERVERBOUND_TEMPLATE.details());
@@ -135,21 +139,23 @@ public final class LmpBot {
 		}, port != 0 ? mode : mode & ~Lmp.MODE_PEERS);
 		this.peerPort = port;
 		lmp.operations(new Operations.Handler() {
-			public boolean show(long publisher, long sequence, byte[] payload) {
-				if (payload.length == 1 && payload[0] == Kind.PUNCH) punchesShown++;
-				return true;
+			public void preview(long publisher, long sequence, byte[] payload) {
+				shown++;
+				if (screen != null) screen.preview(publisher, sequence, payload);
 			}
 
-			public void settle(long publisher, long sequence, Operations.Outcome outcome, boolean shown) {
+			public void settle(long publisher, long sequence, Operations.Outcome outcome) {
 				switch (outcome) {
-					case ACCEPTED -> {
-						punchesAccepted++;
-						if (shown) acceptedAfterShown++;
-						decided = true;
-					}
-					case REJECTED -> punchesRejected++;
-					case EXPIRED -> punchesExpired++;
+					case ACCEPTED -> accepted++;
+					case REJECTED -> rejected++;
+					case EXPIRED -> expired++;
 				}
+				if (screen != null) screen.settle(publisher, sequence, outcome);
+			}
+
+			public void complete(long publisher, long sequence) {
+				completed++;
+				if (screen != null) screen.complete(publisher, sequence);
 			}
 		});
 	}
@@ -216,6 +222,10 @@ public final class LmpBot {
 		@Override
 		protected void channelRead0(ChannelHandlerContext ctx, ByteBuf frame) {
 			if (observer != null && phase != Phase.LOGIN) observer.accept(phase, Unpooled.copiedBuffer(frame));
+			if (game != null && phase == Phase.PLAY) {
+				ByteBuf copy = Unpooled.copiedBuffer(frame);
+				tasks.add(() -> game.accept(copy)); // in order with the LMP records
+			}
 			FriendlyByteBuf in = new FriendlyByteBuf(frame);
 			int id = in.readVarInt();
 			switch (phase) {
@@ -324,6 +334,7 @@ public final class LmpBot {
 	private void play(String packet, FriendlyByteBuf in) {
 		if (packet == null) return;
 		switch (packet) {
+			case "login" -> entity = in.readInt();
 			case "keep_alive" -> {
 				long v = in.readLong();
 				sendPlay("keep_alive", out -> out.writeLong(v));
@@ -361,10 +372,7 @@ public final class LmpBot {
 			case "swing_animation" -> {
 				int entity = in.readVarInt();
 				tasks.add(() -> {
-					if (lmp.sessionOf(entity) == null) return;
-					swings++;
-					if (!decided) undecidedSwings++;
-					decided = false;
+					if (lmp.sessionOf(entity) != null) swings++;
 				});
 			}
 			case "move_entity_pos", "move_entity_pos_rot", "entity_position_sync" -> {
@@ -419,8 +427,14 @@ public final class LmpBot {
 	/** One punch, as the mod's client sends it: the operation, then vanilla's packet. */
 	void punch() {
 		if (phase != Phase.PLAY || !positioned) return;
-		lmp.submit(new byte[] {Kind.PUNCH}, now());
-		sendPlay("punch", out -> {});
+		act(net.minecraft.network.protocol.game.ServerboundPunchPacket.INSTANCE);
+	}
+
+	/** One carried packet, as the mod's client sends it: the operation, then vanilla's packet. */
+	void act(Packet<?> packet) {
+		byte[] payload = Carried.encode(packet);
+		lmp.submit(payload, now());
+		sendPlay(packet.type().id().getPath(), out -> out.writeBytes(payload, 1, payload.length - 1));
 	}
 
 	void close() {

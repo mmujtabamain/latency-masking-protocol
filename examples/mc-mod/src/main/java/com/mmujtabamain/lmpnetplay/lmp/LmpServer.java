@@ -26,7 +26,7 @@ public final class LmpServer {
 	public static final long MOVEMENT_STREAM = 1;
 	/** Decided operations (spec 9.8): SPECULATIVE, one decision each. */
 	public static final long OPERATION_STREAM = 2;
-	/** An operation's payload is a kind byte and what its preview needs: never a whole packet. */
+	/** An operation's payload is a kind byte and what its preview needs. */
 	public static final int MAX_OPERATION = 64;
 
 	public static final class Session {
@@ -299,8 +299,9 @@ public final class LmpServer {
 	}
 
 	/**
-	 * The server's answer to an operation, once: accepted (call this right before sending the
-	 * result itself, on the same ordered path) or rejected (it had no visible result).
+	 * The server's answer to an operation, once: accepted (call this right before running it, so
+	 * that every result follows on the same ordered path; then {@link #complete}) or rejected (it
+	 * will not run). An accepted operation may turn out to have no result at all.
 	 */
 	public void decide(int conn, long operation, boolean accept) {
 		Session p = byConn.get(conn);
@@ -312,6 +313,14 @@ public final class LmpServer {
 		if (accept) metrics.accepted++;
 		else metrics.rejected++;
 		send(p, m);
+		for (Session s : byId.values()) if (s != p && s.operations() && s.subscribed.containsKey(p.id)) send(s, m);
+	}
+
+	/** Every result of this accepted operation, and of those before it, has been sent to the viewers. */
+	public void complete(int conn, long operation) {
+		Session p = byConn.get(conn);
+		if (p == null || operation <= 0) return;
+		Msg m = new Msg(MsgType.COVERAGE, OPERATION_STREAM, p.id, operation);
 		for (Session s : byId.values()) if (s != p && s.operations() && s.subscribed.containsKey(p.id)) send(s, m);
 	}
 

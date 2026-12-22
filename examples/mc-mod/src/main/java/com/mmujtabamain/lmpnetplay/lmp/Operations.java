@@ -1,14 +1,14 @@
 package com.mmujtabamain.lmpnetplay.lmp;
 
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
 import java.util.TreeMap;
 
 /**
  * The receiving half of LMP's decided operations (spec 7.1, 9.8), for any kind of action: each
  * operation of a publisher is shown at most once and settled at most once, whichever of the
- * preview (direct or relayed) and the server's decision arrives first. Knows nothing about what
+ * preview (direct or relayed) and the server's decision arrives first, and completed once the
+ * server's results are all there. Knows nothing about what
  * an operation means: that is the {@link Handler}'s.
  */
 public final class Operations {
@@ -16,25 +16,27 @@ public final class Operations {
 
 	/** What the application plugs in. */
 	public interface Handler {
-		/** Shows a preview now. Returns whether it became visible. */
-		boolean show(long publisher, long sequence, byte[] payload);
+		/** A preview to show now. Whether it becomes visible is the application's to remember. */
+		void preview(long publisher, long sequence, byte[] payload);
 
 		/**
-		 * The operation is settled. {@code shown}: its preview was visible. For ACCEPTED the
-		 * server's own result follows next on the same ordered path, and a shown one must not be
-		 * played again.
+		 * The server's decision, or none in time. After ACCEPTED its results arrive on the same
+		 * ordered path until {@link #complete}: what was already shown must not be played again.
+		 * After REJECTED and EXPIRED no result follows, and {@link #complete} is not called.
 		 */
-		void settle(long publisher, long sequence, Outcome outcome, boolean shown);
+		void settle(long publisher, long sequence, Outcome outcome);
+
+		/** Every result of an accepted operation has arrived: the server's state stands. */
+		void complete(long publisher, long sequence);
 	}
 
 	/** Unsettled operations kept per publisher; more are not shown early. */
 	public static final int LIMIT = 32;
 
-	private record Pending(boolean shown, long deadline) {}
-
 	private static final class Publisher {
-		final TreeMap<Long, Pending> pending = new TreeMap<>();
-		long settled; // every sequence up to this one is done: a watermark, so nothing replays
+		final TreeMap<Long, Long> pending = new TreeMap<>();   // previewed, undecided: sequence to deadline
+		final TreeMap<Long, Long> arriving = new TreeMap<>();  // accepted, results not complete
+		long settled; // every sequence up to this one is decided: a watermark, so nothing replays
 	}
 
 	private final Map<Long, Publisher> publishers = new HashMap<>();
@@ -62,40 +64,47 @@ public final class Operations {
 			dropped++;
 			return;
 		}
-		boolean visible = handler.show(publisher, sequence, payload);
-		if (visible) shown++;
-		p.pending.put(sequence, new Pending(visible, now + expiry));
+		shown++;
+		p.pending.put(sequence, now + expiry);
+		handler.preview(publisher, sequence, payload);
 	}
 
 	/** The server's decision. It decides a publisher's operations in order, each once. */
-	void decided(long publisher, long sequence, boolean accept) {
+	void decided(long publisher, long sequence, boolean accept, long now) {
 		Publisher p = publishers.computeIfAbsent(publisher, k -> new Publisher());
 		if (sequence <= p.settled) {
 			duplicates++;
 			return;
 		}
 		// Anything older was passed over by the server: it will get no decision any more.
-		while (!p.pending.isEmpty() && p.pending.firstKey() < sequence) {
-			Map.Entry<Long, Pending> old = p.pending.pollFirstEntry();
-			expired++;
-			handler.settle(publisher, old.getKey(), Outcome.EXPIRED, old.getValue().shown);
-		}
-		Pending own = p.pending.remove(sequence);
+		while (!p.pending.isEmpty() && p.pending.firstKey() < sequence) expire(publisher, p.pending.pollFirstEntry().getKey());
+		boolean previewed = p.pending.remove(sequence) != null;
 		p.settled = sequence;
 		if (accept) accepted++;
 		else rejected++;
-		handler.settle(publisher, sequence, accept ? Outcome.ACCEPTED : Outcome.REJECTED, own != null && own.shown);
+		if (accept && previewed) p.arriving.put(sequence, now + expiry);
+		handler.settle(publisher, sequence, accept ? Outcome.ACCEPTED : Outcome.REJECTED);
+	}
+
+	/** COVERAGE of the operation stream: all results up to {@code sequence} were sent before this. */
+	void completed(long publisher, long sequence) {
+		Publisher p = publishers.get(publisher);
+		if (p == null) return;
+		while (!p.arriving.isEmpty() && p.arriving.firstKey() <= sequence) handler.complete(publisher, p.arriving.pollFirstEntry().getKey());
+	}
+
+	private void expire(long publisher, long sequence) {
+		expired++;
+		handler.settle(publisher, sequence, Outcome.EXPIRED);
 	}
 
 	void service(long now) {
 		publishers.forEach((id, p) -> {
-			for (Iterator<Map.Entry<Long, Pending>> it = p.pending.entrySet().iterator(); it.hasNext(); ) {
-				Map.Entry<Long, Pending> e = it.next();
-				if (now < e.getValue().deadline) continue;
-				it.remove();
-				p.settled = Math.max(p.settled, e.getKey());
-				expired++;
-				handler.settle(id, e.getKey(), Outcome.EXPIRED, e.getValue().shown);
+			while (!p.arriving.isEmpty() && now >= p.arriving.firstEntry().getValue()) handler.complete(id, p.arriving.pollFirstEntry().getKey());
+			while (!p.pending.isEmpty() && now >= p.pending.firstEntry().getValue()) {
+				long sequence = p.pending.pollFirstEntry().getKey();
+				p.settled = Math.max(p.settled, sequence);
+				expire(id, sequence);
 			}
 		});
 	}
@@ -104,11 +113,11 @@ public final class Operations {
 	void release(long publisher) {
 		Publisher p = publishers.get(publisher);
 		if (p == null) return;
+		while (!p.arriving.isEmpty()) handler.complete(publisher, p.arriving.pollFirstEntry().getKey());
 		while (!p.pending.isEmpty()) {
-			Map.Entry<Long, Pending> e = p.pending.pollFirstEntry();
-			p.settled = Math.max(p.settled, e.getKey());
-			expired++;
-			handler.settle(publisher, e.getKey(), Outcome.EXPIRED, e.getValue().shown);
+			long sequence = p.pending.pollFirstEntry().getKey();
+			p.settled = Math.max(p.settled, sequence);
+			expire(publisher, sequence);
 		}
 	}
 
@@ -123,6 +132,6 @@ public final class Operations {
 	}
 
 	public int pending() {
-		return publishers.values().stream().mapToInt(p -> p.pending.size()).sum();
+		return publishers.values().stream().mapToInt(p -> p.pending.size() + p.arriving.size()).sum();
 	}
 }

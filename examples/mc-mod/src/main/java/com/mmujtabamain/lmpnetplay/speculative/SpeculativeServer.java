@@ -346,7 +346,7 @@ public final class SpeculativeServer extends MinecraftServer {
 
 	/**
 	 * Runs {@code packet} as {@code actor} on {@code box} and returns what the viewer would be sent
-	 * at once, or null when this server cannot tell (that place is not ready): then the real server's
+	 * at once ({@code box} null: an action without blocks), or null when this server cannot tell (that place is not ready): then the real server's
 	 * answer is waited for. On the server thread; {@code done} runs there too.
 	 */
 	public void perform(ResourceKey<Level> dimension, Actor actor, Actor viewer, BlockBox box,
@@ -372,6 +372,7 @@ public final class SpeculativeServer extends MinecraftServer {
 		this.viewer = viewer.entity();
 		ServerPlayer watching = place(level, viewer);
 		ServerPlayer acting = place(level, actor);
+		if (box == null) return punch(level, acting, watching, packet);
 		BlockPos far = box.min().offset(2 * BlockBox.SIDE, 2 * BlockBox.UP, 2 * BlockBox.SIDE);
 		for (int x = box.min().getX() >> 4; x <= far.getX() >> 4; x++) for (int z = box.min().getZ() >> 4; z <= far.getZ() >> 4; z++) {
 			if (level.getChunkSource().getChunkNow(x, z) == null || !level.shouldTickBlocksAt(ChunkPos.pack(x, z)) ||
@@ -389,6 +390,7 @@ public final class SpeculativeServer extends MinecraftServer {
 		RUN_BLOCK_EVENTS.invoke(level);
 		BROADCAST.invoke(level.getChunkSource(), (ProfilerFiller) InactiveProfiler.INSTANCE);
 		events = null;
+		acting.doCloseContainer(); // a chest it opened: the next one must open too
 		// What would happen later is the real server's: forget it.
 		BoundingBox all = new BoundingBox(box.min().getX() - 64, level.getMinY(), box.min().getZ() - 64, far.getX() + 64, level.getMaxY(), far.getZ() + 64);
 		level.getBlockTicks().clearArea(all);
@@ -401,6 +403,16 @@ public final class SpeculativeServer extends MinecraftServer {
 		made.forEach(Entity::discard);
 		List<Packet<?>> result = new ArrayList<>();
 		for (Packet<?> p : seen) Events.immediate(p, box, players::containsKey, result);
+		return result;
+	}
+
+	/** A swing in the air: no blocks are involved. */
+	private List<Packet<?>> punch(ServerLevel level, ServerPlayer acting, ServerPlayer watching, Packet<? super ServerGamePacketListener> packet) {
+		ChunkPos at = acting.chunkPosition();
+		if (!level.getChunkSource().chunkMap.isChunkTracked(watching, at.x(), at.z())) return null;
+		List<Packet<?>> seen = events = new ArrayList<>(), result = new ArrayList<>();
+		packet.handle(acting.connection);
+		for (Packet<?> p : seen) Events.immediate(p, null, players::containsKey, result);
 		return result;
 	}
 

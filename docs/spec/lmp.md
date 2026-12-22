@@ -302,17 +302,22 @@ receives it. There is no baseline and no RECOVERY: an operation is an event, not
 - **Relay.** The server forwards the payload as RELAY (stream 2, flags 0) to interested
   subscribers in relay mode. Direct and relayed copies are one operation.
 - **Decide.** The server answers each SUBMIT once, in order, to every interested subscriber and
-  the publisher. CANONICAL (accepted) goes immediately before the application message that carries
-  the result, on the same ordered path. REJECT says there is no visible result. A SUBMIT whose
-  message never came is rejected when the next one arrives.
+  the publisher. CANONICAL (accepted) goes immediately before the server handles the application
+  message, so every result follows it on the same ordered path; an accepted operation MAY have
+  no result. REJECT says it will not be handled: a SUBMIT whose message never came is rejected
+  when the next one arrives.
+- **Complete.** COVERAGE (stream 2, publisher, sequence) goes to the subscribers once every result
+  of the accepted operations up to that sequence has been sent. It is not movement coverage.
 - **Receive.** A preview passes section 9.6, except that its flags are 0. A subscriber shows each
   (publisher, sequence) at most once, and never one at or below the newest settled sequence, so
   the server MAY win the race. It settles on CANONICAL, REJECT, 5 s without either, loss of the
-  membership or a mode change. When CANONICAL settles an operation that was visibly shown, the
-  subscriber MUST NOT play the following result again. It keeps at most 32 pending per publisher.
-- The payload says what kind of action it is and the least its preview needs. The subscriber
-  builds the effect itself and MUST take the acting player from the preview's session, never
-  from the payload.
+  membership or a mode change, and keeps at most 32 pending per publisher. Between CANONICAL and
+  COVERAGE (or 5 s) the subscriber MUST NOT play again a result it already showed for that
+  operation, and plays any it did not. At COVERAGE, state the server did not confirm gives way to
+  the server's. After REJECT or expiry it is taken back at once.
+- The payload is the publisher's request, never its result. The subscriber works the result out
+  itself under the application's own rules and MUST take the acting player from the preview's
+  session, never from the payload.
 
 ## 10. Transport bindings
 
@@ -353,19 +358,28 @@ The Minecraft COVERED element starts with a 40-byte big-endian prefix.
 | 37 | reserved, 0 (an arm-swing counter in older clients) | u8 |
 | 38 | reserved, 0 | u16 |
 
-An optional tail contains up to five 16-byte records, each a packed Minecraft block
-position (i64), original state ID (i32) and predicted state ID (i32), all big-endian.
-A receiver MUST drop malformed lengths and non-finite coordinates or angles. A peer
-edit is temporary. Only vanilla server updates can commit world state. Coverage without
-a block update expires the edit. Older 40-byte clients discard extended elements.
+A receiver MUST drop shorter elements and non-finite coordinates or angles, and ignore any bytes
+after the prefix (older clients put predicted blocks there).
 
 ### 10.4 Minecraft operation kinds
 
-The first payload byte of a decided operation (section 9.8).
+The payload of a decided operation (section 9.8) is a kind byte and the body of the player's own
+vanilla packet, in vanilla's encoding.
 
-| Kind | Vanilla packet | Shown as | Accepted when |
-| --- | --- | --- | --- |
-| 1 punch | `punch` (attack, miss, digging) | The held item's attack swing, main hand; no further payload | The server broadcasts the swing. It refuses one that comes a tick or more into the first half of the last |
+| Kind | Vanilla packet | Body |
+| --- | --- | --- |
+| 1 punch | `punch` | none |
+| 2 dig | `player_action`: start, stop or abort digging only | action, block, face, sequence |
+| 3 use on | `use_item_on` | hand, block hit, sequence |
+| 4 use | `use_item` | hand, sequence, yaw, pitch |
+
+The subscriber runs the packet as that player on a server of its own that holds only the blocks
+around the action as the subscriber's client has them, and shows what vanilla sends a viewer in
+the same tick: blocks, block events, sounds, particles and swings. Everything else (items,
+entities, damage, later ticks) waits for the server. An event is the same one when its type,
+place and data are; random details such as a sound's pitch are not compared. The server sends
+COVERAGE at the end of the tick after the one that handled the packet, when blocks moved by a
+piston have been sent too.
 
 A receiver MUST ignore kinds it does not know.
 

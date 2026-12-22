@@ -1,6 +1,5 @@
 package com.mmujtabamain.lmpnetplay.client.mixin;
 
-import com.mmujtabamain.lmpnetplay.client.ClientSide;
 import com.mmujtabamain.lmpnetplay.client.Prediction;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
@@ -9,8 +8,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.PositionPath;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.network.protocol.game.ClientboundSwingAnimationPacket;
-import net.minecraft.world.InteractionHand;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -18,13 +15,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ClientPacketListener.class)
 public abstract class ClientPacketListenerMixin {
-	// Run after Minecraft dispatches the packet onto the game thread.
-	@Inject(method = "handleSwingAnimation", at = @At(value = "INVOKE",
-		target = "Lnet/minecraft/client/multiplayer/ClientLevel;getEntity(I)Lnet/minecraft/world/entity/Entity;"), cancellable = true)
-	private void lmpnetplay$skipShownSwing(ClientboundSwingAnimationPacket packet, CallbackInfo ci) {
-		if (packet.hand() == InteractionHand.MAIN_HAND && ClientSide.consumeSwingEcho(packet.entityId())) ci.cancel();
-	}
-
 	@Redirect(method = {"handleMoveEntity", "handleEntityPositionSync"}, at = @At(value = "INVOKE",
 		target = "Lnet/minecraft/world/entity/Entity;moveOrInterpolateTo(Lnet/minecraft/world/entity/PositionPath;FF)V"))
 	private void lmpnetplay$moveOrInterpolateTo(Entity entity, PositionPath path, float yaw, float pitch) {

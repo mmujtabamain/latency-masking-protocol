@@ -5,7 +5,7 @@ import java.nio.ByteBuffer;
 /**
  * The fixed prefix of a player's visible actions, the element of the COVERED movement stream: position,
  * look, head yaw and pose flags. 40 bytes, big-endian (spec 10.3).
- * An optional BlockChange tail carries vanilla predicted writes for this sequence.
+ * Anything after it is ignored (older clients put predicted blocks there).
  */
 public record Action(double x, double y, double z, float yRot, float xRot, float headYRot, int flags) {
 	public static final int SIZE = 40;
@@ -24,7 +24,7 @@ public record Action(double x, double y, double z, float yRot, float xRot, float
 
 	/** Decodes an element; null when it is not one, or holds a non-finite number. */
 	public static Action decode(byte[] bytes) {
-		if (bytes == null || !BlockChange.validLength(bytes.length)) return null;
+		if (bytes == null || bytes.length < SIZE) return null;
 		ByteBuffer b = ByteBuffer.wrap(bytes);
 		Action a = new Action(b.getDouble(), b.getDouble(), b.getDouble(), b.getFloat(), b.getFloat(), b.getFloat(),
 			b.get() & 0xFF);

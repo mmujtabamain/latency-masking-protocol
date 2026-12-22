@@ -11,18 +11,20 @@ class OperationsTest {
 	private static final byte[] PUNCH = {1};
 	private static final int ON = Lmp.MODE_PEERS | Lmp.MODE_OPERATIONS;
 
-	/** Records what a viewer shows and settles. */
+	/** Records what a viewer is asked to do. */
 	static final class Screen implements Operations.Handler {
 		final List<String> log = new ArrayList<>();
-		boolean visible = true;
 
-		public boolean show(long publisher, long sequence, byte[] payload) {
+		public void preview(long publisher, long sequence, byte[] payload) {
 			log.add("show " + sequence);
-			return visible;
 		}
 
-		public void settle(long publisher, long sequence, Operations.Outcome outcome, boolean shown) {
-			log.add(outcome + " " + sequence + (shown ? " shown" : ""));
+		public void settle(long publisher, long sequence, Operations.Outcome outcome) {
+			log.add(outcome + " " + sequence);
+		}
+
+		public void complete(long publisher, long sequence) {
+			log.add("complete " + sequence);
 		}
 	}
 
@@ -60,7 +62,7 @@ class OperationsTest {
 		w.pump();
 		assertEquals(List.of("show 1"), screen.log, "shown before the server decided");
 		serverHandles(true);
-		assertEquals(List.of("show 1", "ACCEPTED 1 shown"), screen.log);
+		assertEquals(List.of("show 1", "ACCEPTED 1"), screen.log);
 	}
 
 	@Test
@@ -82,7 +84,7 @@ class OperationsTest {
 		assertEquals(1, w.server.metrics.relayed);
 		assertEquals(List.of("show 1"), screen.log);
 		serverHandles(true);
-		assertEquals(List.of("show 1", "ACCEPTED 1 shown"), screen.log);
+		assertEquals(List.of("show 1", "ACCEPTED 1"), screen.log);
 	}
 
 	@Test
@@ -100,17 +102,34 @@ class OperationsTest {
 		a.submit(PUNCH, w.now);
 		w.pump();
 		serverHandles(false);
-		assertEquals(List.of("show 1", "REJECTED 1 shown"), screen.log);
+		assertEquals(List.of("show 1", "REJECTED 1"), screen.log);
 	}
 
 	@Test
-	void anOperationThatWasNotVisibleIsReportedSo() {
+	void resultsArriveBetweenTheDecisionAndTheCoverage() {
 		watch(ON);
-		screen.visible = false;
+		a.submit(PUNCH, w.now);
+		a.submit(PUNCH, w.now + 1);
+		w.pump();
+		serverHandles(true);
+		assertEquals(List.of("show 1", "show 2", "EXPIRED 1", "ACCEPTED 2"), screen.log.stream().map(x -> x.replace("REJECTED", "EXPIRED")).toList());
+		w.server.complete(1, 2);
+		w.server.complete(1, 2);
+		w.pump();
+		assertEquals("complete 2", screen.log.getLast());
+		assertEquals(5, screen.log.size(), "completed once");
+		assertEquals(0, b.operations().pending());
+		assertEquals(0, b.metrics.coverageReceived, "movement coverage is another stream");
+	}
+
+	@Test
+	void aLostCoverageCompletesByTime() {
+		watch(ON);
 		a.submit(PUNCH, w.now);
 		w.pump();
 		serverHandles(true);
-		assertEquals(List.of("show 1", "ACCEPTED 1"), screen.log, "so the server's own result is played");
+		w.run(w.config.operationExpiry + 100_000);
+		assertEquals(List.of("show 1", "ACCEPTED 1", "complete 1"), screen.log);
 	}
 
 	@Test
@@ -120,7 +139,7 @@ class OperationsTest {
 		a.submit(PUNCH, w.now);
 		w.pump();
 		serverHandles(true);
-		assertEquals(List.of("REJECTED 1 shown", "ACCEPTED 2 shown"), screen.log.stream().filter(s -> !s.startsWith("show")).toList());
+		assertEquals(List.of("REJECTED 1", "ACCEPTED 2"), screen.log.stream().filter(s -> !s.startsWith("show")).toList());
 	}
 
 	@Test
@@ -129,7 +148,7 @@ class OperationsTest {
 		a.submit(PUNCH, w.now);
 		w.pump();
 		w.run(w.config.operationExpiry + 100_000);
-		assertEquals(List.of("show 1", "EXPIRED 1 shown"), screen.log);
+		assertEquals(List.of("show 1", "EXPIRED 1"), screen.log);
 		serverHandles(true);
 		assertEquals(2, screen.log.size(), "a decision after that changes nothing");
 		assertEquals(0, b.operations().pending());
@@ -142,7 +161,7 @@ class OperationsTest {
 		w.pump();
 		w.server.interest(1, 2, false, w.now);
 		w.pump();
-		assertEquals(List.of("show 1", "EXPIRED 1 shown"), screen.log);
+		assertEquals(List.of("show 1", "EXPIRED 1"), screen.log);
 		a.submit(PUNCH, w.now);
 		w.pump();
 		assertEquals(2, screen.log.size(), "no route and no interest: nothing arrives");
@@ -155,7 +174,7 @@ class OperationsTest {
 		w.pump();
 		b.setMode(0, 0);
 		a.setMode(0, 0);
-		assertEquals(List.of("show 1", "EXPIRED 1 shown"), screen.log);
+		assertEquals(List.of("show 1", "EXPIRED 1"), screen.log);
 		assertEquals(0, a.submit(PUNCH, w.now), "LMP off sends nothing extra");
 	}
 

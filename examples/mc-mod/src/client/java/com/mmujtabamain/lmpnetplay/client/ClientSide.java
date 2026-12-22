@@ -12,10 +12,14 @@ import com.mmujtabamain.lmpnetplay.lmp.Lmp;
 import com.mmujtabamain.lmpnetplay.lmp.LmpClient;
 import com.mmujtabamain.lmpnetplay.lmp.LmpConfig;
 import com.mmujtabamain.lmpnetplay.net.ActionSequencePayload;
+import com.mmujtabamain.lmpnetplay.net.ClientboundHook;
 import com.mmujtabamain.lmpnetplay.net.LmpPayload;
 import com.mmujtabamain.lmpnetplay.net.PeerNet;
+import com.mmujtabamain.lmpnetplay.speculative.Carried;
+import com.mmujtabamain.lmpnetplay.speculative.Speculation;
 import java.util.ArrayList;
 import java.util.List;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -46,7 +50,7 @@ public final class ClientSide {
 	private static Mode appliedMode;
 	private static int peerPort;
 	static PeerNet net;
-	private static ClientOperations operations;
+	private static Speculation speculation;
 	private static long nextLog;
 	private static long sequence;
 	private static Action lastSent;
@@ -67,6 +71,9 @@ public final class ClientSide {
 			applyAll(Minecraft.getInstance());
 		});
 		ClientTickEvents.END_CLIENT_TICK.register(ClientSide::tick);
+		// A chunk the server sends again replaces every guess in it.
+		ClientChunkEvents.CHUNK_LOAD.register(BlockGuesses::replaced);
+		ClientboundHook.skip = packet -> speculation != null && speculation.seen(packet);
 	}
 
 	private static void start(Minecraft mc) {
@@ -117,8 +124,10 @@ public final class ClientSide {
 				if (net != null) net.hangup(link);
 			}
 		}, bits(appliedMode));
-		operations = new ClientOperations(core);
-		core.operations(operations);
+		speculation = new Speculation(new ClientGame(core), SpeculativeHost::get);
+		BlockGuesses.speculation = speculation;
+		BlockGuesses.enter(mc.level);
+		core.operations(speculation);
 		core.hello(port);
 		sequence = 0;
 		LmpNetplay.LOGGER.info("LMP client started (LMP {}, peer port {})", config.lmp ? "on" : "off", port);
@@ -128,9 +137,11 @@ public final class ClientSide {
 		if (net != null) net.close();
 		net = null;
 		core = null;
-		operations = null;
+		speculation = null;
+		BlockGuesses.speculation = null;
+		BlockGuesses.enter(null);
+		SpeculativeHost.want(false);
 		lastSent = null;
-		BlockPredictions.reset(null);
 		Prediction.reconcile(null, now());
 	}
 
@@ -153,6 +164,8 @@ public final class ClientSide {
 		if (info != null && info.getLatency() > 0) c.rtt = info.getLatency() * Lmp.MS;
 		c.service(now);
 		if (!c.welcomed()) return;
+		SpeculativeHost.want(appliedMode != Mode.SERVER);
+		if (appliedMode != Mode.SERVER) speculation.tick();
 		publish(c, self, now); // Heartbeat for idle connections and changes between packets.
 		applyAll(mc);
 		if (now >= nextLog) {
@@ -170,8 +183,8 @@ public final class ClientSide {
 
 	/** Vanilla is about to queue this packet: an operation is named to the server, and previewed, just before it. */
 	public static void packetSending(Connection connection, Packet<?> packet) {
-		byte[] payload = ClientOperations.payload(packet);
-		if (payload == null || !playing(connection)) return;
+		if (Carried.kind(packet) == 0 || !playing(connection)) return;
+		byte[] payload = Carried.encode(packet);
 		long operation = core.submit(payload, now());
 		Trace.log("client-send", "operation-" + payload[0], core.session, operation);
 	}
@@ -186,13 +199,13 @@ public final class ClientSide {
 			(self.isSprinting() ? Action.SPRINTING : 0) | (self.isSwimming() ? Action.SWIMMING : 0) |
 			(self.isFallFlying() ? Action.FALL_FLYING : 0);
 		Action a = new Action(self.getX(), self.getY(), self.getZ(), self.getYRot(), self.getXRot(), self.getYHeadRot(), flags);
-		if (a.equals(lastSent) && !BlockPredictions.changed() && now - lastSentAt < 50 * Lmp.MS) return;
+		if (a.equals(lastSent) && now - lastSentAt < 50 * Lmp.MS) return;
 		lastSent = a;
 		lastSentAt = now;
 		long seq = c.nextSequence();
 		sequence = seq;
 		Trace.log("client-send", "state", c.session, seq);
-		byte[] element = BlockPredictions.drain(a);
+		byte[] element = a.encode();
 		ClientPlayNetworking.send(new ActionSequencePayload(seq, element));
 		c.publish(seq, element, now);
 	}
@@ -202,7 +215,7 @@ public final class ClientSide {
 		LmpClient c = core;
 		if (c == null || mc.level == null) return;
 		long now = now();
-		BlockPredictions.reconcile(mc.level, appliedMode == Mode.SERVER ? null : c, now);
+		BlockGuesses.enter(mc.level);
 		Prediction.reconcile(appliedMode == Mode.SERVER ? null : c, now);
 		if (appliedMode == Mode.SERVER) return;
 		for (LmpClient.Publisher p : c.publishers()) {
@@ -211,7 +224,6 @@ public final class ClientSide {
 			Action a = Action.decode(p.latest(now, c.config.expiry));
 			Entity e = mc.level.getEntity(id);
 			if (a == null || !(e instanceof RemotePlayer rp)) continue;
-			BlockPredictions.receive(rp, p, c.config.expiry);
 			Prediction.show(rp, p, a);
 		}
 	}
@@ -225,6 +237,7 @@ public final class ClientSide {
 		if (mode != appliedMode) {
 			LmpNetplay.LOGGER.info("LMP switched {} on this client", config.lmp ? "on" : "off");
 			appliedMode = mode;
+			if (mode == Mode.SERVER) speculation.reset(true);
 			c.setMode(bits(mode), peerPort);
 		}
 	}
@@ -252,11 +265,6 @@ public final class ClientSide {
 		} catch (RuntimeException e) {
 			LmpNetplay.LOGGER.warn("LMP: could not install the simulated network delay: {}", e.toString());
 		}
-	}
-
-	/** Whether this vanilla swing repeats one LMP already showed (ClientPacketListenerMixin). */
-	public static boolean consumeSwingEcho(int entityId) {
-		return operations != null && operations.consumeEcho(entityId);
 	}
 
 	/** One line per remote player for the overlay: name, path and lead. */
@@ -303,6 +311,8 @@ public final class ClientSide {
 		return "session=" + Long.toHexString(c.session) + " seq=" + sequence + " routes=" + c.grants().size() + " links=" +
 			c.links().size() + " directPlayers=" + direct + " sent=" + c.metrics.previewsSent + " received=" +
 			c.metrics.previewsReceived + " leadUs=" + lead + " leadSamples=" + c.metrics.leadCount + " probesOk=" +
-			c.metrics.probeSuccesses + " unauthorized=" + c.metrics.unauthorized;
+			c.metrics.probeSuccesses + " unauthorized=" + c.metrics.unauthorized +
+			" speculativeServer=" + (SpeculativeHost.get() != null ? "on" : "off") + " actionsShown=" + speculation.shown + " late=" + speculation.late +
+			" unknown=" + speculation.unknown + " matched=" + speculation.matched() + " corrected=" + speculation.corrected();
 	}
 }

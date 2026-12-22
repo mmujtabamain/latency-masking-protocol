@@ -2,42 +2,43 @@ package com.mmujtabamain.lmpnetplay.server;
 
 import com.mmujtabamain.lmpnetplay.Trace;
 import com.mmujtabamain.lmpnetplay.lmp.LmpServer;
+import com.mmujtabamain.lmpnetplay.speculative.Carried;
+import java.util.HashMap;
+import java.util.Map;
+import net.minecraft.network.protocol.Packet;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.Entity;
 
 /**
- * Ties vanilla's handling of one packet to the LMP operation it carries: {@link #begin} when
- * vanilla starts on it, {@link #result} right before it sends the visible result (accepted, so
- * viewers hear the decision first), {@link #end} when it is done (nothing sent: rejected).
- * Server thread only, one packet at a time.
+ * Marks for the viewers where the results of one player packet begin and end, for every carried
+ * packet in one place. Vanilla sends sounds and swings while it handles the packet, block changes
+ * at the end of that tick, and blocks moved by a piston at the end of the next: so an operation
+ * is complete one whole tick after the one that ran it. Server thread only.
  */
 public final class ServerOperations {
-	private static ServerPlayer player;
-	private static long operation;
+	private static Map<Integer, Long> thisTick = new HashMap<>(), lastTick = new HashMap<>();
 
 	private ServerOperations() {}
 
-	public static void begin(ServerPlayer by, int kind) {
+	/** Vanilla handles this packet next (PacketProcessorMixin): it is accepted, its results follow. */
+	public static void handling(ServerPlayer player, Packet<?> packet) {
 		LmpServer core = ServerSide.core();
-		player = by;
-		operation = core == null ? 0 : core.open(by.getId(), kind);
-		if (operation != 0) Trace.log("server-handle", "operation-" + kind, by.getId(), operation);
+		int kind = Carried.kind(packet);
+		if (core == null || kind == 0) return;
+		long operation = core.open(player.getId(), kind);
+		if (operation == 0) return;
+		Trace.log("server-handle", "operation-" + kind, player.getId(), operation);
+		core.decide(player.getId(), operation, true);
+		thisTick.put(player.getId(), operation);
 	}
 
-	public static void result(Entity entity) {
-		if (entity == player) decide(true);
+	static void tick(LmpServer core) {
+		lastTick.forEach(core::complete);
+		lastTick = thisTick;
+		thisTick = new HashMap<>();
 	}
 
-	public static void end(ServerPlayer by) {
-		if (by == player) decide(false);
-		player = null;
-	}
-
-	private static void decide(boolean accept) {
-		LmpServer core = ServerSide.core();
-		if (operation == 0 || core == null) return;
-		Trace.log("server-decide", accept ? "accept" : "reject", player.getId(), operation);
-		core.decide(player.getId(), operation, accept);
-		operation = 0;
+	static void clear() {
+		thisTick.clear();
+		lastTick.clear();
 	}
 }

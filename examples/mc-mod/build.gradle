@@ -57,7 +57,7 @@ loom {
 			programArgs "--username", "Bob", "--quickPlayMultiplayer", "127.0.0.1:25565"
 		}
 		server {
-			// -PserverHeap=900m: for boxes with a memory limit (tools-speculative-trial.sh).
+			// -PserverHeap=900m: for boxes with a memory limit (tools-speculative-check.sh).
 			if (project.hasProperty("serverHeap")) vmArg "-Xmx${project.serverHeap}"
 			runDir "run/server"
 		}
@@ -107,16 +107,13 @@ tasks.register("botCheck", JavaExec) {
 	doFirst { file("run/bot").mkdirs() }
 }
 
-// The speculative server trial (tools-speculative-trial.sh): a full Minecraft server inside the bot's
-// JVM, filled only from what a client receives, compared event by event with the real server.
-tasks.register("speculativeTrial", JavaExec) {
+// Whole actions between two bots, one with the mod's hidden server (tools-speculative-check.sh).
+tasks.register("speculativeCheck", JavaExec) {
 	group = "verification"
-	description = "Compares a client-side speculative server with the running real one"
+	description = "Two bots against a running server: actions show early, once, and end as the server says"
 	classpath = sourceSets.test.runtimeClasspath
-	mainClass = "com.mmujtabamain.lmpnetplay.bot.SpeculativeTrial"
+	mainClass = "com.mmujtabamain.lmpnetplay.bot.SpeculativeCheck"
 	maxHeapSize = "700m"
-	systemProperty "lmp.view", project.findProperty("view") ?: "6"
-	systemProperty "lmp.cases", project.findProperty("cases") ?: ""
 	workingDir = file("run/bot")
 	doFirst { file("run/bot").mkdirs() }
 }

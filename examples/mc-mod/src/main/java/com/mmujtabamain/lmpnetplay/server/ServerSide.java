@@ -73,6 +73,7 @@ public final class ServerSide {
 			tracking.clear();
 			ready.clear();
 			coverage.clear();
+			ServerOperations.clear();
 		});
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, s) -> {
 			ServerPlayer p = handler.getPlayer();
@@ -136,6 +137,7 @@ public final class ServerSide {
 				core.coverage(id, sequence);
 				Trace.log("server-coverage", "state", id, sequence);
 			});
+			ServerOperations.tick(core);
 			core.service(now);
 			if (now >= nextLog) {
 				nextLog = now + 10 * Lmp.SEC;

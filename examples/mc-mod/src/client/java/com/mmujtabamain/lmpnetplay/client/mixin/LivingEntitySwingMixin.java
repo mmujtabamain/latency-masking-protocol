@@ -1,6 +1,6 @@
 package com.mmujtabamain.lmpnetplay.client.mixin;
 
-import com.mmujtabamain.lmpnetplay.client.ClientOperations;
+import com.mmujtabamain.lmpnetplay.client.ClientGame;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
@@ -15,6 +15,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class LivingEntitySwingMixin {
 	@Inject(method = "swing(Lnet/minecraft/world/InteractionHand;Lnet/minecraft/world/item/component/SwingAnimation;Z)Z", at = @At("RETURN"))
 	private void lmpnetplay$swung(InteractionHand hand, SwingAnimation animation, boolean send, CallbackInfoReturnable<Boolean> cir) {
-		if ((Object) this instanceof RemotePlayer) ClientOperations.swung(cir.getReturnValueZ());
+		if ((Object) this instanceof RemotePlayer) ClientGame.swung(cir.getReturnValueZ());
 	}
 }

@@ -5,6 +5,7 @@
   "client": [
     "ClientPacketListenerMixin",
     "ClientLevelMixin",
+    "ClientboundPayloadMixin",
     "ConnectionMixin",
     "LivingEntitySwingMixin"
   ],

@@ -75,6 +75,25 @@ The local server needs `online-mode=false` for the offline clients. Walk the two
 each other: the overlay at the top left shows `● direct` for a player whose movement arrives
 over a direct route, `◐ relay` through the server relay, `○ server` otherwise, with the route count and the measured lead.
 
+## How another player's action shows early
+
+Every client is a *speculative server*; the real one has the final say. With LMP on, the mod
+starts Minecraft's own server inside the client, in the background (a few seconds, once per join).
+It has an empty, frozen world and does nothing by itself.
+
+1. Alice breaks a block. Her client sends vanilla's packet to the server as always, and the same
+   packet as an LMP operation to Bob.
+2. Bob's hidden server gets the blocks around it as Bob's client has them, runs Alice's packet
+   under vanilla's rules, and Bob's client plays what comes out at once: blocks, particles,
+   sounds, swings. Bob never takes a result from Alice.
+3. The real server's results arrive. Events already shown are not played again, missing ones are,
+   and its blocks replace any that differ.
+
+Only the immediate result shows early. Item drops, damage, entities, flowing water and anything
+else that comes later wait for the real server; so does everything until the hidden server is
+ready, or if it cannot start. No chunk is loaded or sent by LMP, and the server shares nothing it
+would not send a vanilla client.
+
 ## Settings
 
 Fzzy Config, in Mod Menu (LMP Netplay) and in `config/lmp-netplay/{client,server}.toml`. Every
@@ -109,6 +128,8 @@ logs its route, link and lead counts every 10 s.
 ```sh
 ./tools-test-lmp.sh            # JUnit: golden vectors, flow and mode tests, settings, delay stage
 ./tools-bot-check.sh           # headless two-client check against a real server (starts one)
+./tools-speculative-check.sh   # whole actions between two bots, one with the hidden server
+./tools-client-check.sh        # the hidden server inside the real client, no window needed
 ```
 
 `LMP_TRACE=1 ./tools-bot-check.sh` also logs every operation's path on the server, and
@@ -119,16 +140,17 @@ real LMP client and peer links, walk near each other, then apart. It passes when
 both ways, direct previews arrive ahead of the server's coverage and decode to the other bot's
 position, nothing unauthorized is accepted, coverage never precedes the vanilla position it
 confirms, every punch is previewed once, ahead of the server's answer, and settled by it
-(accepted or refused), a bot switched to relay mode while connected gets
+once, a bot switched to relay mode while connected gets
 the other's actions relayed (and its routes back when switched to adaptive), and the routes are
 revoked once tracking stops. It then types `/config server …` into the server console: a value
 is set, an out-of-range one refused, the relay switched off and on, and the change saved.
 
-`tools-speculative-trial.sh` is an experiment, not part of the mod: it runs Minecraft's own server
-inside a bot, fed only with what a vanilla client receives (the chunks right around the action, held
-items, health), hands it another player's actions and compares every event it gives off with the
-real server's. `SURE` cases must match, `CHANCE` ones depend on dice, `HIDDEN` ones on state that
-clients are not told. `CASES=SURE` takes about a minute, `TERRAIN=1` uses normal terrain.
+`tools-client-check.sh` starts the hidden server inside the real game client, with every mod's hooks
+in place, and checks what it gives off; it ends before the window opens, so it needs no display.
+`tools-speculative-check.sh` plays whole actions between two bots over a real route: breaking,
+placing (bedrock too), a door, a lever with a lamp and a piston, a chest, digging in survival, and
+two refusals. Each must show early, never play twice, and leave the viewer with the real server's
+blocks.
 
 ## About the template this mod is built on
 
