@@ -131,7 +131,7 @@ Codes are fixed; a new type gets a new code. "Ch" is the channel (section 5).
 | role | 1 publish, 2 subscribe |
 | SUBSCRIPTION status | 0 ok, 1 denied, 2 removed |
 | REVOKE / RELEASE reason | 1 session ended, 2 membership changed, 3 released, 4 moved, 5 lease expired, 6 replaced |
-| HELLO mode | 1 relay (no peer links), 2 peers |
+| HELLO mode | Bits: 1 relay (server-relayed previews), 2 peers (direct links); direct-preview profile only: 4 mesh, 8 random (section 9.7) |
 | HELLO client tag | The client's caps: outgoing << 16, incoming << 8, physical links |
 
 ### 4.2 PREVIEW flags
@@ -156,7 +156,9 @@ A record on the wrong channel is invalid (section 3, rule 3).
 ## 6. Session and membership
 
 1. A client sends HELLO as its first LMP record. The server MUST NOT send LMP records to a
-   connection before its HELLO.
+   connection before its HELLO. A later HELLO on the same session changes only its mode, peer
+   port and caps (settings changed while connected); the server answers nothing, and when the
+   peers bit is gone it revokes the session's grants (reason 3) and drops its pending pairs.
 2. The server answers WELCOME with a fresh session, then STREAM for each stream the client may
    use, its SUBSCRIPTIONs, SERVER_TIMING and a PLAYER record for every other present session
    (and tells the others about the new one).
@@ -278,8 +280,13 @@ of the two is shown; a preview older than what the server has confirmed is never
 - **Direct-preview (Minecraft example)**: the server decides interest (the application tells it
   who is relevant to whom), introduces relevant pairs itself and grants without an admission
   round. Each publisher has one group whose id is its session; STREAM lists no groups. Only the
-  COVERED movement stream exists. A direct-preview client MUST still enforce sections 9.2, 9.3
-  and 9.6 in full.
+  COVERED movement stream exists. The subscriber's HELLO mode picks the grant rule: peers alone
+  (adaptive) needs the saving of 9.4; with bit 8 (random) any reachable pair is granted within
+  the caps; with bit 4 (mesh) every reachable pair is granted, caps aside. With bit 1 (relay) the
+  server forwards each publisher's action element to the subscriber as RELAY (flags as in 4.2)
+  on receipt; relayed previews are settled by COVERAGE like direct ones. The server MAY pause
+  LMP: it then revokes every grant (reason 3) and introduces nothing until resumed. A
+  direct-preview client MUST still enforce sections 9.2, 9.3 and 9.6 in full.
 
 ## 10. Transport bindings
 
@@ -297,7 +304,8 @@ of the two is shown; a preview older than what the server has confirmed is never
   holding one channel byte then the record bytes (at most 1200). The game connection is TCP,
   so every channel is reliable and ordered.
 - **Operations**: the vanilla movement packets carry the authoritative movement; a serverbound
-  payload `lmp-netplay:seq` (varlong) gives the sequence of the action sent in that tick. The
+  payload `lmp-netplay:seq` (varlong sequence, then the action element as a varint-prefixed byte
+  array) gives the sequence of the action sent in that tick and the element to relay. The
   server's coverage for a player is the highest sequence it has received, sent after the
   vanilla entity update of that tick.
 - **Peer links**: TCP on the game's own Netty event loops, framed with the game's varint-21

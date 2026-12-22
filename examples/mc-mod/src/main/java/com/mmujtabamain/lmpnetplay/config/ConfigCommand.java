@@ -2,7 +2,7 @@ package com.mmujtabamain.lmpnetplay.config;
 
 import com.mmujtabamain.lmpnetplay.LmpNetplay;
 import com.mmujtabamain.lmpnetplay.server.ServerSide;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import me.fzzyhmstrs.fzzy_config.api.ConfigApiJava;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -35,13 +35,11 @@ public final class ConfigCommand {
 						c.getSource().sendSuccess(() -> Component.literal(s.name() + " = " + s.get(ServerSide.config) + "  (" + s.range() + ")"), false);
 						return 1;
 					})
-					.then(Commands.argument("value", StringArgumentType.word())
-						.suggests((c, b) -> {
-							for (String v : s.suggestions()) if (v.startsWith(b.getRemainingLowerCase())) b.suggest(v);
-							return b.buildFuture();
-						})
+					// No custom suggestions here: the server only allows registered providers. Modded
+					// clients complete values from their own /config server tree (ClientConfigCommand).
+					.then(Commands.argument("value", StringArgument.word())
 						.executes(c -> {
-							String error = Settings.set(ServerSide.config, s, StringArgumentType.getString(c, "value"));
+							String error = Settings.set(ServerSide.config, s, StringArgument.getString(c, "value"));
 							if (error != null) {
 								c.getSource().sendFailure(Component.literal(error));
 								return 0;

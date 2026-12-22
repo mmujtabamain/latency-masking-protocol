@@ -48,21 +48,53 @@ The local server needs `online-mode=false` for the offline clients. Walk the two
 each other: the overlay at the top left shows `● direct` for a player whose movement arrives
 over a direct route, `○ server` otherwise, with the route count and the measured lead.
 
-**Settings** (Mod Menu → LMP Netplay, Cloth Config): LMP on/off, overlay on/off, and the
-peer port (0 = any free port). The server logs one LMP summary line every 10 s, and each client
+## Settings
+
+Fzzy Config, in Mod Menu (LMP Netplay) and in `config/lmp-netplay/{client,server}.toml`. Every
+setting applies at once, without rejoining. Server settings are synced to each client's screen;
+operators can change them from it.
+
+Or in game: `/config client` and `/config server` list the settings with their values and
+ranges; `/config client mode relay` or `/config server simulatedProcessingDelayMs 1000` sets one
+(tab completes names and values). `/config server …` needs an operator; it also works from the
+server console.
+
+| Client | |
+| --- | --- |
+| `mode` | `server` (LMP off), `relay`, `mesh`, `random`, `adaptive` (default), as in the netplay example |
+| `showOverlay`, `showUpdatePaths` | The overlay and its per-player line: `● direct`, `◐ relay`, `○ server` |
+| `peerPort` | Port for incoming direct links (0: any); applies when you next join |
+| `outgoingRoutes`, `incomingRoutes`, `physicalLinks` | Caps on routes and links |
+| `previewExpiryMs`, `probeSpacingMs`, `idleLinkSeconds`, `logIntervalSeconds` | Timers |
+| `simulatedSendDelayMs`, `simulatedSendJitterMs` | Network simulation: everything this client sends (game connection and direct links) is held |
+
+| Server | |
+| --- | --- |
+| `enabled` | LMP on for this server; off revokes every route |
+| `relay` | The server relay for `relay`-mode players |
+| `serverWaitMs`, `enterSavingMs` | The advertised server wait and the saving a route must offer |
+| `outgoingRoutes`, `incomingRoutes`, `probeBudget`, `probeTimeoutMs`, `leaseSeconds`, `remeasureSeconds`, `logIntervalSeconds` | Caps and timers |
+| `simulatedProcessingDelayMs` | Network simulation: everything each player sends is held before the server reads it |
+| `simulatedSendDelayMs`, `simulatedSendJitterMs` | Network simulation: everything the server sends is held |
+
+The simulated delays are a Netty stage at the head of each connection, so they hold every packet,
+in order, not only movement. The server logs one LMP summary line every 10 s, and each client
 logs its route, link and lead counts every 10 s.
 
 ## Tests
 
 ```sh
-./tools-test-lmp.sh            # LMP core: golden vectors from the C3 codec + flow tests (JUnit)
+./tools-test-lmp.sh            # JUnit: golden vectors, flow and mode tests, settings, delay stage
 ./tools-bot-check.sh           # headless two-client check against a real server (starts one)
 ```
 
 `tools-bot-check.sh` runs two bots that log in over Minecraft's own protocol code, run the mod's
 real LMP client and peer links, walk near each other, then apart. It passes when routes form
 both ways, direct previews arrive ahead of the server's coverage and decode to the other bot's
-position, nothing unauthorized is accepted, and the routes are revoked once tracking stops.
+position, nothing unauthorized is accepted, a bot switched to relay mode while connected gets
+the other's actions relayed (and its routes back when switched to adaptive), and the routes are
+revoked once tracking stops. It then types `/config server …` into the server console: a value
+is set, an out-of-range one refused, LMP switched off and on, and the change saved.
 
 ## About the template this mod is built on
 

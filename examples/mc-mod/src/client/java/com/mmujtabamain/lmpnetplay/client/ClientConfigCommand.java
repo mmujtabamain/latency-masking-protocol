@@ -3,7 +3,7 @@ package com.mmujtabamain.lmpnetplay.client;
 import com.mmujtabamain.lmpnetplay.LmpNetplay;
 import com.mmujtabamain.lmpnetplay.config.ServerConfig;
 import com.mmujtabamain.lmpnetplay.config.Settings;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -33,13 +33,13 @@ public final class ClientConfigCommand {
 						c.getSource().sendFeedback(Component.literal(s.name() + " = " + s.get(ClientSide.config) + "  (" + s.range() + ")"));
 						return 1;
 					})
-					.then(ClientCommands.argument("value", StringArgumentType.word())
+					.then(ClientCommands.argument("value", StringArgument.word())
 						.suggests((c, b) -> {
 							for (String v : s.suggestions()) if (v.startsWith(b.getRemainingLowerCase())) b.suggest(v);
 							return b.buildFuture();
 						})
 						.executes(c -> {
-							String error = Settings.set(ClientSide.config, s, StringArgumentType.getString(c, "value"));
+							String error = Settings.set(ClientSide.config, s, StringArgument.getString(c, "value"));
 							if (error != null) {
 								c.getSource().sendError(Component.literal(error));
 								return 0;
@@ -55,12 +55,12 @@ public final class ClientConfigCommand {
 			for (Settings.Setting s : Settings.of(new ServerConfig())) {
 				server.then(ClientCommands.literal(s.name())
 					.executes(c -> forward("config server " + s.name()))
-					.then(ClientCommands.argument("value", StringArgumentType.word())
+					.then(ClientCommands.argument("value", StringArgument.word())
 						.suggests((c, b) -> {
 							for (String v : s.suggestions()) if (v.startsWith(b.getRemainingLowerCase())) b.suggest(v);
 							return b.buildFuture();
 						})
-						.executes(c -> forward("config server " + s.name() + " " + StringArgumentType.getString(c, "value")))));
+						.executes(c -> forward("config server " + s.name() + " " + StringArgument.getString(c, "value")))));
 			}
 			dispatcher.register(ClientCommands.literal("config").then(client).then(server));
 		});
