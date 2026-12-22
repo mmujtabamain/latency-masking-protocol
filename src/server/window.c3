@@ -29,7 +29,6 @@ enum Topology : char
 const int HEADER_HEIGHT = 52;
 const int PANEL_WIDTH = 280;
 const int TRAIL = 16;
-const long PULSE_PERIOD_US = 1_400_000;   // one pulse crossing per link
 
 const uint INK = 0xF4F4F5FF;
 const uint MUTED = 0xA1A1AAFF;
@@ -59,7 +58,6 @@ bool g_show_trails = true;
 bool g_show_cells = true;
 bool g_show_panel = true;        // the side panel (details, controls, feed)
 bool g_show_controls;           // the controls section is folded by default
-float g_phase;                  // pulse phase of this frame, 0..1
 Trail[shared::MAX_CLIENTS] g_trails;
 netview::Snapshot g_view_net;   // the GUI thread's copy of g_net
 DelayField g_live_delay = { .draft[0] = '0', .length = 1 };
@@ -186,26 +184,43 @@ fn void add_line(gpui::Element* ink, netview::Point a, netview::Point b, uint co
 	*ink = ink.child(gpui::path().stroke(color, width).move_to(from.x, from.y).line_to(to.x, to.y));
 }
 
-// A directed route: a solid line, plus comets running from a to b along it (the direction).
+const float CHEVRON_SPACING = 7;
+const float WAVE_LENGTH = 70;
+const long WAVE_PERIOD_US = 1_200_000;
+const int WAVE_LEVELS = 4;
+float g_wave_phase;     // 0..1, advanced with time in render(); drives the brightness wave only
+
+// A directed route: a row of static chevrons (›››) pointing at the recipient. On an active route
+// a wave of brightness runs along the row toward the recipient (nothing moves); chevrons are
+// grouped into a few brightness levels, one stroked path each.
 fn void add_flow(gpui::Element* canvas, gpui::Element* ink, netview::Point a, netview::Point b, uint color, float trim,
 	float offset = 0, bool bright = true)
 {
+	(void)canvas;
 	if (offset != 0) netview::offset_pair(&a, &b, offset);
-	add_line(ink, a, b, (color & 0xFFFFFF00) | (bright ? 0xB0 : 0x30), bright ? 2 : 1.5f, trim, trim);
-	if (!bright) return;
-	// Each comet: a bright head with a fading tail behind it, so the direction reads in a still too.
-	const float[3] SIZE = { 7, 5, 3 };
-	const uint[3] ALPHA = { 0xFF, 0xAA, 0x66 };
-	for (int part = 2; part >= 0; part--)
+	netview::Point[3 * 160] points;
+	int n = netview::chevrons(a, b, trim, trim, CHEVRON_SPACING, 3, points[..]);
+	if (!n) return;
+	for (int level = 0; level < (bright ? WAVE_LEVELS : 1); level++)
 	{
-		netview::Point[2] beads;
-		int n = netview::pulses(a, b, trim, trim + 3, g_phase - 0.03f * part, 2, beads[..]);
-		float size = SIZE[part];
-		for (int i = 0; i < n; i++)
+		uint alpha = bright ? 0x50 + (uint)(0xAF * level / (WAVE_LEVELS - 1)) : 0x40;
+		gpui::Element row = gpui::path().stroke((color & 0xFFFFFF00) | alpha, bright ? 1.6f : 1.2f);
+		int drawn;
+		for (int k = 0; k < n; k++)
 		{
-			*canvas = canvas.child(gpui::div().absolute().left(beads[i].x - size / 2).top(beads[i].y - size / 2)
-				.size(size, size).rounded(size / 2).bg((color & 0xFFFFFF00) | ALPHA[part]));
+			if (bright)
+			{
+				int own = (int)(netview::wave(k, CHEVRON_SPACING, WAVE_LENGTH, g_wave_phase) * (WAVE_LEVELS - 1) + 0.5f);
+				if (own != level) continue;
+			}
+			row = row.move_to(points[k * 3].x, points[k * 3].y)
+				.line_to(points[k * 3 + 1].x, points[k * 3 + 1].y)
+				.line_to(points[k * 3 + 2].x, points[k * 3 + 2].y);
+			drawn++;
 		}
+		// An empty path is still a node in the tree, so attach it either way.
+		*ink = ink.child(row);
+		(void)drawn;
 	}
 }
 
@@ -312,7 +327,7 @@ fn gpui::Element render_world_view(WorldState* state, netview::Snapshot* net, fl
 			netview::Node* to = &net.nodes[g.to];
 			bool focus = !g_selected || from.player == g_selected || to.player == g_selected;
 			add_flow(&map, &ink, { from.x * scale, from.y * scale }, { to.x * scale, to.y * scale }, netview::group_color(g.group),
-				shared::BOX_SIZE * scale * 0.75f, 3, focus);
+				shared::BOX_SIZE * scale * 0.75f, 5, focus);
 		}
 	}
 	foreach (&box : state.boxes[:state.count])
@@ -350,8 +365,8 @@ fn gpui::Element render_connections(netview::Snapshot* net, float size)
 			add_line(&ink, at[l.a], at[l.b], focus ? 0xFBBF24B0 : 0xFBBF2440, 1.5f, radius + 3, radius + 3);
 			continue;
 		}
-		if (l.a_to_b) add_flow(&canvas, &ink, at[l.a], at[l.b], PEER_LINK, radius + 3, l.b_to_a ? 3 : 0, focus);
-		if (l.b_to_a) add_flow(&canvas, &ink, at[l.b], at[l.a], PEER_LINK, radius + 3, l.a_to_b ? 3 : 0, focus);
+		if (l.a_to_b) add_flow(&canvas, &ink, at[l.a], at[l.b], PEER_LINK, radius + 3, l.b_to_a ? 5 : 0, focus);
+		if (l.b_to_a) add_flow(&canvas, &ink, at[l.b], at[l.a], PEER_LINK, radius + 3, l.a_to_b ? 5 : 0, focus);
 	}
 	canvas = canvas.child(gpui::div().absolute().left(centre.x - 24).top(centre.y - 14).size(48, 28).rounded(6)
 		.bg(0x27272AFF).border(1).border_color(0x52525BFF).center()
@@ -411,7 +426,7 @@ fn gpui::Element render_interests(netview::Snapshot* net, float size)
 	{
 		netview::Grant* g = &net.grants[i];
 		bool focus = !g_selected || net.nodes[g.from].player == g_selected || net.nodes[g.to].player == g_selected;
-		add_flow(&canvas, &ink, at[g.from], at[g.to], netview::group_color(g.group), radius + 3, 3, focus);
+		add_flow(&canvas, &ink, at[g.from], at[g.to], netview::group_color(g.group), radius + 3, 5, focus);
 	}
 	for (int i = 0; i < net.node_count; i++) canvas = canvas.child(node_disc(&net.nodes[i], at[i], radius, net.nodes[i].player == g_selected));
 	return canvas;
@@ -423,13 +438,13 @@ fn gpui::Element render_legend(netview::Snapshot* net)
 	gpui::Element legend = gpui::div().flex().flex_wrap(1).gap_x(12).gap_y(2).items_center();
 	if (g_view == View.WORLD)
 	{
-		return legend.child(swatch(PEER_LINK, "direct preview: pulses run publisher → recipient"))
+		return legend.child(swatch(PEER_LINK, "direct preview route: chevrons point at the recipient"))
 			.child(label("click a player", FAINT, 11));
 	}
 	if (g_topology == Topology.CONNECTIONS)
 	{
 		return legend.child(swatch(STAR_LINK, "to server"))
-			.child(swatch(PEER_LINK, "peer route (pulses show direction)"))
+			.child(swatch(PEER_LINK, "peer route (chevrons point at the recipient)"))
 			.child(swatch(PENDING_LINK, "introduced"));
 	}
 	return legend.child(swatch(ACCENT, "group"))
@@ -607,7 +622,7 @@ fn gpui::Element render()
 	float width = VIEW_WIDTH;
 	float height = VIEW_HEIGHT;
 	gpui::viewport_size(&width, &height);
-	g_phase = (float)(shared::now_us() % PULSE_PERIOD_US) / (float)PULSE_PERIOD_US;
+	g_wave_phase = (float)(shared::now_us() % WAVE_PERIOD_US) / (float)WAVE_PERIOD_US;
 	netview::Layout layout = netview::layout_for(width, height, g_view == View.NETWORK, HEADER_HEIGHT, g_show_panel ? PANEL_WIDTH : 0);
 	float size = layout.canvas;
 

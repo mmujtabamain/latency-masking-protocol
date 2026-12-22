@@ -488,27 +488,45 @@ fn bool trim(Point a, Point b, float trim_a, float trim_b, Point* from, Point* t
 	return true;
 }
 
-// `count` evenly spaced pulses travelling a→b: pulse k sits at fraction (phase + k/count) mod 1
-// of the segment between the trims. Advancing `phase` with time moves them toward b, which reads
-// as direction far better than a static arrowhead. Returns how many were written.
-fn int pulses(Point a, Point b, float trim_a, float trim_b, float phase, int count, Point[] out)
+// A route drawn as a row of chevrons (›››) pointing from a to b, between the trims: each chevron
+// is three points (one arm, the tip, the other arm), `spacing` apart along the line, `size` deep
+// and as wide. Returns how many chevrons were written (3 points each).
+fn int chevrons(Point a, Point b, float trim_a, float trim_b, float spacing, float size, Point[] out)
 {
-	float dx = b.x - a.x;
-	float dy = b.y - a.y;
+	Point from;
+	Point to;
+	if (spacing <= 0 || !trim(a, b, trim_a, trim_b, &from, &to)) return 0;
+	float dx = to.x - from.x;
+	float dy = to.y - from.y;
 	float length = math::sqrt(dx * dx + dy * dy);
-	float usable = length - trim_a - trim_b;
-	if (usable <= 0 || count <= 0) return 0;
+	if (length < size) return 0;
 	float ux = dx / length;
 	float uy = dy / length;
+	int count = (int)((length - size) / spacing) + 1;
+	// Centre the row so both ends are equally clear of the discs.
+	float start = size + (length - size - (float)(count - 1) * spacing) / 2;
 	int n;
-	for (int k = 0; k < count && n < out.len; k++)
+	for (int k = 0; k < count && (usz)(n + 3) <= out.len; k++)
 	{
-		float f = phase + (float)k / (float)count;
-		f -= math::floor(f);
-		float d = trim_a + usable * f;
-		out[n++] = { a.x + ux * d, a.y + uy * d };
+		float d = start + (float)k * spacing;
+		Point tip = { from.x + ux * d, from.y + uy * d };
+		float bx = tip.x - ux * size;
+		float by = tip.y - uy * size;
+		out[n++] = { bx - uy * size * 0.8f, by + ux * size * 0.8f };
+		out[n++] = tip;
+		out[n++] = { bx + uy * size * 0.8f, by - ux * size * 0.8f };
 	}
-	return n;
+	return n / 3;
+}
+
+// Brightness 0..1 of chevron `k` (counted from the publisher end, `spacing` px apart) for a wave
+// `wavelength` px long whose crest has moved `phase` (0..1, growing with time) of a wavelength
+// toward the recipient. Nothing moves on screen: only how bright each chevron is.
+fn float wave(int k, float spacing, float wavelength, float phase)
+{
+	if (wavelength <= 0) return 1;
+	float x = (float)k * spacing / wavelength - phase;
+	return 0.5f + 0.5f * math::cos(2 * (float)math::PI * x);
 }
 
 // Offsets a segment sideways so the two directions of one link do not overlap.

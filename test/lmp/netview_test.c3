@@ -245,22 +245,29 @@ fn void window_layout_follows_the_breakpoints() @test
 	assert(netview::layout_for(100, 100, false, 52, 320).canvas == 160);
 }
 
-fn void pulses_travel_from_publisher_to_recipient() @test
+fn void chevron_rows_point_from_publisher_to_recipient() @test
 {
-	netview::Point[8] out;
-	// 100 long, trims 10 and 10: usable 80. Two pulses at phase 0 sit at 10 and 50.
-	assert(netview::pulses({ 0, 0 }, { 100, 0 }, 10, 10, 0, 2, out[..]) == 2);
-	assert(math::abs(out[0].x - 10) < 1e-4 && math::abs(out[1].x - 50) < 1e-4);
-	// A later phase moves both toward b; past the end they wrap to the start.
-	assert(netview::pulses({ 0, 0 }, { 100, 0 }, 10, 10, 0.25f, 2, out[..]) == 2);
-	assert(math::abs(out[0].x - 30) < 1e-4 && math::abs(out[1].x - 70) < 1e-4);
-	assert(netview::pulses({ 0, 0 }, { 100, 0 }, 10, 10, 0.75f, 2, out[..]) == 2);
-	assert(math::abs(out[0].x - 70) < 1e-4 && math::abs(out[1].x - 30) < 1e-4);
-	// Reversed segment, reversed travel.
-	assert(netview::pulses({ 100, 0 }, { 0, 0 }, 10, 10, 0.25f, 1, out[..]) == 1);
-	assert(math::abs(out[0].x - 70) < 1e-4);
-	// Too short to draw.
-	assert(netview::pulses({ 0, 0 }, { 15, 0 }, 10, 10, 0, 3, out[..]) == 0);
+	netview::Point[60] out;
+	// 100 long, trims 10 and 10 leave 80; size 4, spacing 8: (80 - 4) / 8 + 1 = 10 chevrons.
+	int n = netview::chevrons({ 0, 0 }, { 100, 0 }, 10, 10, 8, 4, out[..]);
+	assert(n == 10);
+	for (int k = 0; k < n; k++)
+	{
+		netview::Point arm = out[k * 3];
+		netview::Point tip = out[k * 3 + 1];
+		netview::Point other = out[k * 3 + 2];
+		// Every tip is ahead of its arms toward b, arms on both sides, all inside the trims.
+		assert(tip.x > arm.x && tip.x > other.x && tip.y == 0);
+		assert(arm.y == -other.y && arm.y != 0);
+		assert(arm.x >= 10 - 1e-3 && tip.x <= 90 + 1e-3);
+		if (k) assert(math::abs(tip.x - out[k * 3 - 2].x - 8) < 1e-3, "evenly spaced");
+	}
+	// Reversed: tips point toward the new b.
+	assert(netview::chevrons({ 100, 0 }, { 0, 0 }, 10, 10, 8, 4, out[..]) == 10);
+	assert(out[1].x < out[0].x);
+	// Bounded by the output and empty when too short.
+	assert(netview::chevrons({ 0, 0 }, { 1000, 0 }, 0, 0, 2, 4, out[..]) == 20);
+	assert(netview::chevrons({ 0, 0 }, { 22, 0 }, 10, 10, 8, 4, out[..]) == 0);
 }
 
 fn void trimmed_segments_stop_at_the_discs() @test
@@ -272,4 +279,20 @@ fn void trimmed_segments_stop_at_the_discs() @test
 	assert(netview::trim({ 0, 0 }, { 0, -50 }, 5, 5, &from, &to));
 	assert(from.y == -5 && to.y == -45);
 	assert(!netview::trim({ 0, 0 }, { 25, 0 }, 10, 20, &from, &to));
+}
+
+fn void wave_brightens_chevrons_toward_the_recipient_over_time() @test
+{
+	// The crest sits at k = 0 at phase 0, then one chevron further on per spacing/wavelength of phase.
+	assert(math::abs(netview::wave(0, 7, 56, 0) - 1) < 1e-4);
+	assert(math::abs(netview::wave(4, 7, 56, 0) - 0) < 1e-4, "half a wavelength away is dark");
+	assert(math::abs(netview::wave(2, 7, 56, 0.25f) - 1) < 1e-4, "a quarter period later the crest is 14 px on");
+	assert(netview::wave(2, 7, 56, 0.25f) > netview::wave(2, 7, 56, 0));
+	// Every value stays in 0..1.
+	for (int k = 0; k < 40; k++)
+	{
+		float b = netview::wave(k, 7, 56, 0.37f);
+		assert(b >= 0 && b <= 1);
+	}
+	assert(netview::wave(5, 7, 0, 0.5f) == 1);
 }
