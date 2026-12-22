@@ -45,6 +45,7 @@ public final class SpeculativeTrial {
 		"set_experience", "bundle_delimiter", "ticking_state", "ticking_step", "update_mob_effect", "waypoint", "award_stats");
 
 	private final LmpBot alice = new LmpBot("Alice"), bob = new LmpBot("Bob");
+	private static final int NEAR = 2;
 	private static final int VIEW = Integer.getInteger("lmp.view", 6);
 	private final int[] aliceId = {0}, bobId = {0};
 	private SpeculativeServer shadow;
@@ -133,7 +134,6 @@ public final class SpeculativeTrial {
 			}
 		};
 		bob.viewDistance = VIEW;
-		shadow.view = VIEW;
 		alice.connect("127.0.0.1", 25565);
 		bob.connect("127.0.0.1", 25565);
 		for (int i = 0; i < 200 && !(alice.positioned && bob.positioned); i++) ticks(1);
@@ -163,7 +163,9 @@ public final class SpeculativeTrial {
 
 		Map<Kind, int[]> score = new EnumMap<>(Kind.class);
 		List<String> wrong = new ArrayList<>();
+		String only = System.getProperty("lmp.cases", "");
 		for (Case c : cases()) {
+			if (!only.isEmpty() && !c.kind.name().equals(only)) continue;
 			boolean ok = play(c);
 			int[] n = score.computeIfAbsent(c.kind, k -> new int[2]);
 			n[0]++;
@@ -215,6 +217,7 @@ public final class SpeculativeTrial {
 	/** Decodes what Bob received. {@code apply}: into the hidden world (between cases only). */
 	private int mirror(boolean apply) {
 		int chunks = 0;
+		List<Packet<?>> mirrored = new ArrayList<>();
 		for (Object[] f; (f = frames.poll()) != null; ) {
 			Packet<?> p;
 			try {
@@ -225,16 +228,25 @@ public final class SpeculativeTrial {
 				if (!SKIP.contains(name)) System.out.println("T cannot decode " + name + ": " + e);
 				continue;
 			}
-			if (p instanceof ClientboundLevelChunkWithLightPacket) chunks++;
-			real.add(new Object[] {f[0], p});
-			if (apply) {
-				Packet<?> q = p;
-				shadow.on(() -> {
-					shadow.mirror(q);
-					return null;
-				});
+			// Chunks are never predicted, only copied from what the server sent, and only those around the action.
+			if (p instanceof ClientboundLevelChunkWithLightPacket c) {
+				if (Math.max(Math.abs(c.x() - (bx >> 4)), Math.abs(c.z() - (bz >> 4))) > NEAR) continue;
+				chunks++;
 			}
+			real.add(new Object[] {f[0], p});
+			if (apply) mirrored.add(p);
 		}
+		if (apply && !mirrored.isEmpty()) shadow.on(() -> {
+			for (Packet<?> q : mirrored) {
+				shadow.mirror(q);
+				if (q instanceof ClientboundSetHealthPacket h && shadowBob != null) {
+					shadowBob.setHealth(h.getHealth());
+					shadowBob.getFoodData().setFoodLevel(h.getFood());
+					shadowBob.getFoodData().setSaturation(h.getSaturation());
+				}
+			}
+			return null;
+		});
 		if (apply) real.clear();
 		return chunks;
 	}
@@ -387,7 +399,7 @@ public final class SpeculativeTrial {
 		String item = BuiltInRegistries.ITEM.getKey(c.hand.getItem()).toString();
 		command("item replace entity Alice weapon.mainhand with " + (c.hand.isEmpty() ? "air" : item + " " + c.hand.getCount()));
 		c.setup.run();
-		ticks(16);
+		ticks(6);
 		collectNames();
 		mirror(true);
 		shadow.on(() -> {
@@ -395,7 +407,7 @@ public final class SpeculativeTrial {
 			shadowAlice.absSnapRotationTo(alice.yRot, 0f);
 			return null;
 		});
-		ticks(24);
+		ticks(c.name.startsWith("hit") ? 24 : 3);
 		mirror(true);
 		guess.clear();
 		realNames.keySet().removeIf(k -> false);
@@ -446,9 +458,10 @@ public final class SpeculativeTrial {
 			gone.forEach(net.minecraft.world.entity.Entity::discard);
 			return null;
 		});
-		command("kill @e[type=!player]", "fill 190 -60 190 214 -45 214 air", "fill 190 -61 190 214 -61 214 grass_block", "fill 190 -63 190 214 -62 214 dirt",
+		// A sealed room: nothing flows or falls in from the terrain around it.
+		command("fill 189 -63 189 215 -44 215 glass outline", "kill @e[type=!player]", "fill 190 -60 190 214 -45 214 air", "fill 190 -61 190 214 -61 214 grass_block", "fill 190 -63 190 214 -62 214 dirt",
 			"kill @e[type=!player]");
-		ticks(20);
+		ticks(6);
 		mirror(true);
 		// Blocks the real server never changed, but the hidden one did, are not in any packet: set the same ground.
 		shadow.on(() -> {

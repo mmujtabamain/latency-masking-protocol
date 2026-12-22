@@ -82,7 +82,7 @@ final class SpeculativeServer extends MinecraftServer {
 	private final LocalSampleLogger samples = new LocalSampleLogger(4);
 	final Map<Integer, ServerPlayer> mirrored = new HashMap<>();
 	volatile boolean ready;
-	int view = 6;
+	int view = 3; // chunks around the players it runs actions for
 
 	static SpeculativeServer start(Path dir) throws Exception {
 		LevelStorageSource.LevelStorageAccess storage = LevelStorageSource.createDefault(dir).createAccess("speculative");
@@ -151,6 +151,7 @@ final class SpeculativeServer extends MinecraftServer {
 
 	/** Sets the real server's state. Returns whether this world already had it. */
 	boolean setBlock(BlockPos pos, BlockState state) {
+		if (!overworld().hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return true; // not copied: too far away to matter
 		LevelChunk chunk = chunk(pos.getX() >> 4, pos.getZ() >> 4);
 		if (chunk.getBlockState(pos) == state) return true;
 		chunk.setBlockState(pos, state, SILENT);

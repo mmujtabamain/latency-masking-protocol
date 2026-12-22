@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The speculative server trial: starts the dedicated server with the mod (needed: its console sets up the
 # cases), then runs SpeculativeTrial, which prints how a client-side server compares with it.
-# TERRAIN=1 uses a world with normal terrain and a view distance of 10 (for the memory figures).
+# CASES=SURE runs only the cases that must match (about a minute). TERRAIN=1 uses a world with normal terrain and a view distance of 10 (for the memory figures).
 # Usage: ./tools-speculative-trial.sh [port]   (needs JDK 25: JAVA_HOME or java on PATH)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -12,6 +12,7 @@ mkdir -p run/server
 # A local offline-mode test server: the bots have no Mojang accounts.
 [ -f run/server/eula.txt ] || { echo "Accept the Minecraft EULA first: echo eula=true > run/server/eula.txt" >&2; exit 2; }
 props=run/server/server.properties
+[ ! -f "$props.keep" ] || mv "$props.keep" "$props" # left by a killed TERRAIN run
 if [ -f "$props" ]; then
   sed -i "s/^online-mode=.*/online-mode=false/; s/^white-list=.*/white-list=false/; s/^enforce-secure-profile=.*/enforce-secure-profile=false/; s/^server-port=.*/server-port=$PORT/" "$props"
 else
@@ -32,7 +33,7 @@ if ! listening; then
   # Its own process group, so stopping it stops Gradle and the server JVM and nothing else. Its
   # console reads a FIFO, so this script can type server commands (/config server …) into it.
   rm -f "$CONSOLE" && mkfifo "$CONSOLE"
-  setsid bash -c "./gradlew runServer --no-daemon -q ${LMP_TRACE:+-PlmpTrace} < '$CONSOLE'" > "$LOG" 2>&1 &
+  setsid bash -c "./gradlew runServer -PserverHeap=900m -Dorg.gradle.jvmargs=-Xmx384m --no-daemon -q ${LMP_TRACE:+-PlmpTrace} < '$CONSOLE'" > "$LOG" 2>&1 &
   started=$!
   exec 3>"$CONSOLE"
   for _ in $(seq 1 120); do
@@ -51,7 +52,7 @@ stop() {
 }
 trap stop EXIT
 set +e
-./gradlew speculativeTrial --no-daemon -q -Pview=$VIEW 2>&1 | tee run/speculative-trial.log | sed -uE 's/^\[[0-9:]+\] \[[^]]+\]: \[STDOUT\]: //' | grep -E '^T |Exception|error:'
+./gradlew speculativeTrial -Dorg.gradle.jvmargs=-Xmx384m --no-daemon -q -Pview=$VIEW ${CASES:+-Pcases=$CASES} 2>&1 | tee run/speculative-trial.log | sed -uE 's/^\[[0-9:]+\] \[[^]]+\]: \[STDOUT\]: //' | grep --line-buffered -E '^T |Exception|error:'
 status=${PIPESTATUS[0]}
 
 exit "$status"

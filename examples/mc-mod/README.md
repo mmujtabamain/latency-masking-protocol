@@ -124,6 +124,12 @@ the other's actions relayed (and its routes back when switched to adaptive), and
 revoked once tracking stops. It then types `/config server …` into the server console: a value
 is set, an out-of-range one refused, the relay switched off and on, and the change saved.
 
+`tools-speculative-trial.sh` is an experiment, not part of the mod: it runs Minecraft's own server
+inside a bot, fed only with what a vanilla client receives (the chunks right around the action, held
+items, health), hands it another player's actions and compares every event it gives off with the
+real server's. `SURE` cases must match, `CHANCE` ones depend on dice, `HIDDEN` ones on state that
+clients are not told. `CASES=SURE` takes about a minute, `TERRAIN=1` uses normal terrain.
+
 ## About the template this mod is built on
 
 A scaffold for a **client-side Fabric mod** wired for multiple Minecraft versions.

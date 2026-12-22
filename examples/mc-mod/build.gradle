@@ -56,6 +56,8 @@ loom {
 			programArgs "--username", "Bob", "--quickPlayMultiplayer", "127.0.0.1:25565"
 		}
 		server {
+			// -PserverHeap=900m: for boxes with a memory limit (tools-speculative-trial.sh).
+			if (project.hasProperty("serverHeap")) vmArg "-Xmx${project.serverHeap}"
 			runDir "run/server"
 		}
 	}
@@ -111,7 +113,9 @@ tasks.register("speculativeTrial", JavaExec) {
 	description = "Compares a client-side speculative server with the running real one"
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass = "com.mmujtabamain.lmpnetplay.bot.SpeculativeTrial"
+	maxHeapSize = "700m"
 	systemProperty "lmp.view", project.findProperty("view") ?: "6"
+	systemProperty "lmp.cases", project.findProperty("cases") ?: ""
 	workingDir = file("run/bot")
 	doFirst { file("run/bot").mkdirs() }
 }
