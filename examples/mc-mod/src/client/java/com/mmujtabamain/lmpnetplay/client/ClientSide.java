@@ -277,11 +277,11 @@ public final class ClientSide {
 			return lines;
 		}
 		long now = now();
-		long lead = c.metrics.leadCount == 0 ? 0 : c.metrics.leadSum / c.metrics.leadCount / Lmp.MS;
+		long lead = c.metrics.recentLead(now);
 		String sim = (config.sendingDelayMs > 0 ? ", sending delay " + config.sendingDelayMs + " ms" : "") +
 			(config.receivingDelayMs > 0 ? ", receiving delay " + config.receivingDelayMs + " ms" : "");
 		lines.add((appliedMode == Mode.SERVER ? "LMP off" : "LMP on") + ": " + c.grants().size() + " routes, " + c.links().size() +
-			" links, previews lead vanilla by " + lead + " ms" + sim);
+			" links, preview lead " + (lead < 0 ? "—" : lead / Lmp.MS + " ms") + sim);
 		if (mc.level == null) return lines;
 		for (var player : mc.level.players()) {
 			if (player == mc.player) continue;

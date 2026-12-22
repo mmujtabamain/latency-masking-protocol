@@ -138,6 +138,28 @@ public final class LmpClient {
 		public long relayedReceived;
 		public long leadSum;      // summed (coverage arrival - preview arrival), microseconds
 		public long leadCount;
+		private final long[] samples = new long[RING];
+		private final long[] sampledAt = new long[RING];
+
+		void recordLead(long now, long lead) {
+			int slot = (int)(leadCount % RING);
+			sampledAt[slot] = now;
+			samples[slot] = lead;
+			leadSum += lead;
+			leadCount++;
+		}
+
+		/** Average recent preview-to-coverage time in microseconds, or -1 when idle. */
+		public long recentLead(long now) {
+			long sum = 0;
+			int count = 0;
+			for (int i = 0; i < Math.min(leadCount, RING); i++) {
+				if (now - sampledAt[i] >= Lmp.SEC) continue;
+				sum += samples[i];
+				count++;
+			}
+			return count == 0 ? -1 : sum / count;
+		}
 	}
 
 	private final Host host;
@@ -367,8 +389,7 @@ public final class LmpClient {
 		for (long s = Math.max(p.coverage + 1, covered - RING + 1); s <= covered; s++) {
 			int slot = (int) (s % RING);
 			if (p.sequences[slot] == s && p.arrived[slot] != 0) {
-				metrics.leadSum += now - p.arrived[slot];
-				metrics.leadCount++;
+				metrics.recordLead(now, now - p.arrived[slot]);
 			}
 		}
 		p.coverage = covered;

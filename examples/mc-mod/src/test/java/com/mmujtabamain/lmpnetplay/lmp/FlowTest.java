@@ -12,6 +12,19 @@ import org.junit.jupiter.api.Test;
  * hello, probes, a grant, previews, coverage, revocation and the safety rules.
  */
 class FlowTest {
+	@Test
+	void recentLeadDropsOldDelaysWithoutChangingSessionTotals() {
+		var metrics = new LmpClient.Metrics();
+		assertEquals(-1, metrics.recentLead(0));
+		metrics.recordLead(0, 475 * Lmp.MS);
+		metrics.recordLead(500 * Lmp.MS, 25 * Lmp.MS);
+		assertEquals(250 * Lmp.MS, metrics.recentLead(500 * Lmp.MS));
+		assertEquals(25 * Lmp.MS, metrics.recentLead(Lmp.SEC));
+		assertEquals(-1, metrics.recentLead(2 * Lmp.SEC));
+		assertEquals(500 * Lmp.MS, metrics.leadSum);
+		assertEquals(2, metrics.leadCount);
+	}
+
 	record Packet(int to, int channel, byte[] bytes, boolean peer, int link) {}
 
 	/** An in-memory world: a server, clients by connection number, and peer links. */
