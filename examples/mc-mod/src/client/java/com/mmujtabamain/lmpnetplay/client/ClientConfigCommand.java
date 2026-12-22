@@ -10,6 +10,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 
 /**
  * {@code /config client [setting] [value]} changes this client's settings at once (saved to
@@ -69,7 +70,9 @@ public final class ClientConfigCommand {
 	private static int forward(String command) {
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.getConnection() == null) return 0;
-		mc.getConnection().sendCommand(command);
+		// sendCommand re-enters Fabric's client dispatcher for this same literal.
+		// These config commands only take unsigned word arguments.
+		mc.getConnection().send(new ServerboundChatCommandPacket(command));
 		return 1;
 	}
 }
