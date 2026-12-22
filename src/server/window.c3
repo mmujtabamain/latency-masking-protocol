@@ -185,14 +185,10 @@ fn void add_line(gpui::Element* ink, netview::Point a, netview::Point b, uint co
 }
 
 const float CHEVRON_SPACING = 7;
-const float WAVE_LENGTH = 70;
-const long WAVE_PERIOD_US = 1_200_000;
-const int WAVE_LEVELS = 4;
-float g_wave_phase;     // 0..1, advanced with time in render(); drives the brightness wave only
 
-// A directed route: a row of static chevrons (›››) pointing at the recipient. On an active route
-// a wave of brightness runs along the row toward the recipient (nothing moves); chevrons are
-// grouped into a few brightness levels, one stroked path each.
+// A directed route: a row of static chevrons (›››) pointing at the recipient, one stroked path.
+// Nothing on it animates: the server does not see the direct traffic, so the route only shows that
+// the publisher may send to the recipient, and which way.
 fn void add_flow(gpui::Element* canvas, gpui::Element* ink, netview::Point a, netview::Point b, uint color, float trim,
 	float offset = 0, bool bright = true)
 {
@@ -201,27 +197,14 @@ fn void add_flow(gpui::Element* canvas, gpui::Element* ink, netview::Point a, ne
 	netview::Point[3 * 160] points;
 	int n = netview::chevrons(a, b, trim, trim, CHEVRON_SPACING, 3, points[..]);
 	if (!n) return;
-	for (int level = 0; level < (bright ? WAVE_LEVELS : 1); level++)
+	gpui::Element row = gpui::path().stroke((color & 0xFFFFFF00) | (bright ? 0xE6 : 0x40), bright ? 1.6f : 1.2f);
+	for (int k = 0; k < n; k++)
 	{
-		uint alpha = bright ? 0x50 + (uint)(0xAF * level / (WAVE_LEVELS - 1)) : 0x40;
-		gpui::Element row = gpui::path().stroke((color & 0xFFFFFF00) | alpha, bright ? 1.6f : 1.2f);
-		int drawn;
-		for (int k = 0; k < n; k++)
-		{
-			if (bright)
-			{
-				int own = (int)(netview::wave(k, CHEVRON_SPACING, WAVE_LENGTH, g_wave_phase) * (WAVE_LEVELS - 1) + 0.5f);
-				if (own != level) continue;
-			}
-			row = row.move_to(points[k * 3].x, points[k * 3].y)
-				.line_to(points[k * 3 + 1].x, points[k * 3 + 1].y)
-				.line_to(points[k * 3 + 2].x, points[k * 3 + 2].y);
-			drawn++;
-		}
-		// An empty path is still a node in the tree, so attach it either way.
-		*ink = ink.child(row);
-		(void)drawn;
+		row = row.move_to(points[k * 3].x, points[k * 3].y)
+			.line_to(points[k * 3 + 1].x, points[k * 3 + 1].y)
+			.line_to(points[k * 3 + 2].x, points[k * 3 + 2].y);
 	}
+	*ink = ink.child(row);
 }
 
 fn gpui::Element node_disc(netview::Node* n, netview::Point at, float radius, bool selected)
@@ -622,7 +605,6 @@ fn gpui::Element render()
 	float width = VIEW_WIDTH;
 	float height = VIEW_HEIGHT;
 	gpui::viewport_size(&width, &height);
-	g_wave_phase = (float)(shared::now_us() % WAVE_PERIOD_US) / (float)WAVE_PERIOD_US;
 	netview::Layout layout = netview::layout_for(width, height, g_view == View.NETWORK, HEADER_HEIGHT, g_show_panel ? PANEL_WIDTH : 0);
 	float size = layout.canvas;
 

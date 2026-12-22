@@ -281,18 +281,3 @@ fn void trimmed_segments_stop_at_the_discs() @test
 	assert(!netview::trim({ 0, 0 }, { 25, 0 }, 10, 20, &from, &to));
 }
 
-fn void wave_brightens_chevrons_toward_the_recipient_over_time() @test
-{
-	// The crest sits at k = 0 at phase 0, then one chevron further on per spacing/wavelength of phase.
-	assert(math::abs(netview::wave(0, 7, 56, 0) - 1) < 1e-4);
-	assert(math::abs(netview::wave(4, 7, 56, 0) - 0) < 1e-4, "half a wavelength away is dark");
-	assert(math::abs(netview::wave(2, 7, 56, 0.25f) - 1) < 1e-4, "a quarter period later the crest is 14 px on");
-	assert(netview::wave(2, 7, 56, 0.25f) > netview::wave(2, 7, 56, 0));
-	// Every value stays in 0..1.
-	for (int k = 0; k < 40; k++)
-	{
-		float b = netview::wave(k, 7, 56, 0.37f);
-		assert(b >= 0 && b <= 1);
-	}
-	assert(netview::wave(5, 7, 0, 0.5f) == 1);
-}

@@ -519,16 +519,6 @@ fn int chevrons(Point a, Point b, float trim_a, float trim_b, float spacing, flo
 	return n / 3;
 }
 
-// Brightness 0..1 of chevron `k` (counted from the publisher end, `spacing` px apart) for a wave
-// `wavelength` px long whose crest has moved `phase` (0..1, growing with time) of a wavelength
-// toward the recipient. Nothing moves on screen: only how bright each chevron is.
-fn float wave(int k, float spacing, float wavelength, float phase)
-{
-	if (wavelength <= 0) return 1;
-	float x = (float)k * spacing / wavelength - phase;
-	return 0.5f + 0.5f * math::cos(2 * (float)math::PI * x);
-}
-
 // Offsets a segment sideways so the two directions of one link do not overlap.
 fn void offset_pair(Point* a, Point* b, float by)
 {
