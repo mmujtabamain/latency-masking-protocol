@@ -248,6 +248,13 @@ fn int render_callback(ulong session_id, abi::RenderArena* arena, uint* root, ul
 	Element element = window.options.render();
 	if (!protocol::valid(element)) return -3;
 
+	uint stray;
+	int detached = protocol::detached(element.id, &stray);
+	if (detached)
+	{
+		io::eprintfn("gpui: %d element(s) were built but never attached (first: node %d, component %d); the host will reject this frame.",
+			detached, stray, protocol::component({ .id = stray, .generation = protocol::g_generation }));
+	}
 	protocol::finalize(arena, revision);
 	*root = element.id;
 

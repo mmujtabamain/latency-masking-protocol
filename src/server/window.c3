@@ -579,6 +579,15 @@ fn gpui::Element render_header(WorldState* state, netview::Snapshot* net, netvie
 		.child(chips);
 }
 
+fn gpui::Element render_panel(netview::Snapshot* net)
+{
+	return gpui::div().flex().flex_col().gap(8).padding(10)
+		.child(render_inspector(net))
+		.child(render_counters(net))
+		.child(render_controls_panel())
+		.child(render_feed(net));
+}
+
 fn gpui::Element render()
 {
 	WorldState state;
@@ -622,11 +631,7 @@ fn gpui::Element render()
 	}
 	main = main.child(canvas).child(gpui::div().width(size).child(render_legend(net)));
 
-	gpui::Element panel = gpui::div().flex().flex_col().gap(8).padding(10)
-		.child(render_inspector(net))
-		.child(render_counters(net))
-		.child(render_controls_panel())
-		.child(render_feed(net));
+	// Built only where it is attached: GPUI rejects a frame holding an element outside the tree.
 	gpui::Element body;
 	if (!g_show_panel)
 	{
@@ -636,12 +641,12 @@ fn gpui::Element render()
 	{
 		// One column: canvas, then the panel, scrolling together.
 		body = gpui::scroll("server-body").width_full().flex_1().scroll_y()
-			.child(gpui::div().width_full().flex().flex_col().child(main).child(panel));
+			.child(gpui::div().width_full().flex().flex_col().child(main).child(render_panel(net)));
 	}
 	else
 	{
 		body = gpui::div().width_full().flex_1().flex().overflow_hidden().child(main)
-			.child(gpui::scroll("server-panel").width(PANEL_WIDTH).flex_none().height_full().scroll_y().child(panel));
+			.child(gpui::scroll("server-panel").width(PANEL_WIDTH).flex_none().height_full().scroll_y().child(render_panel(net)));
 	}
 	return gpui::div().size_full().flex().flex_col().overflow_hidden().bg(BACKGROUND)
 		.child(render_header(&state, net, &layout))

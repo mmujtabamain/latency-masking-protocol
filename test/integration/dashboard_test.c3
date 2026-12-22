@@ -51,3 +51,18 @@ fn void dashboard_arena_validates() @test
 	assert(arena.utf8_length == 81);
 	assert(api.validate_render(&arena, root.id) == 0);
 }
+// An element built and never attached makes the host reject the whole frame (-13); the arena
+// finds such elements so the window can say so instead of going blank.
+fn void detached_elements_are_found() @test
+{
+	defer protocol::dispose();
+	protocol::begin();
+	Element root = render_dashboard();
+	assert(protocol::detached(root.id) == 0);
+	Element stray = gpui::div().child(gpui::text("built while hidden"));
+	uint first;
+	assert(protocol::detached(root.id, &first) == 1, "the stray parent; its text child is attached to it");
+	assert(first == stray.id);
+	root = root.child(stray);
+	assert(protocol::detached(root.id) == 0);
+}

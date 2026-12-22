@@ -61,12 +61,6 @@ def scene(port, spatial):
     time.sleep(7)
 
 
-# Positions in the 900x740 server window at x=466 (see shot6.png).
-WORLD, NETWORK = (1226, 50), (1307, 50)
-CONNECTIONS, INTERESTS = (708, 138), (812, 138)
-PROCESSING = (1104, 576)
-P1 = (755, 247)
-
 segments = []
 offset = 0.0
 rec = None
@@ -88,46 +82,43 @@ def end():
     rec.communicate(b"q", timeout=20)
 
 
+# Positions in the 900x740 server window at x=466 (measured from screenshots of this layout).
+WORLD, NETWORK = (1131, 50), (1210, 50)
+CONNECTIONS, INTERESTS = (728, 138), (832, 138)
+DETAILS = (1303, 49)
+CLIENT_DEBUG = (180, 738)
+P1 = (774, 228)
+
+os.environ["LMP_CLIENT_ARGS"] = "--random-motion"
+ENV["LMP_CLIENT_ARGS"] = "--random-motion"
 scene(9101, False)
 begin("seg1.mp4")
 time.sleep(0.5)
-say("The LMP server window (right) and a GUI client (left). Six adaptive bots move around the world.", 5)
-say("World view: every player, a fading trail of where it went, and an arrow per direct-preview grant.", 5)
+say("The LMP server window (right) and a GUI client started with --random-motion (left), plus six adaptive bots.", 5)
+say("World view: players, short trails and a solid line for every direct-preview route.", 4.5)
 click(*NETWORK, 0.3)
-say("Network view, Connections: the default topology. Every client sits on the server star, labelled with its RTT.", 5.5)
-say("Green dotted arrows are direct peer links, one arrow per direction the server granted.", 4.5)
-type_into(*PROCESSING, "300")
-say("Now the server waits 300 ms before simulating each input, as if it were slow or far away.", 5)
-say("Adaptive clients count that wait in their estimate, so direct paths become worth it and new routes open.", 7)
-say("On the client, remote players turn green (badge, or marker border off screen): their motion arrives peer to peer.", 6)
+say("Network view, Connections: every client on the server star, direct peer routes drawn on top.", 5)
+say("Small comets run along each route from publisher to recipient: two-way routes have one line per direction.", 6)
 click(*P1, 0.3)
-say("Clicking a player shows its session in the side panel: mode, server RTT and the routes it has in and out.", 6)
+say("Clicking a player shows its mode, server RTT and routes in the slim side panel.", 5)
 click(*INTERESTS, 0.3)
-say("Interests: the second topology. With one global group, every player hangs off the global hub.", 5.5)
-type_into(*PROCESSING, "0")
-
-say("Next, the same window with spatial interests: a 5x5 grid of cells.", 3.5)
+say("Interests: with one global group every player hangs off the global hub.", 4.5)
+click(*DETAILS, 0.3)
+say("'Hide details' gives the whole window to the topology.", 4)
+click(*DETAILS, 0.3)
+click(*CLIENT_DEBUG, 0.3)
+say("On the client, Debug unfolds the old controls; each remote square carries a small dot for its update path.", 6)
+click(*CLIENT_DEBUG, 0.3)
+say("Next, spatial interests: a 5x5 grid of cells.", 3)
 end()
 scene(9102, True)
-type_into(*PROCESSING, "300")
-time.sleep(5)
 click(*NETWORK, 0.3)
 click(*INTERESTS, 0.3)
 begin("seg2.mp4")
-say("Each cell is an interest group. Players publish in their own cell and subscribe to the 3x3 around it.", 6)
-say("The processing delay is 300 ms again, so neighbours have opened direct routes.", 4)
-say("Grant arrows only join neighbours, and the counts show each cell's publishers and subscribers.", 6)
-click(*CONNECTIONS, 0.3)
-say("Connections in spatial mode: far-apart players get no direct links at all.", 5)
+say("Each cell is an interest group: players publish in their cell and subscribe to the 3x3 around it.", 6)
+say("Routes only join neighbours, coloured by the group they belong to.", 4.5)
 click(*WORLD, 0.3)
-say("Back in the World view, the cells are drawn on the map and the arrows follow the players as they move.", 6)
-xdo("mousemove", 1200, 520)
-time.sleep(0.3)
-for _ in range(12):
-    xdo("click", 5)
-    time.sleep(0.05)
-time.sleep(0.8)
-say("Further down the side panel, the activity feed logs grants, transfers between cells and introductions.", 6)
+say("In the World view the routes follow the players; the feed logs routes opened, moved between cells and closed.", 7)
 time.sleep(1)
 end()
 (S / "list.txt").write_text("".join(f"file '{S / n}'\n" for n in segments))

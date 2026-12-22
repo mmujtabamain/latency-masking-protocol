@@ -18,6 +18,11 @@ for filter in test_shared_wire test_shared_motion test_shared_impair test_comman
     "$c3c" test --build-dir "$out/test-obj" --output-dir "$out" --test-filter "$filter" --test-quiet
 done
 
+# The GPUI arena tests need the native host (native/build_host.sh); run them when it is built.
+if ls native/prebuilt/*/libgpui_dotnet.* >/dev/null 2>&1; then
+    "$c3c" test --build-dir "$out/test-obj" --output-dir "$out" --test-filter test_dashboard --test-quiet
+fi
+
 python3 tools/smoke_release.py "$out" build/enet-smoke
 
 if [ "${1:-}" = "--gates" ]; then
