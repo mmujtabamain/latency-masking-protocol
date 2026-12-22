@@ -211,3 +211,29 @@ fn void names_read_as_words() @test
 	assert(netview::group_name(shared::CELL_GROUP_BASE + 7) == "cell 7 (2,1)");
 	assert(netview::group_color(shared::CELL_GROUP_BASE + 1) != netview::group_color(shared::CELL_GROUP_BASE + 2));
 }
+
+// The server window's breakpoints: wide (one-row header, side panel), medium (two-row header,
+// side panel) and narrow (stacked, the preset's server column), and a canvas that always fits.
+fn void window_layout_follows_the_breakpoints() @test
+{
+	netview::Layout wide = netview::layout_for(1400, 900, false, 52, 320);
+	assert(!wide.narrow && wide.one_row_header && wide.header == 52);
+	// Side by side the square fits both ways: 900 - 52 - 44 - 24 = 780 tall, 1400 - 320 - 24 wide.
+	assert(wide.canvas == 780);
+
+	netview::Layout medium = netview::layout_for(1000, 800, true, 52, 320);
+	assert(!medium.narrow && !medium.one_row_header && medium.header == 92);
+	assert(medium.canvas <= 1000 - 320 - 24 && medium.canvas <= 800 - 92 - 40 - 44 - 24);
+
+	// The server-1x2 preset column: about 640 x 1000. The canvas takes the width, the panel goes below.
+	netview::Layout column = netview::layout_for(640, 1000, true, 52, 320);
+	assert(column.narrow && !column.one_row_header);
+	assert(column.canvas == 640 - 24);
+
+	// A short, narrow window still gets a usable canvas no wider than the window.
+	netview::Layout small = netview::layout_for(420, 300, true, 52, 320);
+	assert(small.narrow && small.header == 124);
+	assert(small.canvas >= 160 && small.canvas <= 420 - 24);
+	// Never below the minimum even when nothing fits.
+	assert(netview::layout_for(100, 100, false, 52, 320).canvas == 160);
+}

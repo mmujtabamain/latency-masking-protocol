@@ -517,3 +517,38 @@ fn bool is_spatial(Snapshot* snap)
 	}
 	return false;
 }
+
+// ---- Window layout ----------------------------------------------------------------------------
+
+// Breakpoints. Wide: header in one row, side panel on the right. Medium: header in two rows
+// (title and tabs, then the status chips), panel still on the right. Narrow (the preset's server
+// column, phones-sized windows): everything stacks in one scrolling column, panel under the canvas.
+const float WIDE = 1240;
+const float NARROW = 860;
+
+struct Layout
+{
+	bool narrow;
+	bool one_row_header;
+	float header;
+	float canvas;
+}
+
+fn Layout layout_for(float width, float height, bool network, float one_row_header, float panel_width)
+{
+	Layout l;
+	l.narrow = width < NARROW;
+	l.one_row_header = width >= WIDE;
+	l.header = l.one_row_header ? one_row_header : (width < 520 ? 124 : 92);
+	float toolbar = network ? (width < 620 ? 76 : 40) : 0;
+	float legend = width < 620 ? 70 : 44;
+	float panel = l.narrow ? 0 : panel_width;
+	float across = width - panel - 24;
+	float down = height - l.header - toolbar - legend - 24;
+	// Stacked: the canvas fills the width and the panel scrolls below it, so height only caps it
+	// loosely; side by side it must fit both ways.
+	l.canvas = l.narrow ? math::min(across, math::max(down, across * 0.75f)) : math::min(across, down);
+	l.canvas = math::max(l.canvas, 160.0f);
+	return l;
+}
+

@@ -498,16 +498,16 @@ fn gpui::Element render_controls_panel()
 	int applied = mem::@atomic_load(g_processing_delay_ms);
 	bool relay = mem::@atomic_load(g_relay_enabled);
 	gpui::Element box = section("Controls")
+		.child(label("Processing delay (ms before each input is simulated)", MUTED, 12))
 		.child(gpui::div().flex().items_center().gap(8)
-			.child(label("Processing delay ms", MUTED, 12).flex_1())
 			.child(gpui::input("processing-delay").width(64).value(g_processing_delay.value())
 				.on_change(&processing_delay_changed).on_submit(&submit_processing_delay))
 			.child(gpui::button("Apply").padding_x(10).height(28).rounded(6).bg(0xE4E4E7FF).text_color(0x18181BFF)
 				.hover_bg(0xF4F4F5FF).on_click(&apply_processing_delay)))
 		.child(label(g_processing_delay.invalid ? string::tformat("Enter 0 to %d ms.", shared::MAX_DELAY_MS)
-			: string::tformat("Active: %d ms before each input is simulated", applied), g_processing_delay.invalid ? WARN : FAINT, 11))
+			: string::tformat("Active: %d ms", applied), g_processing_delay.invalid ? WARN : FAINT, 11))
+		.child(label("Server send delay (ms) and loss (%)", MUTED, 12))
 		.child(gpui::div().flex().items_center().gap(8)
-			.child(label("Server send delay ms / loss %", MUTED, 12).flex_1())
 			.child(gpui::input("live-delay").width(52).value(g_live_delay.value())
 				.on_change(&live_delay_changed).on_submit(&submit_live_delay))
 			.child(gpui::input("live-loss").width(44).value(g_live_loss.value())
@@ -556,7 +556,7 @@ fn gpui::Element render_feed(netview::Snapshot* net)
 
 // ---- Window -----------------------------------------------------------------------------------
 
-fn gpui::Element render_header(WorldState* state, netview::Snapshot* net)
+fn gpui::Element render_header(WorldState* state, netview::Snapshot* net, netview::Layout* layout)
 {
 	int links;
 	int pending;
@@ -572,18 +572,26 @@ fn gpui::Element render_header(WorldState* state, netview::Snapshot* net)
 		}
 	}
 	bool spatial = netview::is_spatial(net) || g_spatial;
-	return gpui::div().width_full().height(HEADER_HEIGHT).flex_none().flex().items_center().gap(10).padding_x(16)
-		.bg(SURFACE)
-		.child(label("LMP Server", INK, 15).text_weight(700))
-		.child(label(string::tformat("%s:%d", g_bind, g_port), FAINT, 12))
+	gpui::Element chips = gpui::div().flex().flex_wrap(1).gap(6).items_center()
 		.child(chip(string::tformat("%d players", state.count), INK))
 		.child(chip(string::tformat("%d peer links", links), links ? PEER_LINK : MUTED))
 		.child(chip(string::tformat("%d introductions", pending), pending ? PENDING_LINK : MUTED))
 		.child(chip(string::tformat("%d grants", net.grant_count), net.grant_count ? INK : MUTED))
-		.child(chip(spatial ? "spatial interests" : "global interest", spatial ? ACCENT : MUTED))
-		.child(gpui::div().flex_1())
+		.child(chip(spatial ? "spatial interests" : "global interest", spatial ? ACCENT : MUTED));
+	gpui::Element title = gpui::div().flex().items_center().gap(10).min_width(0)
+		.child(label("LMP Server", INK, 15).text_weight(700).flex_none());
+	if (!layout.narrow) title = title.child(label(string::tformat("%s:%d", g_bind, g_port), FAINT, 12).flex_none());
+	gpui::Element tabs = gpui::div().flex().gap(6).flex_none()
 		.child(tab("World", g_view == View.WORLD, &show_world))
 		.child(tab("Network", g_view == View.NETWORK, &show_network));
+	gpui::Element header = gpui::div().width_full().height(layout.header).flex_none().bg(SURFACE).padding_x(16).overflow_hidden();
+	if (layout.one_row_header)
+	{
+		return header.flex().items_center().gap(12).child(title).child(chips).child(gpui::div().flex_1()).child(tabs);
+	}
+	return header.flex().flex_col().justify_center().gap(8)
+		.child(gpui::div().flex().items_center().justify_between().gap(8).child(title).child(tabs))
+		.child(chips);
 }
 
 fn gpui::Element render()
@@ -605,10 +613,8 @@ fn gpui::Element render()
 	float width = VIEW_WIDTH;
 	float height = VIEW_HEIGHT;
 	gpui::viewport_size(&width, &height);
-	bool narrow = width < 900;
-	float panel = narrow ? 0 : PANEL_WIDTH;
-	float toolbar = g_view == View.NETWORK ? 40 : 0;
-	float size = math::max(0.0f, math::min(width - panel - 32, height - HEADER_HEIGHT - toolbar - 64));
+	netview::Layout layout = netview::layout_for(width, height, g_view == View.NETWORK, HEADER_HEIGHT, PANEL_WIDTH);
+	float size = layout.canvas;
 
 	gpui::Element canvas;
 	if (g_view == View.WORLD)
@@ -619,29 +625,38 @@ fn gpui::Element render()
 	{
 		canvas = g_topology == Topology.CONNECTIONS ? render_connections(net, size) : render_interests(net, size);
 	}
-	gpui::Element main = gpui::div().flex_1().flex().flex_col().items_center().gap(8).padding(12).overflow_hidden();
+	gpui::Element main = gpui::div().flex().flex_col().items_center().gap(8).padding(12);
+	if (!layout.narrow) main = main.flex_1().overflow_hidden();
 	if (g_view == View.NETWORK)
 	{
-		main = main.child(gpui::div().flex().gap(8).items_center()
+		gpui::Element bar = gpui::div().flex().flex_wrap(1).gap(8).items_center().justify_center().width(size)
 			.child(tab("Connections", g_topology == Topology.CONNECTIONS, &show_connections))
 			.child(tab("Interests", g_topology == Topology.INTERESTS, &show_interests))
 			.child(label(g_topology == Topology.CONNECTIONS
-				? "  Default topology: the server star with the direct peer links on top"
-				: "  Interest topology: who publishes where and the directed grants per group", FAINT, 12)));
+				? "Default topology: the server star with the direct peer links on top"
+				: "Interest topology: who publishes where and the directed grants per group", FAINT, 12));
+		main = main.child(bar);
 	}
 	main = main.child(canvas).child(gpui::div().width(size).child(render_legend(net)));
 
-	gpui::Element body = gpui::div().width_full().flex_1().flex().overflow_hidden().child(main);
-	if (!narrow)
+	gpui::Element panel = gpui::div().flex().flex_col().gap(10).padding(12)
+		.child(render_inspector(net))
+		.child(render_counters(net))
+		.child(render_controls_panel())
+		.child(render_feed(net));
+	gpui::Element body;
+	if (layout.narrow)
 	{
-		body = body.child(gpui::scroll("server-panel").width(PANEL_WIDTH).flex_none().height_full().scroll_y()
-			.child(gpui::div().flex().flex_col().gap(10).padding(12)
-				.child(render_inspector(net))
-				.child(render_counters(net))
-				.child(render_controls_panel())
-				.child(render_feed(net))));
+		// One column: canvas, then the panel, scrolling together.
+		body = gpui::scroll("server-body").width_full().flex_1().scroll_y()
+			.child(gpui::div().width_full().flex().flex_col().child(main).child(panel));
+	}
+	else
+	{
+		body = gpui::div().width_full().flex_1().flex().overflow_hidden().child(main)
+			.child(gpui::scroll("server-panel").width(PANEL_WIDTH).flex_none().height_full().scroll_y().child(panel));
 	}
 	return gpui::div().size_full().flex().flex_col().overflow_hidden().bg(BACKGROUND)
-		.child(render_header(&state, net))
+		.child(render_header(&state, net, &layout))
 		.child(body);
 }
