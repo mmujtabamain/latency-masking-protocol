@@ -2,9 +2,12 @@ package com.mmujtabamain.lmpnetplay.client;
 
 import com.mmujtabamain.lmpnetplay.action.Action;
 import com.mmujtabamain.lmpnetplay.lmp.LmpClient;
+import java.util.List;
 import java.util.WeakHashMap;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.PositionPath;
+import net.minecraft.world.entity.PositionStep;
 import net.minecraft.world.phys.Vec3;
 
 /** Vanilla still advances its delta codec. Only defer its visual targets while LMP leads. */
@@ -42,9 +45,16 @@ public final class Prediction {
 		Action previous = state.shown;
 		state.shown = action;
 		if (previous == null || !previous.matches(action.x(), action.y(), action.z(), action.yRot(), action.xRot(), 0, 0))
-			player.moveOrInterpolateTo(new Vec3(action.x(), action.y(), action.z()), action.yRot(), action.xRot());
+			retarget(player, new Vec3(action.x(), action.y(), action.z()), action.yRot(), action.xRot());
 		if (previous == null || previous.headYRot() != action.headYRot()) player.lerpHeadTo(action.headYRot());
 		state.showFlags(player);
+	}
+
+	// Absolute previews supersede queued steps. Preserve Minecraft's frame interpolation
+	// while taking exactly one client tick to reach the latest position.
+	private static void retarget(RemotePlayer player, Vec3 position, float yaw, float pitch) {
+		var path = PositionPath.stepped(List.of(new PositionStep(position, 1)), true);
+		player.moveOrInterpolateTo(path, yaw, pitch);
 	}
 
 	private void showFlags(RemotePlayer player) {
@@ -85,7 +95,7 @@ public final class Prediction {
 	private void restore(RemotePlayer player) {
 		// Vanilla quantizes relative positions and angles.
 		if (!shown.matches(position.x, position.y, position.z, yaw, pitch, 1.0 / 4096, 360f / 256))
-			player.moveOrInterpolateTo(position, yaw, pitch);
+			retarget(player, position, yaw, pitch);
 		if (!Action.sameAngle(shown.headYRot(), head, 360f / 256)) player.lerpHeadTo(head);
 		if (player.isShiftKeyDown() != sneak) player.setShiftKeyDown(sneak);
 		if (player.isSprinting() != sprint) player.setSprinting(sprint);
