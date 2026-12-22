@@ -194,10 +194,10 @@ On the client, **Show server positions** outlines the latest received
 coordinates. The gap between an outline and its box shows how far prediction
 or remote interpolation differs from the latest snapshot.
 
-**Sending delay** postpones the client connection and the release of predicted
-movement to ENet. **Processing delay** defers player admission and movement
-on the server. Both range from 0 to 2000 ms. Snapshot delivery continues
-independently of these delays.
+**Sending delay** and **Receiving delay** independently hold outgoing and incoming
+datagrams on both server and direct peer connections. ENet measures these delays in
+its round trips. **Processing delay** defers admission and movement on the server.
+Each control accepts 0 to 2000 ms. Large combined delays can trigger timeouts.
 
 ## ENet networking
 

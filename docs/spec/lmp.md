@@ -303,9 +303,9 @@ of the two is shown; a preview older than what the server has confirmed is never
 - **Upstream**: a custom payload `lmp-netplay:lmp` in the play phase, both directions,
   holding one channel byte then the record bytes (at most 1200). The game connection is TCP,
   so every channel is reliable and ordered.
-- **Operations**: the vanilla movement packets carry the authoritative movement; a serverbound
+- **Operations**: vanilla packets carry gameplay operations. A serverbound
   payload `lmp-netplay:seq` (varlong sequence, then the action element as a varint-prefixed byte
-  array) gives the sequence of the action sent in that tick and the element to relay. The
+  array) follows the triggering packet and gives the sequence and element to relay. The
   server's coverage for a player is the highest sequence it has received, sent after the
   vanilla entity update of that tick.
 - **Peer links**: TCP on the game's own Netty event loops, framed with the game's varint-21
@@ -316,7 +316,7 @@ of the two is shown; a preview older than what the server has confirmed is never
 
 ### 10.3 Minecraft action element
 
-The COVERED element of the Minecraft example, 40 bytes, big-endian:
+The Minecraft COVERED element starts with a 40-byte big-endian prefix.
 
 | Offset | Field | Type |
 | --- | --- | --- |
@@ -326,7 +326,11 @@ The COVERED element of the Minecraft example, 40 bytes, big-endian:
 | 37 | swing counter (increments per arm swing, wraps) | u8 |
 | 38 | reserved, 0 | u16 |
 
-An element with a non-finite number MUST be dropped.
+An optional tail contains up to five 16-byte records, each a packed Minecraft block
+position (i64), original state ID (i32) and predicted state ID (i32), all big-endian.
+A receiver MUST drop malformed lengths and non-finite coordinates or angles. A peer
+edit is temporary. Only vanilla server updates can commit world state. Coverage without
+a block update expires the edit. Older 40-byte clients discard extended elements.
 
 ## 11. Security rules
 

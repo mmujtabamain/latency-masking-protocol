@@ -26,6 +26,7 @@ extern fn int lmp_peer_address(void* host, int slot, uint* ipv4, int* port);
 extern fn int lmp_peer_rtt(void* host, int slot, uint* rtt, uint* variance);
 extern fn int lmp_peer_connected(void* host, int slot);
 extern fn int lmp_wait(void* a, void* b, uint timeout);
+extern fn int lmp_receive_delay(void* host, uint delay_us);
 extern fn int lmp_impair(void* host, int port, uint delay_us, uint jitter_us, uint loss_ppm);
 extern fn void lmp_impair_seed(ulong seed);
 extern fn void lmp_impair_stats(ulong* dropped, ulong* delayed, ulong* overflow);
@@ -108,6 +109,9 @@ fn void Host.add_traffic(Host* self, Traffic* total)
 }
 
 // Seeded delay, jitter and loss beneath ENet for datagrams this host sends to `port` (0: all).
+fn bool Host.receive_delay(Host* self, uint delay_us)
+	=> self.handle != null && lmp_receive_delay(self.handle, delay_us) == 0;
+
 fn bool Host.impair(Host* self, int port, uint delay_us, uint jitter_us, uint loss_ppm)
 	=> self.handle != null && lmp_impair(self.handle, port, delay_us, jitter_us, loss_ppm) == 0;
 

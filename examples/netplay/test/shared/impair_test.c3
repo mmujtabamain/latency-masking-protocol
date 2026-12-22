@@ -71,3 +71,40 @@ fn void impairment_overflow_is_counted_apart_from_configured_loss() @test
 	sender.close();
 	receiver.close();
 }
+
+fn void receive_delay_holds_handshake_across_live_change() @test
+{
+	enet::enet_initialize();
+	enet::Host receiver;
+	enet::Host sender;
+	int port;
+	int source;
+	assert(receiver.listen(2, 2, &port));
+	assert(sender.listen(2, 2, &source));
+	defer receiver.close();
+	defer sender.close();
+	assert(receiver.receive_delay(40_000));
+	ulong delayed = shared::impair_counters().delayed;
+	long start = shared::now_us();
+	assert(sender.connect(0x7f000001, port, 2, 0) >= 0);
+	sender.flush();
+	enet::Event event;
+	// A successful flush does not mean the loopback socket is already readable.
+	while (shared::impair_counters().delayed == delayed)
+	{
+		assert(shared::now_us() < start + 500_000, "no datagram entered the receive queue");
+		assert(receiver.poll(&event) == 0);
+	}
+	assert(receiver.receive_delay(0));
+	while (shared::now_us() < start + 1_000_000)
+	{
+		(void)sender.poll(&event);
+		if (receiver.poll(&event) == enet::CONNECT)
+		{
+			assert(shared::now_us() >= start + 40_000);
+			return;
+		}
+		enet::wait(&receiver, &sender, 1);
+	}
+	assert(false, "delayed handshake timed out");
+}

@@ -10,5 +10,7 @@
   "lmp-netplay.client.showServerHitboxes": "Show server hitboxes",
   "lmp-netplay.client.showServerHitboxes.desc": "Draw a cyan box at each remote player's last server position.",
   "lmp-netplay.client.sendingDelayMs": "Sending delay (ms)",
-  "lmp-netplay.client.sendingDelayMs.desc": "Everything this client sends, to the server and over direct links, is held this long first."
+  "lmp-netplay.client.sendingDelayMs.desc": "Everything this client sends, to the server and over direct links, is held this long first.",
+  "lmp-netplay.client.receivingDelayMs": "Receiving delay (ms)",
+  "lmp-netplay.client.receivingDelayMs.desc": "Everything this client receives, from the server and over direct links, is held this long first."
 }

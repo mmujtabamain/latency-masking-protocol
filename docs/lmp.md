@@ -88,7 +88,7 @@ transfers existing routes to the new group in one control message.
   previews, corrections, expiries and fallbacks. Unknown measurements read "unknown".
 - The client's bottom bar has **Random motion** (the player walks itself around the world, turning
   away from walls; held keys still steer; `client --random-motion` turns it on at launch) and
-  **Debug**, which unfolds the sending delay, server positions, update paths and peer diagnostics.
+  **Debug**, which unfolds sending and receiving delays, server positions, update paths and peer diagnostics.
   With **Show update paths** on (the default), each remote player carries a small dot: green
   **direct** (a preview arrived on a direct route in the last 250 ms), blue **relay** (previews
   arrive, but not on a direct route) or grey **server** (snapshots and interpolation only).

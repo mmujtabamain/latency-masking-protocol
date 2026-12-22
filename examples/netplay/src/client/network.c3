@@ -38,13 +38,6 @@ fn int network_thread(void* argument)
 	WorkerArg* arg = (WorkerArg*)argument;
 	uint attempt = arg.attempt;
 	mem::free(arg);
-	Clock start = clock::now() + time::ms(mem::@atomic_load(g_sending_delay_ms));
-	while (clock::now() < start)
-	{
-		if (!attempt_is_current(attempt)) return 0;
-		(void)thread::sleep_ms(4);
-	}
-
 	Session* session = mem::new(Session);
 	defer mem::free(session);
 	lmp::Config config = lmp::default_config();
@@ -58,8 +51,25 @@ fn int network_thread(void* argument)
 	defer session.close();
 	Clock next = {};
 	long next_frame;
+	int last_send = -1;
+	int last_receive = -1;
 	while (attempt_is_current(attempt))
 	{
+		int send = mem::@atomic_load(g_sending_delay_ms);
+		int receive = mem::@atomic_load(g_receiving_delay_ms);
+		if (send != last_send || receive != last_receive)
+		{
+			uint tx = (uint)send * 1000;
+			uint rx = (uint)receive * 1000;
+			if (!session.upstream.impair(0, tx, 0, 0) || !session.upstream.receive_delay(rx) ||
+				(session.peers.is_open() && (!session.peers.impair(0, tx, 0, 0) || !session.peers.receive_delay(rx))))
+			{
+				set_error("Could not configure network delays.", attempt);
+				return 1;
+			}
+			last_send = send;
+			last_receive = receive;
+		}
 		PollResult result = session.poll(1);
 		if (result == PollResult.FAILED) break;
 		if (result == PollResult.SNAPSHOT)
@@ -83,11 +93,10 @@ fn int network_thread(void* argument)
 		if (now - next > 4 * shared::TICK) next = now;
 		while (now >= next)
 		{
-			int delay = mem::@atomic_load(g_sending_delay_ms);
 			// Held keys always steer; otherwise Random motion walks the player around.
 			MoveInput input = input_direction(g_held);
 			if (g_random_motion && !input.dx && !input.dy) input = g_wander.wander(g_wander_tick++, g_prediction.position);
-			if (!g_prediction.push(input, next + time::ms(delay)))
+			if (!g_prediction.push(input, next))
 			{
 				g_state_mutex.unlock();
 				set_error("Input history exhausted. Reconnect to synchronize.", attempt);

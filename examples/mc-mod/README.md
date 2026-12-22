@@ -15,12 +15,17 @@ authority. It is a server and client mod in one jar, with a pure-Java LMP implem
   dials the other over TCP on Minecraft's own Netty event loops and framing. They exchange a
   Peer hello, measure the round trip with three probes, and the server grants a route each way
   when the direct path saves at least 10 ms (spec 9).
-- **What travels directly**: every client tick, a 40-byte action (position, look, head yaw,
-  ground/sneak/sprint/swim/elytra flags and an arm-swing counter; spec 10.3), with the two
-  previous ones for redundancy.
-- **Settling**: the vanilla movement packets stay authoritative. Each tick the client tells the
-  server the action's sequence (`lmp-netplay:seq`); after the vanilla entity update the server
-  sends COVERAGE, and anything at or below it is settled. The receiving client moves the other
+- **Packet timing**. After Minecraft queues a gameplay packet on the client thread, LMP
+  publishes changed public state. An idle heartbeat keeps the stream active. The original
+  packet stays on the server connection. The 40-byte player state can carry up to five
+  block changes from Minecraft's local prediction handler.
+- **World prediction**. A peer can preview a nearby block edit in a loaded chunk when
+  the original state agrees. The collision shape changes with the block. A vanilla block
+  update settles the edit. Coverage without a matching update, expiry or tracking loss
+  restores the original state. Local interactions take priority. Block entities, additional
+  writes beyond the limit, drops and server-side simulation use vanilla networking.
+- **Settling**. Each preview has a sequence (`lmp-netplay:seq`). After the vanilla entity
+  update the server sends COVERAGE to settle that sequence and earlier ones. The receiving client moves the other
   player to the newest unsettled direct action. Vanilla updates still advance the position
   codec. When coverage catches up, matching targets need no animation and differences correct
   the displayed pose. Only default main-hand swings are previewed.
@@ -31,7 +36,7 @@ authority. It is a server and client mod in one jar, with a pure-Java LMP implem
 | --- | --- |
 | `lmp` | The protocol: codec, record types, `LmpServer`, `LmpClient` (no Minecraft imports) |
 | `net` | The payloads and `PeerNet` (direct links on Minecraft's Netty) |
-| `action` | The 40-byte action element |
+| `action` | Player state and optional block changes |
 | `server` | Server side: sessions, tracking as interest, coverage, logging |
 | `client` | Client side: publishing, applying direct actions, the HUD overlay, mixins, config |
 
@@ -74,9 +79,10 @@ server console.
 
 | Client | |
 | --- | --- |
-| `lmp` | On (default): direct previews where faster, the server relay where there is no route. Off: vanilla movement only |
+| `lmp` | On (default): direct previews where faster, the server relay where there is no route. Off: vanilla display only |
 | `showServerHitboxes` | Draw a cyan hitbox at each remote player's last server position (off by default). Enable with `/config client showServerHitboxes true`. |
 | `sendingDelayMs` | Everything this client sends (game connection and direct links) is held this long (0 to 2000) |
+| `receivingDelayMs` | Everything this client receives (game connection and direct links) is held this long (0 to 2000) |
 
 | Server | |
 | --- | --- |

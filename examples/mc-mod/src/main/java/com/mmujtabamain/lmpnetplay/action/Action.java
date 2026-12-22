@@ -3,9 +3,9 @@ package com.mmujtabamain.lmpnetplay.action;
 import java.nio.ByteBuffer;
 
 /**
- * One tick of a player's visible actions, the element of the COVERED movement stream: position,
+ * The fixed prefix of a player's visible actions, the element of the COVERED movement stream: position,
  * look, head yaw, pose flags and an arm-swing counter. 40 bytes, big-endian (spec 10.3).
- * It carries absolute state, so the newest element above coverage is all a receiver needs.
+ * An optional BlockChange tail carries vanilla predicted writes for this sequence.
  */
 public record Action(double x, double y, double z, float yRot, float xRot, float headYRot, int flags, int swings) {
 	public static final int SIZE = 40;
@@ -24,7 +24,7 @@ public record Action(double x, double y, double z, float yRot, float xRot, float
 
 	/** Decodes an element; null when it is not one, or holds a non-finite number. */
 	public static Action decode(byte[] bytes) {
-		if (bytes == null || bytes.length != SIZE) return null;
+		if (bytes == null || !BlockChange.validLength(bytes.length)) return null;
 		ByteBuffer b = ByteBuffer.wrap(bytes);
 		Action a = new Action(b.getDouble(), b.getDouble(), b.getDouble(), b.getFloat(), b.getFloat(), b.getFloat(),
 			b.get() & 0xFF, b.get() & 0xFF);

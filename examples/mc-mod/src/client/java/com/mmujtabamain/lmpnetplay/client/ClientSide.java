@@ -22,6 +22,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.Connection;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.client.multiplayer.PlayerInfo;
@@ -33,7 +34,7 @@ import net.minecraft.world.item.component.SwingAnimation;
 
 /**
  * Client adapter: says HELLO on the game connection, runs the peer links ({@link PeerNet}),
- * publishes this player's action each tick and shows nearby players' direct previews at once.
+ * publishes changed state after outgoing packets and shows nearby players' direct previews at once.
  * Vanilla entity updates still arrive and, through coverage, take over again.
  */
 public final class ClientSide {
@@ -52,6 +53,8 @@ public final class ClientSide {
 	private static final Map<LmpClient.Publisher, SwingTracker> shownSwings = new WeakHashMap<>();
 	private static long nextLog;
 	private static long sequence;
+	private static Action lastSent;
+	private static long lastSentAt;
 
 	private ClientSide() {}
 
@@ -96,6 +99,7 @@ public final class ClientSide {
 			}
 		});
 		net.sendDelay = new DelayHandler.Direction(() -> config.sendingDelayMs, null);
+		net.receiveDelay = new DelayHandler.Direction(() -> config.receivingDelayMs, null);
 		int port = net.listen(0);
 		peerPort = port;
 		appliedMode = mode();
@@ -126,6 +130,8 @@ public final class ClientSide {
 		if (net != null) net.close();
 		net = null;
 		core = null;
+		lastSent = null;
+		BlockPredictions.reset(null);
 		Prediction.reconcile(null, now());
 		shownSwings.clear();
 	}
@@ -149,17 +155,7 @@ public final class ClientSide {
 		if (info != null && info.getLatency() > 0) c.rtt = info.getLatency() * Lmp.MS;
 		c.service(now);
 		if (!c.welcomed()) return;
-		// The vanilla movement packet of this tick is already queued; name its sequence after it.
-		long seq = c.nextSequence();
-		sequence = seq;
-		int flags = (self.onGround() ? Action.ON_GROUND : 0) | (self.isShiftKeyDown() ? Action.SNEAKING : 0) |
-			(self.isSprinting() ? Action.SPRINTING : 0) | (self.isSwimming() ? Action.SWIMMING : 0) |
-			(self.isFallFlying() ? Action.FALL_FLYING : 0);
-		Action a = new Action(self.getX(), self.getY(), self.getZ(), self.getYRot(), self.getXRot(), self.getYHeadRot(), flags,
-			swings & 0xFF);
-		byte[] element = a.encode();
-		ClientPlayNetworking.send(new ActionSequencePayload(seq, element));
-		c.publish(seq, element, now);
+		publish(c, self, now); // Heartbeat for idle connections and changes between packets.
 		applyAll(mc);
 		if (now >= nextLog) {
 			nextLog = now + LOG_INTERVAL;
@@ -167,11 +163,36 @@ public final class ClientSide {
 		}
 	}
 
+	public static void packetSent(Connection connection) {
+		Minecraft mc = Minecraft.getInstance();
+		if (mc == null || !mc.isSameThread() || mc.getConnection() == null ||
+			mc.getConnection().getConnection() != connection || mc.player == null ||
+			core == null || !core.welcomed() || appliedMode == Mode.SERVER) return;
+		publish(core, mc.player, now());
+	}
+
+	private static void publish(LmpClient c, LocalPlayer self, long now) {
+		int flags = (self.onGround() ? Action.ON_GROUND : 0) | (self.isShiftKeyDown() ? Action.SNEAKING : 0) |
+			(self.isSprinting() ? Action.SPRINTING : 0) | (self.isSwimming() ? Action.SWIMMING : 0) |
+			(self.isFallFlying() ? Action.FALL_FLYING : 0);
+		Action a = new Action(self.getX(), self.getY(), self.getZ(), self.getYRot(), self.getXRot(), self.getYHeadRot(), flags,
+			swings & 0xFF);
+		if (a.equals(lastSent) && !BlockPredictions.changed() && now - lastSentAt < 50 * Lmp.MS) return;
+		lastSent = a;
+		lastSentAt = now;
+		long seq = c.nextSequence();
+		sequence = seq;
+		byte[] element = BlockPredictions.drain(a);
+		ClientPlayNetworking.send(new ActionSequencePayload(seq, element));
+		c.publish(seq, element, now);
+	}
+
 	/** Shows every remote player's newest uncovered direct preview. Also called after vanilla moves. */
 	public static void applyAll(Minecraft mc) {
 		LmpClient c = core;
 		if (c == null || mc.level == null) return;
 		long now = now();
+		BlockPredictions.reconcile(mc.level, appliedMode == Mode.SERVER ? null : c, now);
 		Prediction.reconcile(appliedMode == Mode.SERVER ? null : c, now);
 		if (appliedMode == Mode.SERVER) return;
 		for (LmpClient.Publisher p : c.publishers()) {
@@ -180,6 +201,7 @@ public final class ClientSide {
 			Action a = Action.decode(p.latest(now, c.config.expiry));
 			Entity e = mc.level.getEntity(id);
 			if (a == null || !(e instanceof RemotePlayer rp)) continue;
+			BlockPredictions.receive(rp, p, c.config.expiry);
 			apply(rp, p, a, now, c.config.expiry);
 		}
 	}
@@ -209,16 +231,17 @@ public final class ClientSide {
 
 	private static final long LOG_INTERVAL = 10 * Lmp.SEC;
 
-	/** The network simulation stage at the head of the game connection: holds everything sent. */
+	/** The network simulation stage at the head of the game connection: holds everything sent and received. */
 	private static void installDelay(Minecraft mc) {
 		try {
 			if (mc.getConnection() == null) return;
 			Channel ch = ((ConnectionAccessor) mc.getConnection().getConnection()).lmpNetplay$channel();
 			if (ch == null || ch.pipeline().get(DelayHandler.NAME) != null) return;
-			ch.pipeline().addFirst(DelayHandler.NAME, new DelayHandler(null,
+			ch.pipeline().addFirst(DelayHandler.NAME, new DelayHandler(
+				new DelayHandler.Direction(() -> config.receivingDelayMs, null),
 				new DelayHandler.Direction(() -> config.sendingDelayMs, null)));
 		} catch (RuntimeException e) {
-			LmpNetplay.LOGGER.warn("LMP: could not install the simulated send delay: {}", e.toString());
+			LmpNetplay.LOGGER.warn("LMP: could not install the simulated network delay: {}", e.toString());
 		}
 	}
 
@@ -255,7 +278,8 @@ public final class ClientSide {
 		}
 		long now = now();
 		long lead = c.metrics.leadCount == 0 ? 0 : c.metrics.leadSum / c.metrics.leadCount / Lmp.MS;
-		String sim = config.sendingDelayMs > 0 ? ", sending delay " + config.sendingDelayMs + " ms" : "";
+		String sim = (config.sendingDelayMs > 0 ? ", sending delay " + config.sendingDelayMs + " ms" : "") +
+			(config.receivingDelayMs > 0 ? ", receiving delay " + config.receivingDelayMs + " ms" : "");
 		lines.add((appliedMode == Mode.SERVER ? "LMP off" : "LMP on") + ": " + c.grants().size() + " routes, " + c.links().size() +
 			" links, previews lead vanilla by " + lead + " ms" + sim);
 		if (mc.level == null) return lines;

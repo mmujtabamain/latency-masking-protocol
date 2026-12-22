@@ -55,6 +55,21 @@ class DelayHandlerTest {
 	}
 
 	@Test
+	void inboundAndOutboundDelaysAreIndependent() throws InterruptedException {
+		EmbeddedChannel ch = new EmbeddedChannel(new DelayHandler(new DelayHandler.Direction(() -> 30, null),
+			new DelayHandler.Direction(() -> 120, null)));
+		ch.writeInbound(1);
+		ch.writeOutbound(2);
+		assertNull(ch.readInbound());
+		waitMs(ch, 70);
+		assertEquals(1, ch.<Integer>readInbound(), "inbound held for the outbound delay");
+		assertNull(ch.readOutbound(), "outbound released before its longer delay");
+		waitMs(ch, 90);
+		assertEquals(2, ch.<Integer>readOutbound());
+		ch.finishAndReleaseAll();
+	}
+
+	@Test
 	void orderIsKeptWhenTheDelayShrinks() throws InterruptedException {
 		AtomicInteger delay = new AtomicInteger(100);
 		EmbeddedChannel ch = new EmbeddedChannel(new DelayHandler(null, new DelayHandler.Direction(delay::get, null)));

@@ -69,6 +69,8 @@ bool g_random_motion;           // --random-motion or the Random motion button: 
 game::Script g_wander;
 long g_wander_tick;
 UiState g_last_ui_state;
+int g_receiving_delay_ms;
+DelayField g_receiving_delay = { .draft[0] = '0', .length = 1 };
 int g_sending_delay_ms;
 DelayField g_sending_delay = { .draft[0] = '0', .length = 1 };
 
@@ -176,12 +178,20 @@ fn void sending_delay_changed(String value)
 	g_sending_delay.edit(value);
 }
 
-fn bool store_sending_delay()
+fn void receiving_delay_changed(String value)
 {
-	int delay = g_sending_delay.milliseconds();
-	g_sending_delay.invalid = delay < 0;
-	if (g_sending_delay.invalid) return false;
-	mem::@atomic_store(g_sending_delay_ms, delay);
+	g_receiving_delay.edit(value);
+}
+
+fn bool store_delays()
+{
+	int send = g_sending_delay.milliseconds();
+	int receive = g_receiving_delay.milliseconds();
+	g_sending_delay.invalid = send < 0;
+	g_receiving_delay.invalid = receive < 0;
+	if (send < 0 || receive < 0) return false;
+	mem::@atomic_store(g_sending_delay_ms, send);
+	mem::@atomic_store(g_receiving_delay_ms, receive);
 	return true;
 }
 
@@ -190,19 +200,25 @@ fn void focus_world()
 	(void)gpui::focus("world");
 }
 
-fn void apply_sending_delay()
+fn void apply_delays()
 {
-	if (store_sending_delay() && g_last_ui_state == UiState.CONNECTED) focus_world();
+	if (store_delays() && g_last_ui_state == UiState.CONNECTED) focus_world();
 	(void)gpui::notify();
 }
 
 fn void submit_sending_delay(String value)
 {
 	sending_delay_changed(value);
-	apply_sending_delay();
+	apply_delays();
 }
 
-fn void sending_delay_focus_changed(bool focused)
+fn void submit_receiving_delay(String value)
+{
+	receiving_delay_changed(value);
+	apply_delays();
+}
+
+fn void delay_focus_changed(bool focused)
 {
 	if (!focused) return;
 	g_state_mutex.lock()!!;
@@ -216,7 +232,7 @@ fn void connect_clicked()
 	UiState state = g_client.state;
 	g_state_mutex.unlock();
 	if (state != UiState.DISCONNECTED && state != UiState.ERROR) return;
-	if (!store_sending_delay())
+	if (!store_delays())
 	{
 		(void)gpui::notify();
 		return;
@@ -303,21 +319,26 @@ fn MoveInput input_direction(uint held)
 	};
 }
 
-fn gpui::Element render_sending_delay()
+fn gpui::Element render_delays()
 {
 	int applied = mem::@atomic_load(g_sending_delay_ms);
-	gpui::Element status = g_sending_delay.invalid
+	gpui::Element status = g_sending_delay.invalid || g_receiving_delay.invalid
 		? gpui::textf("Enter a whole number from 0 to %d ms.", shared::MAX_DELAY_MS).text_color(0xFCA5A5FF)
-		: gpui::textf("Active delay %d ms", applied).text_color(0xA1A1AAFF);
+		: gpui::textf("Active: send %d ms, receive %d ms", applied, mem::@atomic_load(g_receiving_delay_ms)).text_color(0xA1A1AAFF);
 	return gpui::div().flex().flex_col().gap(4)
 		.child(gpui::div().flex().items_center().gap(8)
 			.child(gpui::text("Sending delay (ms)").text_size(12).text_color(0xD4D4D8FF))
 			.child(gpui::input("sending-delay").width(68).value(g_sending_delay.value())
 				.on_change(&sending_delay_changed).on_submit(&submit_sending_delay)
-				.on_focus_changed(&sending_delay_focus_changed))
+				.on_focus_changed(&delay_focus_changed)))
+		.child(gpui::div().flex().items_center().gap(8)
+			.child(gpui::text("Receiving delay (ms)").text_size(12).text_color(0xD4D4D8FF))
+			.child(gpui::input("receiving-delay").width(68).value(g_receiving_delay.value())
+				.on_change(&receiving_delay_changed).on_submit(&submit_receiving_delay)
+				.on_focus_changed(&delay_focus_changed))
 			.child(gpui::button("Apply").flex_none().padding_x(10).height(30).rounded(6)
 				.bg(0xE4E4E7FF).text_color(0x18181BFF)
-				.hover_bg(0xF4F4F5FF).active_bg(0xD4D4D8FF).on_click(&apply_sending_delay)))
+				.hover_bg(0xF4F4F5FF).active_bg(0xD4D4D8FF).on_click(&apply_delays)))
 		.child(status.text_size(12));
 }
 
@@ -442,7 +463,7 @@ fn gpui::Element render_form(UiState state, String error)
 			.child(gpui::text("Port").text_size(13).text_color(0xD4D4D8FF))
 			.child(gpui::input("port").value((String)g_port[:g_port_length]).on_change(&port_changed)
 				.on_submit(&connect_submitted))
-			.child(render_sending_delay())
+			.child(render_delays())
 			.child(render_server_positions_toggle())
 			.child(render_mode_selector(false))
 			.child(button)
@@ -698,7 +719,7 @@ fn gpui::Element render()
 		{
 			gpui::Element debug = gpui::div().padding_x(10).padding_y(8).rounded(6).bg(0x18181BF0).flex().flex_col().gap(6)
 				.child(render_mode_selector(true))
-				.child(render_sending_delay())
+				.child(render_delays())
 				.child(render_server_positions_toggle())
 				.child(render_paths_toggle())
 				.child(render_diagnostics_toggle());

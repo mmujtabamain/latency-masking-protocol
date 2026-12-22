@@ -21,5 +21,9 @@ public class ClientConfig extends Config {
 	@ValidatedInt.Restrict(min = 0, max = 2000)
 	public int sendingDelayMs = 0;
 
+	/** Everything this client receives (from the server and over direct links) is held this long first. */
+	@ValidatedInt.Restrict(min = 0, max = 2000)
+	public int receivingDelayMs = 0;
+
 	public boolean showServerHitboxes = false;
 }
