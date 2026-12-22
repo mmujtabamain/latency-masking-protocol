@@ -102,13 +102,14 @@ usage() {
     printf '%s\n' "${BOLD}${BLUE}Usage:${RESET}"
     printf '  %srun.sh%s %s<server|client>%s %s[debug|release]%s %s[--] [args...]%s\n' \
         "${BOLD}" "${RESET}" "${BOLD}" "${RESET}" "${GRAY}" "${RESET}" "${GRAY}" "${RESET}"
-    printf '  %srun.sh%s %s--<preset>%s %s[debug|release]%s\n' \
+    printf '  %srun.sh%s %s--<preset>%s %s[debug|release] [server|relay|mesh|random|adaptive]%s\n' \
         "${BOLD}" "${RESET}" "${GREEN}${BOLD}" "${RESET}" "${GRAY}" "${RESET}"
     printf '  %srun.sh%s %s--list%s\n' "${BOLD}" "${RESET}" "${GREEN}${BOLD}" "${RESET}"
     printf '\n%s\n' "${BOLD}${BLUE}Presets:${RESET}"
     print_presets
     printf '\n%s\n' "${GRAY}Presets open a local server and several automatically connected clients${RESET}"
-    printf '%s\n' "${GRAY}in a tiled desktop layout. Add 'release' for an optimized build.${RESET}"
+    printf '%s\n' "${GRAY}in a tiled desktop layout. Add 'release' for an optimized build, and an LMP${RESET}"
+    printf '%s\n' "${GRAY}mode for the clients (default server: no previews), e.g. run.sh --server-1x2 adaptive.${RESET}"
 }
 
 if [[ $# -lt 1 ]]; then
@@ -139,18 +140,23 @@ case "$1" in
         preset_name=${1#--}
         shift
         requested_preset=debug
-        if [[ $# -gt 0 ]]; then
+        lmp_mode=server
+        while [[ $# -gt 0 ]]; do
             case "$1" in
                 debug|release)
                     requested_preset=$1
                     shift
                     ;;
+                server|relay|mesh|random|adaptive)
+                    lmp_mode=$1
+                    shift
+                    ;;
+                *)
+                    usage
+                    exit 1
+                    ;;
             esac
-        fi
-        if [[ $# -gt 0 ]]; then
-            usage
-            exit 1
-        fi
+        done
         require_python
         if ! preset_exists "--$preset_name"; then
             fail "Unknown preset '--$preset_name'."
@@ -162,10 +168,10 @@ case "$1" in
         run build_development_project "$project_root" "$preset" all
         success "Built server and client ($preset)."
         step "Starting preset --$preset_name ($preset)"
-        log "${GRAY}\$ run_preset.py --$preset_name --build-preset $preset${RESET}"
+        log "${GRAY}\$ run_preset.py --$preset_name --build-preset $preset --mode $lmp_mode${RESET}"
         cd "$project_root"
         exec "$python_cmd" "$project_root/.dev/scripts/run_preset.py" "$preset_name" \
-            --root "$project_root" --build-preset "$preset"
+            --root "$project_root" --build-preset "$preset" --mode "$lmp_mode"
         ;;
 esac
 
