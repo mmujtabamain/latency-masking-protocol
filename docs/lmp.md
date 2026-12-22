@@ -40,6 +40,10 @@ The core never touches sockets or clocks: adapters feed it bytes and microsecond
 drain its outbox. That is what lets the same code run in the deterministic tests, the headless
 bot, the GUI client and the server.
 
+The wire format is specified in [spec/lmp.md](spec/lmp.md). `examples/mc-mod` implements it
+again in Java for a Minecraft mod (direct-preview profile, spec 9.7), checked against the same
+vectors ([spec/vectors.json](spec/vectors.json)).
+
 ## Delivery policies
 
 | Policy | Used by | Settled by |

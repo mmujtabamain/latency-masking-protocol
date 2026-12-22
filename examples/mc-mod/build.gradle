@@ -16,6 +16,26 @@ repositories {
 loom {
 	splitEnvironmentSourceSets()
 
+	runs {
+		// Two offline clients for local LMP checks: ./gradlew runClientAlice / runClientBob
+		// (each in its own run directory) against ./gradlew runServer.
+		clientAlice {
+			client()
+			name "Client Alice"
+			runDir "run/alice"
+			programArgs "--username", "Alice", "--quickPlayMultiplayer", "localhost:25565"
+		}
+		clientBob {
+			client()
+			name "Client Bob"
+			runDir "run/bob"
+			programArgs "--username", "Bob", "--quickPlayMultiplayer", "localhost:25565"
+		}
+		server {
+			runDir "run/server"
+		}
+	}
+
 	mods {
 		"lmp-netplay" {
 			sourceSet sourceSets.main
@@ -46,6 +66,17 @@ dependencies {
 
 test {
 	useJUnitPlatform()
+}
+
+// The headless two-client check: two bots join a running server with the mod (./gradlew runServer)
+// over the real game protocol and check that LMP routes, direct previews and revocation work.
+tasks.register("botCheck", JavaExec) {
+	group = "verification"
+	description = "Two headless LMP bots against a running server: ./gradlew botCheck --args='127.0.0.1 25565'"
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = "com.mmujtabamain.lmpnetplay.bot.LmpBotCheck"
+	workingDir = file("run/bot")
+	doFirst { file("run/bot").mkdirs() }
 }
 
 processResources {

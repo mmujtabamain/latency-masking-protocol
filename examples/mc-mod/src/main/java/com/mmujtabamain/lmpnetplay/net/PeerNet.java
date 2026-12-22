@@ -1,4 +1,4 @@
-package com.mmujtabamain.lmpnetplay.client;
+package com.mmujtabamain.lmpnetplay.net;
 
 import com.mmujtabamain.lmpnetplay.LmpNetplay;
 import com.mmujtabamain.lmpnetplay.lmp.Lmp;

@@ -11,6 +11,8 @@ its own box as it moves with WASD or the arrow keys.
 | `protocol/src/` | Transport-independent LMP core, using only the C3 standard library |
 | `protocol/test/` | Protocol tests and deterministic simulations |
 | `examples/netplay/` | Client, server, bot, game rules, ENet adapter and demo tests |
+| `examples/mc-mod/` | LMP Netplay: the same idea as a Minecraft 26.4 Fabric mod, with a pure-Java LMP ([README](examples/mc-mod/README.md)) |
+| `docs/spec/` | The LMP wire specification and the codec's conformance vectors |
 | `common/assets/` | Shared fonts and runtime assets |
 | `common/bindings/` | C3 bindings for ENet and GPUI |
 | `common/native/`, `common/vendor/` | Native host build scripts, patches and upstream dependencies |

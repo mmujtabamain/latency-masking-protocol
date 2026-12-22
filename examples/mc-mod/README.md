@@ -1,9 +1,75 @@
-# Fabric mod template (multi-Minecraft-version)
+# LMP Netplay (Minecraft 26.4, Fabric)
+
+The Minecraft version of `examples/netplay`: players close to each other see each other's
+movement early, sent straight from client to client over LMP, while the server stays the only
+authority. It is a server and client mod in one jar, with a pure-Java LMP implementation
+(no C3) that follows [docs/spec/lmp.md](../../docs/spec/lmp.md).
+
+## How it works
+
+- **Upstream**: LMP records travel inside Minecraft's own play connection, as the custom
+  payload `lmp-netplay:lmp` (spec 10.2). Nothing changes for players without the mod.
+- **Who is close**: Minecraft's entity tracking. When player A starts tracking player B, A
+  subscribes to B; when tracking stops, the subscription and any direct route go.
+- **Direct links**: the server introduces the two clients; the one with the lower session id
+  dials the other over TCP on Minecraft's own Netty event loops and framing. They exchange a
+  Peer hello, measure the round trip with three probes, and the server grants a route each way
+  when the direct path saves at least 10 ms (spec 9).
+- **What travels directly**: every client tick, a 40-byte action (position, look, head yaw,
+  ground/sneak/sprint/swim/elytra flags and an arm-swing counter; spec 10.3), with the two
+  previous ones for redundancy.
+- **Settling**: the vanilla movement packets stay authoritative. Each tick the client tells the
+  server the action's sequence (`lmp-netplay:seq`); after the vanilla entity update the server
+  sends COVERAGE, and anything at or below it is settled. The receiving client moves the other
+  player to the newest unsettled direct action, and back to vanilla when there is none.
+- **Safety**: a preview is only shown if its grant, publisher, link and membership generation
+  all match (spec 9.6); peers can never send authority.
+
+| Package | What it holds |
+| --- | --- |
+| `lmp` | The protocol: codec, record types, `LmpServer`, `LmpClient` (no Minecraft imports) |
+| `net` | The payloads and `PeerNet` (direct links on Minecraft's Netty) |
+| `action` | The 40-byte action element |
+| `server` | Server side: sessions, tracking as interest, coverage, logging |
+| `client` | Client side: publishing, applying direct actions, the HUD overlay, mixins, config |
+
+## Run it
+
+Needs JDK 25.
+
+```sh
+./gradlew runServer            # dedicated server with the mod (run/server; accept the EULA there)
+./gradlew runClientAlice       # offline client "Alice", joins localhost:25565
+./gradlew runClientBob         # offline client "Bob"
+./gradlew build                # the mod jar in build/libs, for a real server and clients
+```
+
+The local server needs `online-mode=false` for the offline clients. Walk the two players near
+each other: the overlay at the top left shows `● direct` for a player whose movement arrives
+over a direct route, `○ server` otherwise, with the route count and the measured lead.
+
+**Settings** (Mod Menu → LMP Netplay, Cloth Config): LMP on/off, overlay on/off, and the
+peer port (0 = any free port). The server logs one LMP summary line every 10 s, and each client
+logs its route, link and lead counts every 10 s.
+
+## Tests
+
+```sh
+./tools-test-lmp.sh            # LMP core: golden vectors from the C3 codec + flow tests (JUnit)
+./tools-bot-check.sh           # headless two-client check against a real server (starts one)
+```
+
+`tools-bot-check.sh` runs two bots that log in over Minecraft's own protocol code, run the mod's
+real LMP client and peer links, walk near each other, then apart. It passes when routes form
+both ways, direct previews arrive ahead of the server's coverage and decode to the other bot's
+position, nothing unauthorized is accepted, and the routes are revoked once tracking stops.
+
+## About the template this mod is built on
 
 A scaffold for a **client-side Fabric mod** wired for multiple Minecraft versions.
 Run `./tools.sh setup` once and it becomes your project.
 
-## What's included
+### What's included
 
 - **Gradle + Fabric Loom build** — `build.gradle`, `settings.gradle`,
   `gradle.properties`, the Gradle wrapper, Java 25 toolchain.
@@ -27,7 +93,7 @@ Run `./tools.sh setup` once and it becomes your project.
     without releasing). Full release flow is documented in `INSTRUCTIONS.GIT.md`.
   - `scripts/create_mc_version.sh` — create new Minecraft version lines.
 
-## Usage
+### Usage
 
 Everything runs through the **`./tools.sh`** dispatcher — each command is a thin
 wrapper around a script in `scripts/`, which you can still call directly:

@@ -108,6 +108,12 @@ public final class LmpClient {
 			this.session = session;
 		}
 
+		/** The element received for {@code seq}, covered or not, or null when it is no longer kept. */
+		public byte[] elementAt(long seq) {
+			int slot = (int) (seq % RING);
+			return seq > 0 && sequences[slot] == seq ? elements[slot] : null;
+		}
+
 		/** The newest previewed element above coverage, or null. */
 		public byte[] latest(long now, long expiry) {
 			if (newest <= coverage) return null;
