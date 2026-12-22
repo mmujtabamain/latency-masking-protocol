@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "lmp-netplay",
+  "version": "${version}",
+  "name": "LMP Netplay",
+  "description": "Shows nearby players' actions early over direct links using the Latency Masking Protocol",
+  "authors": [
+    "mmujtabamain"
+  ],
+  "contact": {
+    "homepage": "https://github.com/__GITHUB_OWNER__/__GITHUB_REPO__",
+    "sources": "https://github.com/__GITHUB_OWNER__/__GITHUB_REPO__",
+    "issues": "https://github.com/__GITHUB_OWNER__/__GITHUB_REPO__/issues"
+  },
+  "license": "CC0-1.0",
+  "icon": "assets/lmp-netplay/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.mmujtabamain.lmpnetplay.client.LmpNetplayClient"
+    ],
+    "modmenu": [
+      "com.mmujtabamain.lmpnetplay.client.config.ModMenuIntegration"
+    ]
+  },
+  "mixins": [
+    "lmp-netplay.mixins.json",
+    {
+      "config": "lmp-netplay.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "26.4.1",
+    "java": ">=25",
+    "fabric-api": "*",
+    "cloth-config": ">=26.4.173"
+  },
+  "suggests": {
+    "modmenu": "*"
+  }
+}

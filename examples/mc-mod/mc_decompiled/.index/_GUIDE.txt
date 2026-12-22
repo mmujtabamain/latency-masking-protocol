@@ -1,0 +1,31 @@
+mc_decompiled/.index/ — class index for the decompiled Minecraft sources.
+Plain text only, not markdown.
+
+Source of truth being indexed (active version = 26.4.1):
+  mc_decompiled/sources/26.4.1/client_src/
+  (MC client jar decompiled with CFR; gitignored, fetch via mc_decompiled/setup.sh)
+
+Convention
+----------
+One flat file per inspected class, named by the fully-qualified class name:
+  .index/{version}/{fully.qualified.ClassName}.txt
+  version = 26.4.1
+  e.g. net.minecraft.client.Minecraft
+    -> .index/26.4.1/net.minecraft.client.Minecraft.txt
+No package subdirectories under the version segment.
+
+What to record (only after verifying in source)
+------------------------------------------------
+- First line: `FQCN: {fully.qualified.ClassName}` (add ` (client)` for
+  client-only classes when useful).
+- The exact Mojang-mapped method/field signatures you actually used.
+- A one-line behavior note only when non-obvious.
+
+Rules
+-----
+- Add a line only after verifying it in client_src/.
+- Keep entries terse. Plain text, not markdown.
+- Match Mojang mappings exactly; never record Yarn names; don't mix namespaces.
+- Don't index speculatively — record what you looked up, nothing more.
+
+For findings not tied to one class, use mc_decompiled/.knowledge/{topic}.txt.
