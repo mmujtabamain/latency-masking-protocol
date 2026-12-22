@@ -34,6 +34,17 @@ public final class Lmp {
 	/** Direct-preview profile: routes need no measured saving; caps still apply. */
 	public static final int MODE_RANDOM = 8;
 
+	/** Direct-preview profile (spec 9.8): this client understands decided operations (stream 2). */
+	public static final int MODE_OPERATIONS = 16;
+
+	/** PLAYER.present: the session is here, and it understands decided operations. */
+	public static final int PRESENT = 1;
+	public static final int PRESENT_OPERATIONS = 2;
+
+	/** CANONICAL outcomes. */
+	public static final int OUTCOME_ACCEPTED = 0;
+	public static final int OUTCOME_TRANSFORMED = 1;
+
 	/** SUBSCRIPTION status. */
 	public static final int SUB_OK = 0;
 	public static final int SUB_DENIED = 1;

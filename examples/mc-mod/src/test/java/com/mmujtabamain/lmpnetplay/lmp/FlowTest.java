@@ -43,6 +43,10 @@ class FlowTest {
 		}
 
 		LmpClient join(int conn, int mode) {
+			return join(conn, mode, null);
+		}
+
+		LmpClient join(int conn, int mode, Operations.Handler operations) {
 			int port = 30000 + conn;
 			LmpClient[] self = new LmpClient[1];
 			LmpClient c = new LmpClient(config, new LmpClient.Host() {
@@ -73,6 +77,7 @@ class FlowTest {
 				}
 			}, mode);
 			self[0] = c;
+			if (operations != null) c.operations(operations);
 			clients.put(conn, c);
 			server.connect(conn, conn, 0x7F000001, 40000 + conn);
 			c.rtt = serverRtt;

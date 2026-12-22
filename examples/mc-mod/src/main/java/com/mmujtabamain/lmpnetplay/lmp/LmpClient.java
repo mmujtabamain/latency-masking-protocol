@@ -182,6 +182,10 @@ public final class LmpClient {
 	private final Map<Long, Publisher> publishers = new HashMap<>();
 	private final Map<Long, Long> revokedAt = new HashMap<>();
 	private final List<byte[]> recent = new ArrayList<>();       // last elements for redundancy
+	private final java.util.Set<Long> operationPeers = new java.util.HashSet<>(); // sessions that understand operations
+	private boolean operationsOffered;
+	private long operation;
+	private Operations operations;
 	private long nextRttReport;
 	private long nextNonce = 1;
 	public final Metrics metrics = new Metrics();
@@ -198,10 +202,20 @@ public final class LmpClient {
 		this.peers = (mode & Lmp.MODE_PEERS) != 0;
 	}
 
+	/** Plugs in how decided operations are shown and settled; without it stream 2 is not asked for. */
+	public Operations operations(Operations.Handler handler) {
+		return operations = new Operations(handler, config.operationExpiry);
+	}
+
+	public Operations operations() {
+		return operations;
+	}
+
 	/** Introduces this client on the upstream connection. */
 	public void hello(int peerPort) {
 		this.peerPort = peerPort;
 		int bits = peers && peerPort != 0 ? mode : mode & ~(Lmp.MODE_PEERS | Lmp.MODE_MESH | Lmp.MODE_RANDOM);
+		if (operations == null) bits &= ~Lmp.MODE_OPERATIONS;
 		send(new Msg(MsgType.HELLO, bits, peers ? peerPort : 0, config.packedCaps()));
 	}
 
@@ -228,6 +242,7 @@ public final class LmpClient {
 			}
 		}
 		if ((bits & (Lmp.MODE_PEERS | Lmp.MODE_RELAY)) == 0 || (bits & Lmp.MODE_PEERS) != (mode & Lmp.MODE_PEERS)) publishers.clear();
+		if ((bits & Lmp.MODE_OPERATIONS) == 0 && operations != null) operations.releaseAll();
 		mode = bits;
 		if (port != 0) peerPort = port;
 		peers = (bits & Lmp.MODE_PEERS) != 0 && peerPort != 0;
@@ -309,12 +324,18 @@ public final class LmpClient {
 				session = m.f[0];
 				player = (int) m.f[1];
 			}
-			case STREAM, SUBSCRIBE, UNSUBSCRIBE, REPORT -> {
+			case STREAM -> {
+				if (m.f[0] == LmpServer.OPERATION_STREAM) operationsOffered = true;
+			}
+			case SUBSCRIBE, UNSUBSCRIBE, REPORT -> {
 			}
 			case SUBSCRIPTION -> subscription(m, now);
 			case PLAYER -> {
+				if ((m.f[2] & Lmp.PRESENT_OPERATIONS) != 0) operationPeers.add(m.f[0]);
+				else operationPeers.remove(m.f[0]);
 				if (m.f[2] != 0) players.put(m.f[0], (int) m.f[1]);
 				else {
+					if (operations != null) operations.forget(m.f[0]);
 					players.remove(m.f[0]);
 					publishers.remove(m.f[0]);
 					forget(m.f[0]);
@@ -338,6 +359,8 @@ public final class LmpClient {
 			}
 			case COVERAGE -> coverage(m.f[1], m.f[2], now);
 			case RELAY -> relayed(m, now);
+			case CANONICAL -> decided(m.f[2], m.f[3], m.f[4], true);
+			case REJECT -> decided(m.f[0], m.f[1], m.f[2], false);
 			default -> metrics.peerInvalid++;
 		}
 	}
@@ -348,6 +371,7 @@ public final class LmpClient {
 		if (m.f[3] != Lmp.SUB_OK) {
 			if (role == Lmp.ROLE_SUBSCRIBE) {
 				memberships.remove(group);
+				if (operations != null) operations.release(group);
 				for (Grant g : grants()) if (g.subscriber == session && g.group == group) grants.remove(g.id);
 			}
 			return;
@@ -431,6 +455,44 @@ public final class LmpClient {
 			}
 		}
 		return sent;
+	}
+
+	/** Whether operations are submitted now: the mode asks for them and the server offers them. */
+	public boolean submits() {
+		return operationsOffered && operations != null && (mode & Lmp.MODE_OPERATIONS) != 0;
+	}
+
+	/**
+	 * Publishes one operation (spec 9.8): call right before the application sends the packet that
+	 * carries it. SUBMIT marks that packet for the server; the preview goes to every granted peer
+	 * that understands it. Returns the sequence, or 0 when operations are off.
+	 */
+	public long submit(byte[] payload, long now) {
+		if (payload.length == 0 || payload.length > LmpServer.MAX_OPERATION) throw new IllegalArgumentException("operation size");
+		if (!submits()) return 0;
+		long seq = ++operation;
+		send(new Msg(MsgType.SUBMIT, session, LmpServer.OPERATION_STREAM, seq).payload(payload));
+		for (Grant g : grants.values()) {
+			if (g.publisher != session || g.group != publishGroup || !operationPeers.contains(g.subscriber)) continue;
+			Link l = linkTo(g.subscriber);
+			if (l != null && sendPeer(l, new Msg(MsgType.PREVIEW, g.id, session, LmpServer.OPERATION_STREAM, seq).payload(payload))) {
+				l.lastUsed = now;
+				metrics.previewsSent++;
+			}
+		}
+		return seq;
+	}
+
+	private void decided(long publisher, long stream, long seq, boolean accept) {
+		if (stream != LmpServer.OPERATION_STREAM || publisher == session || operations == null) return;
+		operations.decided(publisher, seq, accept);
+	}
+
+	private boolean operation(Msg m, long publisher, long stream, long seq, long now) {
+		if (stream != LmpServer.OPERATION_STREAM) return false;
+		if (m.flags != 0 || m.payload.length == 0 || m.payload.length > LmpServer.MAX_OPERATION) metrics.peerInvalid++;
+		else if (operations != null && (mode & Lmp.MODE_OPERATIONS) != 0) operations.preview(publisher, seq, m.payload, now);
+		return true;
 	}
 
 	// ----------------------------------------------------------------------------------------
@@ -520,9 +582,13 @@ public final class LmpClient {
 		long publisher = m.f[1];
 		if (g == null || g.subscriber != session || g.publisher != publisher || l.session != publisher ||
 			!java.util.Objects.equals(memberships.get(g.group), g.subscriberGeneration) ||
-			(m.flags & Lmp.FLAG_COVERED) == 0) {
+			(m.f[2] != LmpServer.OPERATION_STREAM && (m.flags & Lmp.FLAG_COVERED) == 0)) {
 			Long revoked = revokedAt.get(m.f[0]);
 			if (revoked == null || now - revoked > Lmp.SEC) metrics.unauthorized++;
+			return;
+		}
+		if (operation(m, publisher, m.f[2], m.f[3], now)) {
+			g.lastPreview = now;
 			return;
 		}
 		int element = m.flags & 0x7F;
@@ -566,6 +632,10 @@ public final class LmpClient {
 	private void relayed(Msg m, long now) {
 		int element = m.flags & 0x7F;
 		long publisher = m.f[0];
+		if (publisher != session && memberships.containsKey(publisher) && operation(m, publisher, m.f[1], m.f[2], now)) {
+			metrics.relayedReceived++;
+			return;
+		}
 		if ((m.flags & Lmp.FLAG_COVERED) == 0 || element == 0 || m.payload.length % element != 0 || publisher == session ||
 			m.f[1] != LmpServer.MOVEMENT_STREAM) {
 			metrics.peerInvalid++;
@@ -613,6 +683,7 @@ public final class LmpClient {
 
 	public void service(long now) {
 		if (!welcomed()) return;
+		if (operations != null) operations.service(now);
 		if (now >= nextRttReport && rtt > 0) {
 			send(new Msg(MsgType.RTT_REPORT, Math.min(rtt, 0xFFFF_FFFFL)));
 			nextRttReport = now + Lmp.SEC;

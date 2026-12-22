@@ -24,6 +24,10 @@ public final class LmpServer {
 	}
 
 	public static final long MOVEMENT_STREAM = 1;
+	/** Decided operations (spec 9.8): SPECULATIVE, one decision each. */
+	public static final long OPERATION_STREAM = 2;
+	/** An operation's payload is a kind byte and what its preview needs: never a whole packet. */
+	public static final int MAX_OPERATION = 64;
 
 	public static final class Session {
 		public final int conn;
@@ -40,6 +44,11 @@ public final class LmpServer {
 		long generation;       // membership generation counter for this session
 		final Map<Long, Long> subscribed = new HashMap<>(); // group -> generation
 		long publishGeneration;
+		boolean operationsOffered;
+		long operation;        // the newest submitted operation
+		int operationKind;
+		boolean undecided;
+		long revision;
 
 		Session(int conn, long id, int player, int ipv4, int port) {
 			this.conn = conn;
@@ -47,6 +56,14 @@ public final class LmpServer {
 			this.player = player;
 			this.ipv4 = ipv4;
 			this.port = port;
+		}
+
+		public boolean operations() {
+			return hello && (mode & Lmp.MODE_OPERATIONS) != 0;
+		}
+
+		int present() {
+			return Lmp.PRESENT | (operations() ? Lmp.PRESENT_OPERATIONS : 0);
 		}
 
 		public boolean peers() {
@@ -98,6 +115,8 @@ public final class LmpServer {
 		public long declined;
 		public long coverage;
 		public long relayed;
+		public long accepted;
+		public long rejected;
 	}
 
 	private final Sink sink;
@@ -182,6 +201,7 @@ public final class LmpServer {
 			case HELLO -> hello(s, m);
 			case RTT_REPORT -> s.rtt = m.f[0];
 			case PROBE_DONE -> probeDone(s, m, now);
+			case SUBMIT -> submit(s, m);
 			case RENEW -> {
 				for (long id : m.list) {
 					Grant g = grants.get(id);
@@ -200,6 +220,7 @@ public final class LmpServer {
 	}
 
 	private void hello(Session s, Msg m) {
+		boolean operations = s.operations();
 		s.mode = (int) m.f[0];
 		s.peerPort = (int) m.f[1];
 		long caps = m.f[2];
@@ -209,6 +230,10 @@ public final class LmpServer {
 			s.incomingCap = in;
 		}
 		if (s.hello) {
+			if (s.operations() != operations) {
+				offerOperations(s);
+				for (Session other : byId.values()) if (other != s) send(other, player(s));
+			}
 			// A later HELLO changes the mode, peer port and caps (spec 6): settings changed live.
 			if (!s.peers()) {
 				for (Grant g : grants()) if (g.publisher == s || g.subscriber == s) revoke(g, Lmp.REVOKE_RELEASED);
@@ -221,15 +246,73 @@ public final class LmpServer {
 		send(s, new Msg(MsgType.WELCOME, s.id, s.player & 0xFFFF_FFFFL, s.ipv4 & 0xFFFF_FFFFL, s.port));
 		// The movement stream: COVERED, element payloads, any publisher group.
 		send(s, new Msg(MsgType.STREAM, MOVEMENT_STREAM, Lmp.POLICY_COVERED, LmpClient.MAX_BATCH));
+		offerOperations(s);
 		// Publishing in its own group.
 		s.publishGeneration = ++s.generation;
 		send(s, new Msg(MsgType.SUBSCRIPTION, s.id, Lmp.ROLE_PUBLISH, s.publishGeneration, Lmp.SUB_OK));
 		send(s, new Msg(MsgType.SERVER_TIMING, MOVEMENT_STREAM, serverWait, processingDelay));
 		for (Session other : byId.values()) {
 			if (other == s || !other.hello) continue;
-			send(other, new Msg(MsgType.PLAYER, s.id, s.player & 0xFFFF_FFFFL, 1));
-			send(s, new Msg(MsgType.PLAYER, other.id, other.player & 0xFFFF_FFFFL, 1));
+			send(other, player(s));
+			send(s, player(other));
 		}
+	}
+
+	private static Msg player(Session s) {
+		return new Msg(MsgType.PLAYER, s.id, s.player & 0xFFFF_FFFFL, s.present());
+	}
+
+	private void offerOperations(Session s) {
+		if (!s.operations() || s.operationsOffered) return;
+		s.operationsOffered = true;
+		send(s, new Msg(MsgType.STREAM, OPERATION_STREAM, Lmp.POLICY_SPECULATIVE, MAX_OPERATION));
+	}
+
+	/**
+	 * SUBMIT names the operation the application's next packet carries (spec 9.8). It is a marker:
+	 * nothing is executed here. The application takes it with {@link #open} when it handles that
+	 * packet and answers with {@link #decide}.
+	 */
+	private void submit(Session s, Msg m) {
+		if (!s.operations() || m.f[0] != s.id || m.f[1] != OPERATION_STREAM || m.f[2] <= s.operation ||
+			m.payload.length == 0 || m.payload.length > MAX_OPERATION) {
+			metrics.invalid++;
+			return;
+		}
+		if (s.undecided) decide(s.conn, s.operation, false); // its packet never came
+		s.operation = m.f[2];
+		s.operationKind = m.payload[0] & 0xFF;
+		s.undecided = true;
+		if (!relay || paused) return;
+		Msg r = new Msg(MsgType.RELAY, s.id, OPERATION_STREAM, s.operation).payload(m.payload);
+		for (Session o : byId.values()) {
+			if (o == s || !o.operations() || (o.mode & Lmp.MODE_RELAY) == 0 || !o.subscribed.containsKey(s.id)) continue;
+			send(o, r);
+			metrics.relayed++;
+		}
+	}
+
+	/** The undecided operation of this kind whose packet the application is handling now, or 0. */
+	public long open(int conn, int kind) {
+		Session s = byConn.get(conn);
+		return s != null && s.undecided && s.operationKind == kind ? s.operation : 0;
+	}
+
+	/**
+	 * The server's answer to an operation, once: accepted (call this right before sending the
+	 * result itself, on the same ordered path) or rejected (it had no visible result).
+	 */
+	public void decide(int conn, long operation, boolean accept) {
+		Session p = byConn.get(conn);
+		if (p == null || !p.undecided || p.operation != operation) return;
+		p.undecided = false;
+		Msg m = accept
+			? new Msg(MsgType.CANONICAL, ++p.revision, Lmp.OUTCOME_ACCEPTED, p.id, OPERATION_STREAM, operation)
+			: new Msg(MsgType.REJECT, p.id, OPERATION_STREAM, operation, 0);
+		if (accept) metrics.accepted++;
+		else metrics.rejected++;
+		send(p, m);
+		for (Session s : byId.values()) if (s != p && s.operations() && s.subscribed.containsKey(p.id)) send(s, m);
 	}
 
 	/**

@@ -121,7 +121,7 @@ Codes are fixed; a new type gets a new code. "Ch" is the channel (section 5).
 | 35 | PROBE | `qqq` | 2 | pair, nonce, sender timestamp |
 | 36 | PROBE_REPLY | `qqq` | 2 | pair, nonce, echoed timestamp |
 | 37 | REPORT | `qqww` | 3 | grant, matched count, mean lead us, useful count |
-| 38 | PLAYER | `qwb` | 3 | session, player, present (1/0) |
+| 38 | PLAYER | `qwb` | 3 | session, player, present (section 4.1) |
 
 ### 4.1 Codes in fields
 
@@ -131,7 +131,8 @@ Codes are fixed; a new type gets a new code. "Ch" is the channel (section 5).
 | role | 1 publish, 2 subscribe |
 | SUBSCRIPTION status | 0 ok, 1 denied, 2 removed |
 | REVOKE / RELEASE reason | 1 session ended, 2 membership changed, 3 released, 4 moved, 5 lease expired, 6 replaced |
-| HELLO mode | Bits: 1 relay (server-relayed previews), 2 peers (direct links); direct-preview profile only: 4 mesh, 8 random (section 9.7) |
+| HELLO mode | Bits: 1 relay (server-relayed previews), 2 peers (direct links); direct-preview profile only: 4 mesh, 8 random (section 9.7), 16 decided operations (section 9.8) |
+| PLAYER present | 0 the session is gone, else bit 1 present; direct-preview profile only: bit 2 understands decided operations (section 9.8) |
 | HELLO client tag | The client's caps: outgoing << 16, incoming << 8, physical links |
 
 ### 4.2 PREVIEW flags
@@ -279,14 +280,39 @@ of the two is shown; a preview older than what the server has confirmed is never
   (DISCOVER, CANDIDATES, PROBE_ASK), admission rounds, adaptive selection and REPORTs.
 - **Direct-preview (Minecraft example)**: the server decides interest (the application tells it
   who is relevant to whom), introduces relevant pairs itself and grants without an admission
-  round. Each publisher has one group whose id is its session; STREAM lists no groups. Only the
-  COVERED movement stream exists. The subscriber's HELLO mode picks the grant rule: peers alone
+  round. Each publisher has one group whose id is its session; STREAM lists no groups. The
+  COVERED movement stream (id 1) always exists; stream 2 carries decided operations (9.8). The subscriber's HELLO mode picks the grant rule: peers alone
   (adaptive) needs the saving of 9.4; with bit 8 (random) any reachable pair is granted within
   the caps; with bit 4 (mesh) every reachable pair is granted, caps aside. With bit 1 (relay) the
   server forwards each publisher's action element to the subscriber as RELAY (flags as in 4.2)
   on receipt; relayed previews are settled by COVERAGE like direct ones. The server MAY pause
   LMP: it then revokes every grant (reason 3) and introduces nothing until resumed. A
   direct-preview client MUST still enforce sections 9.2, 9.3 and 9.6 in full.
+
+### 9.8 Decided operations (direct-preview profile)
+
+Stream 2, SPECULATIVE, carries discrete actions that need an answer each. It exists between a
+client that set HELLO bit 16 and a server that announced it with STREAM; anyone else never
+receives it. There is no baseline and no RECOVERY: an operation is an event, not state.
+
+- **Publish.** SUBMIT (session, 2, sequence, payload of 1 to 64 bytes) goes upstream immediately
+  before the application's own message that performs the action, on the same ordered path. It
+  names that message and MUST NOT be executed. The same payload goes as a PREVIEW with flags 0
+  on every grant whose subscriber set PLAYER bit 2. Sequences rise by one per publisher.
+- **Relay.** The server forwards the payload as RELAY (stream 2, flags 0) to interested
+  subscribers in relay mode. Direct and relayed copies are one operation.
+- **Decide.** The server answers each SUBMIT once, in order, to every interested subscriber and
+  the publisher. CANONICAL (accepted) goes immediately before the application message that carries
+  the result, on the same ordered path. REJECT says there is no visible result. A SUBMIT whose
+  message never came is rejected when the next one arrives.
+- **Receive.** A preview passes section 9.6, except that its flags are 0. A subscriber shows each
+  (publisher, sequence) at most once, and never one at or below the newest settled sequence, so
+  the server MAY win the race. It settles on CANONICAL, REJECT, 5 s without either, loss of the
+  membership or a mode change. When CANONICAL settles an operation that was visibly shown, the
+  subscriber MUST NOT play the following result again. It keeps at most 32 pending per publisher.
+- The payload says what kind of action it is and the least its preview needs. The subscriber
+  builds the effect itself and MUST take the acting player from the preview's session, never
+  from the payload.
 
 ## 10. Transport bindings
 
@@ -306,8 +332,9 @@ of the two is shown; a preview older than what the server has confirmed is never
 - **Operations**: vanilla packets carry gameplay operations. A serverbound
   payload `lmp-netplay:seq` (varlong sequence, then the action element as a varint-prefixed byte
   array) follows the triggering packet and gives the sequence and element to relay. The
-  server's coverage for a player is the highest sequence it has received, sent after the
-  vanilla entity update of that tick.
+  server's coverage for a player is the highest sequence it had received when vanilla last
+  evaluated that player for its viewers (every second tick, not every tick), sent after that
+  update. A decided operation's SUBMIT goes right before its vanilla packet instead.
 - **Peer links**: TCP on the game's own Netty event loops, framed with the game's varint-21
   length prefix. The dialer first sends the 4-byte `PEER_VERSION`; the acceptor MUST close a
   link that starts with anything else. Each later frame is one channel byte then one record.
@@ -323,7 +350,7 @@ The Minecraft COVERED element starts with a 40-byte big-endian prefix.
 | 0 | x, y, z | 3 × f64 |
 | 24 | yaw, pitch, head yaw | 3 × f32 (degrees) |
 | 36 | flags: 1 on ground, 2 sneaking, 4 sprinting, 8 swimming, 16 elytra | u8 |
-| 37 | swing counter (increments per arm swing, wraps) | u8 |
+| 37 | reserved, 0 (an arm-swing counter in older clients) | u8 |
 | 38 | reserved, 0 | u16 |
 
 An optional tail contains up to five 16-byte records, each a packed Minecraft block
@@ -331,6 +358,16 @@ position (i64), original state ID (i32) and predicted state ID (i32), all big-en
 A receiver MUST drop malformed lengths and non-finite coordinates or angles. A peer
 edit is temporary. Only vanilla server updates can commit world state. Coverage without
 a block update expires the edit. Older 40-byte clients discard extended elements.
+
+### 10.4 Minecraft operation kinds
+
+The first payload byte of a decided operation (section 9.8).
+
+| Kind | Vanilla packet | Shown as | Accepted when |
+| --- | --- | --- | --- |
+| 1 punch | `punch` (attack, miss, digging) | The held item's attack swing, main hand; no further payload | The server broadcasts the swing. It refuses one that comes a tick or more into the first half of the last |
+
+A receiver MUST ignore kinds it does not know.
 
 ## 11. Security rules
 
