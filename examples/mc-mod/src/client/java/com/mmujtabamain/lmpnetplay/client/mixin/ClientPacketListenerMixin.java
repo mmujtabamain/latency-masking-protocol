@@ -11,7 +11,6 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundSwingAnimationPacket;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.item.component.SwingAnimation;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -23,8 +22,7 @@ public abstract class ClientPacketListenerMixin {
 	@Inject(method = "handleSwingAnimation", at = @At(value = "INVOKE",
 		target = "Lnet/minecraft/client/multiplayer/ClientLevel;getEntity(I)Lnet/minecraft/world/entity/Entity;"), cancellable = true)
 	private void lmpnetplay$skipShownSwing(ClientboundSwingAnimationPacket packet, CallbackInfo ci) {
-		if (packet.hand() == InteractionHand.MAIN_HAND && SwingAnimation.DEFAULT.equals(packet.animation())
-			&& ClientSide.consumeSwingEcho(packet.entityId())) ci.cancel();
+		if (packet.hand() == InteractionHand.MAIN_HAND && ClientSide.consumeSwingEcho(packet.entityId())) ci.cancel();
 	}
 
 	@Redirect(method = {"handleMoveEntity", "handleEntityPositionSync"}, at = @At(value = "INVOKE",

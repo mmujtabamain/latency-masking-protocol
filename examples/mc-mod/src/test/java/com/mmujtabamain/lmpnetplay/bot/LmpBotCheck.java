@@ -49,9 +49,34 @@ public final class LmpBotCheck {
 		// Both keep moving, so each confirmation must come with a new vanilla position (a few at the start may not).
 		int early = alice.earlyCoverages + bob.earlyCoverages, coverages = alice.coverages + bob.coverages;
 		failures += check(early * 20 <= coverages, "coverage follows the vanilla position it confirms (" + early + " early of " + coverages + ")");
+		// Phase 1a: Alice punches 20 times, every other time again 2 ticks later: vanilla refuses that one.
+		int shown = bob.punchesShown, accepted = bob.punchesAccepted, rejected = bob.punchesRejected, swings = bob.swings;
+		int ahead = 0;
+		for (int t = 0; t < 20 * 12; t++, ticks++) {
+			if (t % 12 == 0) {
+				int before = bob.punchesAccepted, seen = bob.punchesShown;
+				alice.punch();
+				for (int k = 0; k < 40 && bob.punchesShown == seen; k++) {
+					Thread.sleep(1);
+					bob.drain();
+				}
+				if (bob.punchesShown > seen && bob.punchesAccepted == before) ahead++;
+			}
+			if (t % 24 == 2) alice.punch();
+			tick(alice, bob, ticks, false);
+		}
+		shown = bob.punchesShown - shown;
+		accepted = bob.punchesAccepted - accepted;
+		rejected = bob.punchesRejected - rejected;
+		swings = bob.swings - swings;
+		failures += check(shown == 30, "every punch is previewed once (" + shown + " of 30)");
+		failures += check(ahead >= 15, "previews show before the server's answer (" + ahead + " of 20)");
+		failures += check(accepted == 20 && rejected == 10, "the server accepts single punches and refuses the ones mid-swing (" + accepted + " / " + rejected + ")");
+		failures += check(swings == accepted && bob.undecidedSwings == 0 && bob.punchesExpired == 0 && bob.lmp.operations().pending() == 0,
+			"each accepted punch has one vanilla swing right after its decision, nothing is left pending (" + swings + ")");
 		// Phase 1b: Alice switches to relay mode live (the protocol's relay-only mode): her
 		// routes go, the server relays Bob's actions to her instead; then back to adaptive.
-		alice.lmp.setMode(Lmp.MODE_RELAY, alice.peerPort);
+		alice.lmp.setMode(Lmp.MODE_RELAY | Lmp.MODE_OPERATIONS, alice.peerPort);
 		long relayedBefore = alice.lmp.metrics.relayedReceived;
 		boolean relayOk = false;
 		for (int t = 0; t < 200 && !relayOk; t++, ticks++) {
@@ -62,7 +87,11 @@ public final class LmpBotCheck {
 		report(ticks, alice, bob);
 		failures += check(relayOk, "live switch to relay: routes and links close, Bob's actions arrive relayed (" +
 			(alice.lmp.metrics.relayedReceived - relayedBefore) + ")");
-		alice.lmp.setMode(Lmp.MODE_PEERS, alice.peerPort);
+		int relayedPunch = alice.punchesShown;
+		bob.punch();
+		for (int t = 0; t < 6; t++, ticks++) tick(alice, bob, ticks, false);
+		failures += check(alice.punchesShown == relayedPunch + 1, "a punch reaches a player without a route through the relay");
+		alice.lmp.setMode(Lmp.MODE_PEERS | Lmp.MODE_OPERATIONS, alice.peerPort);
 		boolean back = false;
 		for (int t = 0; t < 600 && !back; t++, ticks++) {
 			tick(alice, bob, ticks, false);

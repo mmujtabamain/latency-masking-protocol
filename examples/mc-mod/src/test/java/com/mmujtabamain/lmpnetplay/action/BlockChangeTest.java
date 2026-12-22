@@ -6,7 +6,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class BlockChangeTest {
-	private final Action action = new Action(1, 2, 3, 4, 5, 6, 7, 255);
+	private final Action action = new Action(1, 2, 3, 4, 5, 6, 7);
 	private final BlockChange edit = new BlockChange(-123456789L, 1536, 0);
 
 	@Test void unchangedTickStaysCompatible() {

@@ -24,16 +24,23 @@ if (exec 3<>/dev/tcp/127.0.0.1/25565) 2>/dev/null; then
 fi
 
 flags=(--console=plain -PtileDemo)
-case "${1:-}" in
-    --cached) flags+=(--offline -x downloadAssets) ;;
-    "") ;;
-    *) echo "Usage: ./run_demo.sh [--cached]" >&2; exit 2 ;;
-esac
+trace=
+for arg in "$@"; do
+    case "$arg" in
+        --cached) flags+=(--offline -x downloadAssets) ;;
+        --trace) trace=1; flags+=(-PlmpTrace) ;; # log every operation's path (Trace.java)
+        *) echo "Usage: ./run_demo.sh [--cached] [--trace]" >&2; exit 2 ;;
+    esac
+done
 echo 'Preparing Minecraft and the Fabric mod…'
 ./gradlew "${flags[@]}" clientClasses configureClientLaunch
 pids=()
 cleanup() {
     for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+    if [[ -n "$trace" ]]; then
+        tar -czf run/demo/lmp-trace.tar.gz -C run/demo runServer.log runClientAlice.log runClientBob.log 2>/dev/null || true
+        echo "Trace logs: $PWD/run/demo/lmp-trace.tar.gz"
+    fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM

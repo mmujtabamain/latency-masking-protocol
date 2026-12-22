@@ -5,7 +5,9 @@
   "mixins": [
     "ConnectionAccessor",
     "ServerCommonPacketListenerImplAccessor",
-    "ServerEntityMixin"
+    "ServerEntityMixin",
+    "ServerPunchMixin",
+    "ServerSwingMixin"
   ],
   "injectors": {
     "defaultRequire": 1

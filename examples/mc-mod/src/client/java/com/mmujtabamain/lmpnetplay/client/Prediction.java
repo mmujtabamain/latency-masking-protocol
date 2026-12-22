@@ -1,5 +1,6 @@
 package com.mmujtabamain.lmpnetplay.client;
 
+import com.mmujtabamain.lmpnetplay.Trace;
 import com.mmujtabamain.lmpnetplay.action.Action;
 import com.mmujtabamain.lmpnetplay.lmp.LmpClient;
 import java.util.WeakHashMap;
@@ -42,6 +43,7 @@ public final class Prediction {
 		Prediction state = active.computeIfAbsent(player, p -> new Prediction(p, publisher));
 		if (state.sequence >= publisher.newest) return;
 		state.sequence = publisher.newest;
+		Trace.log("client-apply", "state", publisher.session, publisher.newest);
 		Action previous = state.shown;
 		state.shown = action;
 		if (previous == null || !previous.matches(action.x(), action.y(), action.z(), action.yRot(), action.xRot(), 0, 0))

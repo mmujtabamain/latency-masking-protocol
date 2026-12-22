@@ -1,6 +1,7 @@
 package com.mmujtabamain.lmpnetplay.client;
 
 import com.mmujtabamain.lmpnetplay.LmpNetplay;
+import com.mmujtabamain.lmpnetplay.Trace;
 import com.mmujtabamain.lmpnetplay.action.Action;
 import com.mmujtabamain.lmpnetplay.config.ClientConfig;
 import com.mmujtabamain.lmpnetplay.config.Mode;
@@ -14,23 +15,19 @@ import com.mmujtabamain.lmpnetplay.net.ActionSequencePayload;
 import com.mmujtabamain.lmpnetplay.net.LmpPayload;
 import com.mmujtabamain.lmpnetplay.net.PeerNet;
 import java.util.ArrayList;
-import java.util.WeakHashMap;
-import com.mmujtabamain.lmpnetplay.action.SwingTracker;
 import java.util.List;
-import java.util.Map;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.Packet;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.player.RemotePlayer;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.item.component.SwingAnimation;
 
 /**
  * Client adapter: says HELLO on the game connection, runs the peer links ({@link PeerNet}),
@@ -49,8 +46,7 @@ public final class ClientSide {
 	private static Mode appliedMode;
 	private static int peerPort;
 	static PeerNet net;
-	static int swings;
-	private static final Map<LmpClient.Publisher, SwingTracker> shownSwings = new WeakHashMap<>();
+	private static ClientOperations operations;
 	private static long nextLog;
 	private static long sequence;
 	private static Action lastSent;
@@ -121,6 +117,8 @@ public final class ClientSide {
 				if (net != null) net.hangup(link);
 			}
 		}, bits(appliedMode));
+		operations = new ClientOperations(core);
+		core.operations(operations);
 		core.hello(port);
 		sequence = 0;
 		LmpNetplay.LOGGER.info("LMP client started (LMP {}, peer port {})", config.lmp ? "on" : "off", port);
@@ -130,10 +128,10 @@ public final class ClientSide {
 		if (net != null) net.close();
 		net = null;
 		core = null;
+		operations = null;
 		lastSent = null;
 		BlockPredictions.reset(null);
 		Prediction.reconcile(null, now());
-		shownSwings.clear();
 	}
 
 	private static void tick(Minecraft mc) {
@@ -163,25 +161,37 @@ public final class ClientSide {
 		}
 	}
 
-	public static void packetSent(Connection connection) {
+	private static boolean playing(Connection connection) {
 		Minecraft mc = Minecraft.getInstance();
-		if (mc == null || !mc.isSameThread() || mc.getConnection() == null ||
-			mc.getConnection().getConnection() != connection || mc.player == null ||
-			core == null || !core.welcomed() || appliedMode == Mode.SERVER) return;
-		publish(core, mc.player, now());
+		return mc != null && mc.isSameThread() && mc.getConnection() != null &&
+			mc.getConnection().getConnection() == connection && mc.player != null &&
+			core != null && core.welcomed() && appliedMode != Mode.SERVER;
+	}
+
+	/** Vanilla is about to queue this packet: an operation is named to the server, and previewed, just before it. */
+	public static void packetSending(Connection connection, Packet<?> packet) {
+		byte[] payload = ClientOperations.payload(packet);
+		if (payload == null || !playing(connection)) return;
+		long operation = core.submit(payload, now());
+		Trace.log("client-send", "operation-" + payload[0], core.session, operation);
+	}
+
+	/** Vanilla queued a packet: changed public state follows it. */
+	public static void packetSent(Connection connection) {
+		if (playing(connection)) publish(core, Minecraft.getInstance().player, now());
 	}
 
 	private static void publish(LmpClient c, LocalPlayer self, long now) {
 		int flags = (self.onGround() ? Action.ON_GROUND : 0) | (self.isShiftKeyDown() ? Action.SNEAKING : 0) |
 			(self.isSprinting() ? Action.SPRINTING : 0) | (self.isSwimming() ? Action.SWIMMING : 0) |
 			(self.isFallFlying() ? Action.FALL_FLYING : 0);
-		Action a = new Action(self.getX(), self.getY(), self.getZ(), self.getYRot(), self.getXRot(), self.getYHeadRot(), flags,
-			swings & 0xFF);
+		Action a = new Action(self.getX(), self.getY(), self.getZ(), self.getYRot(), self.getXRot(), self.getYHeadRot(), flags);
 		if (a.equals(lastSent) && !BlockPredictions.changed() && now - lastSentAt < 50 * Lmp.MS) return;
 		lastSent = a;
 		lastSentAt = now;
 		long seq = c.nextSequence();
 		sequence = seq;
+		Trace.log("client-send", "state", c.session, seq);
 		byte[] element = BlockPredictions.drain(a);
 		ClientPlayNetworking.send(new ActionSequencePayload(seq, element));
 		c.publish(seq, element, now);
@@ -202,7 +212,7 @@ public final class ClientSide {
 			Entity e = mc.level.getEntity(id);
 			if (a == null || !(e instanceof RemotePlayer rp)) continue;
 			BlockPredictions.receive(rp, p, c.config.expiry);
-			apply(rp, p, a, now, c.config.expiry);
+			Prediction.show(rp, p, a);
 		}
 	}
 
@@ -216,7 +226,6 @@ public final class ClientSide {
 			LmpNetplay.LOGGER.info("LMP switched {} on this client", config.lmp ? "on" : "off");
 			appliedMode = mode;
 			c.setMode(bits(mode), peerPort);
-			if (mode == Mode.SERVER) shownSwings.clear();
 		}
 	}
 
@@ -226,7 +235,7 @@ public final class ClientSide {
 	}
 
 	static int bits(Mode mode) {
-		return mode == Mode.SERVER ? 0 : mode.bits | Lmp.MODE_RELAY;
+		return mode == Mode.SERVER ? 0 : mode.bits | Lmp.MODE_RELAY | Lmp.MODE_OPERATIONS;
 	}
 
 	private static final long LOG_INTERVAL = 10 * Lmp.SEC;
@@ -245,23 +254,9 @@ public final class ClientSide {
 		}
 	}
 
-	private static void apply(RemotePlayer rp, LmpClient.Publisher publisher, Action a, long now, long expiry) {
-		Prediction.show(rp, publisher, a);
-		SwingTracker tracker = shownSwings.computeIfAbsent(publisher, ignored -> new SwingTracker());
-		if (tracker.preview(publisher.newest, a.swings(), publisher.coverage, now, expiry))
-			rp.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
-	}
-
+	/** Whether this vanilla swing repeats one LMP already showed (ClientPacketListenerMixin). */
 	public static boolean consumeSwingEcho(int entityId) {
-		LmpClient c = core;
-		if (c == null || appliedMode == Mode.SERVER) return false;
-		for (LmpClient.Publisher p : c.publishers()) {
-			Integer id = c.playerOf(p.session);
-			if (id == null || id != entityId) continue;
-			SwingTracker tracker = shownSwings.get(p);
-			return tracker != null && tracker.consumeEcho(p.coverage, now(), c.config.expiry);
-		}
-		return false;
+		return operations != null && operations.consumeEcho(entityId);
 	}
 
 	/** One line per remote player for the overlay: name, path and lead. */

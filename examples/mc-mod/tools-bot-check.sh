@@ -24,7 +24,7 @@ if ! listening; then
   # Its own process group, so stopping it stops Gradle and the server JVM and nothing else. Its
   # console reads a FIFO, so this script can type server commands (/config server …) into it.
   rm -f "$CONSOLE" && mkfifo "$CONSOLE"
-  setsid bash -c "./gradlew runServer --no-daemon -q < '$CONSOLE'" > "$LOG" 2>&1 &
+  setsid bash -c "./gradlew runServer --no-daemon -q ${LMP_TRACE:+-PlmpTrace} < '$CONSOLE'" > "$LOG" 2>&1 &
   started=$!
   exec 3>"$CONSOLE"
   for _ in $(seq 1 120); do

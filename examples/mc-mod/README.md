@@ -24,11 +24,17 @@ authority. It is a server and client mod in one jar, with a pure-Java LMP implem
   update settles the edit. Coverage without a matching update, expiry or tracking loss
   restores the original state. Local interactions take priority. Block entities, additional
   writes beyond the limit, drops and server-side simulation use vanilla networking.
+- **Decided operations** (spec 9.8). Actions that need a yes or no go through one general layer.
+  LMP names the operation to the server right before vanilla's packet and previews it to nearby
+  players. Their client shows it through vanilla's normal packet handler. The server answers
+  accepted or rejected when it handles the real packet, and nothing is shown twice whichever
+  arrives first. Punching is the first kind. A new one needs a rule in `ClientOperations` and a
+  scope around vanilla's handler on the server (`ServerPunchMixin`); the rest is `lmp/Operations`.
 - **Settling**. Each preview has a sequence (`lmp-netplay:seq`). After the vanilla entity
   update the server sends COVERAGE to settle that sequence and earlier ones. The receiving client moves the other
   player to the newest unsettled direct action. Vanilla updates still advance the position
   codec. When coverage catches up, matching targets need no animation and differences correct
-  the displayed pose. Only default main-hand swings are previewed.
+  the displayed pose. Swings that come from using an item or placing a block stay vanilla.
 - **Safety**: a preview is only shown if its grant, publisher, link and membership generation
   all match (spec 9.6); peers can never send authority.
 
@@ -50,6 +56,9 @@ If you agree, create `run/server/eula.txt` containing `eula=true` and run
 tiles Alice and Bob on the primary display. Press Ctrl+C to stop the demo.
 Logs are under `run/demo/`. The launcher creates local offline server settings
 on first use and checks existing settings before starting.
+
+`./run_demo.sh --trace` also logs every operation's path through both clients and the server
+(types, sequences and times only) and packs the logs into `run/demo/lmp-trace.tar.gz` on exit.
 
 With dependencies already cached, `./run_demo.sh --cached` skips asset downloads
 and runs Gradle offline. Missing sounds and other assets will be unavailable
@@ -102,10 +111,15 @@ logs its route, link and lead counts every 10 s.
 ./tools-bot-check.sh           # headless two-client check against a real server (starts one)
 ```
 
+`LMP_TRACE=1 ./tools-bot-check.sh` also logs every operation's path on the server, and
+`-PlmpTrace` does so in any Gradle run (`Trace.java`; metadata only).
+
 `tools-bot-check.sh` runs two bots that log in over Minecraft's own protocol code, run the mod's
 real LMP client and peer links, walk near each other, then apart. It passes when routes form
 both ways, direct previews arrive ahead of the server's coverage and decode to the other bot's
-position, nothing unauthorized is accepted, a bot switched to relay mode while connected gets
+position, nothing unauthorized is accepted, coverage never precedes the vanilla position it
+confirms, every punch is previewed once, ahead of the server's answer, and settled by it
+(accepted or refused), a bot switched to relay mode while connected gets
 the other's actions relayed (and its routes back when switched to adaptive), and the routes are
 revoked once tracking stops. It then types `/config server …` into the server console: a value
 is set, an out-of-range one refused, the relay switched off and on, and the change saved.

@@ -4,10 +4,10 @@ import java.nio.ByteBuffer;
 
 /**
  * The fixed prefix of a player's visible actions, the element of the COVERED movement stream: position,
- * look, head yaw, pose flags and an arm-swing counter. 40 bytes, big-endian (spec 10.3).
+ * look, head yaw and pose flags. 40 bytes, big-endian (spec 10.3).
  * An optional BlockChange tail carries vanilla predicted writes for this sequence.
  */
-public record Action(double x, double y, double z, float yRot, float xRot, float headYRot, int flags, int swings) {
+public record Action(double x, double y, double z, float yRot, float xRot, float headYRot, int flags) {
 	public static final int SIZE = 40;
 	public static final int ON_GROUND = 1;
 	public static final int SNEAKING = 2;
@@ -18,7 +18,7 @@ public record Action(double x, double y, double z, float yRot, float xRot, float
 	public byte[] encode() {
 		ByteBuffer b = ByteBuffer.allocate(SIZE);
 		b.putDouble(x).putDouble(y).putDouble(z).putFloat(yRot).putFloat(xRot).putFloat(headYRot);
-		b.put((byte) flags).put((byte) swings).putShort((short) 0);
+		b.put((byte) flags).put((byte) 0).putShort((short) 0);
 		return b.array();
 	}
 
@@ -27,7 +27,7 @@ public record Action(double x, double y, double z, float yRot, float xRot, float
 		if (bytes == null || !BlockChange.validLength(bytes.length)) return null;
 		ByteBuffer b = ByteBuffer.wrap(bytes);
 		Action a = new Action(b.getDouble(), b.getDouble(), b.getDouble(), b.getFloat(), b.getFloat(), b.getFloat(),
-			b.get() & 0xFF, b.get() & 0xFF);
+			b.get() & 0xFF);
 		if (!Double.isFinite(a.x) || !Double.isFinite(a.y) || !Double.isFinite(a.z) || !Float.isFinite(a.yRot) ||
 			!Float.isFinite(a.xRot) || !Float.isFinite(a.headYRot)) return null;
 		return a;

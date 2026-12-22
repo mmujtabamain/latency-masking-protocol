@@ -1,6 +1,8 @@
 package com.mmujtabamain.lmpnetplay.bot;
 
 import com.mmujtabamain.lmpnetplay.action.Action;
+import com.mmujtabamain.lmpnetplay.action.Kind;
+import com.mmujtabamain.lmpnetplay.lmp.Operations;
 import com.mmujtabamain.lmpnetplay.lmp.Lmp;
 import com.mmujtabamain.lmpnetplay.lmp.LmpClient;
 import com.mmujtabamain.lmpnetplay.lmp.LmpConfig;
@@ -65,6 +67,9 @@ public final class LmpBot {
 	/** Coverage records received, and those with no vanilla position since the one before (spec 7.2). */
 	int coverages, earlyCoverages;
 	private boolean movedSinceCoverage;
+	/** Punches of the other bot seen here (spec 9.8), and vanilla swings with and without a decision right before. */
+	int punchesShown, punchesAccepted, acceptedAfterShown, punchesRejected, punchesExpired, swings, undecidedSwings;
+	private boolean decided;
 	long serverRtt = 2_000;
 
 	private final Map<String, Integer> loginOut = ids(LoginProtocols.SERVERBOUND_TEMPLATE.details());
@@ -91,7 +96,7 @@ public final class LmpBot {
 	}
 
 	LmpBot(String name) {
-		this(name, Lmp.MODE_PEERS);
+		this(name, Lmp.MODE_PEERS | Lmp.MODE_OPERATIONS);
 	}
 
 	/** {@code mode}: the HELLO mode bits of the mod's client modes (config.Mode). */
@@ -129,6 +134,24 @@ public final class LmpBot {
 			}
 		}, port != 0 ? mode : mode & ~Lmp.MODE_PEERS);
 		this.peerPort = port;
+		lmp.operations(new Operations.Handler() {
+			public boolean show(long publisher, long sequence, byte[] payload) {
+				if (payload.length == 1 && payload[0] == Kind.PUNCH) punchesShown++;
+				return true;
+			}
+
+			public void settle(long publisher, long sequence, Operations.Outcome outcome, boolean shown) {
+				switch (outcome) {
+					case ACCEPTED -> {
+						punchesAccepted++;
+						if (shown) acceptedAfterShown++;
+						decided = true;
+					}
+					case REJECTED -> punchesRejected++;
+					case EXPIRED -> punchesExpired++;
+				}
+			}
+		});
 	}
 
 	final int peerPort;
@@ -323,6 +346,15 @@ public final class LmpBot {
 					movedSinceCoverage = false;
 				});
 			}
+			case "swing_animation" -> {
+				int entity = in.readVarInt();
+				tasks.add(() -> {
+					if (lmp.sessionOf(entity) == null) return;
+					swings++;
+					if (!decided) undecidedSwings++;
+					decided = false;
+				});
+			}
 			case "move_entity_pos", "move_entity_pos_rot", "entity_position_sync" -> {
 				int entity = in.readVarInt();
 				tasks.add(() -> {
@@ -364,12 +396,19 @@ public final class LmpBot {
 		if (!lmp.welcomed()) return;
 		long s = lmp.nextSequence();
 		seq = s;
-		byte[] element = new Action(x, y, z, yRot, 0f, yRot, Action.ON_GROUND, 0).encode();
+		byte[] element = new Action(x, y, z, yRot, 0f, yRot, Action.ON_GROUND).encode();
 		sendPayload("lmp-netplay:seq", out -> {
 			out.writeVarLong(s);
 			out.writeByteArray(element);
 		});
 		lmp.publish(s, element, now);
+	}
+
+	/** One punch, as the mod's client sends it: the operation, then vanilla's packet. */
+	void punch() {
+		if (phase != Phase.PLAY || !positioned) return;
+		lmp.submit(new byte[] {Kind.PUNCH}, now());
+		sendPlay("punch", out -> {});
 	}
 
 	void close() {
