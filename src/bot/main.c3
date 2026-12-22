@@ -295,6 +295,7 @@ fn int run(Options* options)
 		long elapsed = shared::now_us() - started_us;
 		bot.options.impair.apply(shared::ImpairHost.UPSTREAM, &session.upstream, elapsed, &bot.trace);
 		bot.options.impair.apply(shared::ImpairHost.PEER, &session.peers, elapsed, &bot.trace);
+		bot.options.impair.report(shared::now_us(), &bot.trace);
 		if (stop_at && now >= stop_at) break;
 		PollResult result = session.poll(1);
 		if (result == PollResult.FAILED)
@@ -449,8 +450,9 @@ fn int run(Options* options)
 	session.peers.add_traffic(&session.metrics.peer_traffic);
 	enet::Traffic up = session.metrics.upstream_traffic;
 	enet::Traffic peer = session.metrics.peer_traffic;
+	shared::ImpairCounters impaired = bot.options.impair.report(shared::now_us(), &bot.trace, true);
 	bot.trace.event(shared::now_us(), "end",
-		"\"id\":%d,\"x\":%.2f,\"y\":%.2f,\"seq\":%d,\"ack\":%d,\"previews_sent\":%d,\"previews_dropped\":%d,\"relayed\":%d,\"unauthorized\":%d,\"stale_previews\":%d,\"corrections\":%d,\"correction_distance\":%.2f,\"snaps\":%d,\"fallbacks\":%d,\"list_count\":%d,\"list_hash\":\"%x\",\"list_published\":%d,\"list_previews\":%d,\"upstream_events\":%d,\"peer_events\":%d,\"peer_bounded\":%d,\"relevant\":%d,\"irrelevant\":%d,\"cell_changes\":%d,\"transfers\":%d,\"transfer_off_us\":%d,\"transfer_off_max_us\":%d,\"up_sent\":%d,\"up_received\":%d,\"up_packets\":%d,\"peer_sent\":%d,\"peer_received\":%d,\"peer_packets\":%d,\"render\":\"%s\"",
+		"\"id\":%d,\"x\":%.2f,\"y\":%.2f,\"seq\":%d,\"ack\":%d,\"previews_sent\":%d,\"previews_dropped\":%d,\"relayed\":%d,\"unauthorized\":%d,\"stale_previews\":%d,\"corrections\":%d,\"correction_distance\":%.2f,\"snaps\":%d,\"fallbacks\":%d,\"list_count\":%d,\"list_hash\":\"%x\",\"list_published\":%d,\"list_previews\":%d,\"upstream_events\":%d,\"peer_events\":%d,\"peer_bounded\":%d,\"relevant\":%d,\"irrelevant\":%d,\"cell_changes\":%d,\"transfers\":%d,\"transfer_off_us\":%d,\"transfer_off_max_us\":%d,\"up_sent\":%d,\"up_received\":%d,\"up_packets\":%d,\"peer_sent\":%d,\"peer_received\":%d,\"peer_packets\":%d,\"impair_dropped\":%d,\"impair_delayed\":%d,\"impair_overflow\":%d,\"render\":\"%s\"",
 		session.world.self_id, self ? self.x : 0, self ? self.y : 0, prediction.sequence, session.applied,
 		cm.previews_sent, cm.previews_dropped, cm.relayed_received, cm.unauthorized_previews, cm.stale_previews, rm.corrections,
 		rm.correction_distance, rm.snaps, rm.fallbacks, bot.list_count, bot.list_hash, bot.list_published,
@@ -458,7 +460,7 @@ fn int run(Options* options)
 		bot.relevant_previews, bot.irrelevant_previews, session.metrics.cell_changes, cm.transfers,
 		cm.transfer_off_count ? cm.transfer_off_sum / cm.transfer_off_count : -1, cm.transfer_off_max,
 		up.sent, up.received, up.packets_sent + up.packets_received, peer.sent, peer.received,
-		peer.packets_sent + peer.packets_received, options.latest_only ? "latest" : "interpolated");
+		peer.packets_sent + peer.packets_received, impaired.dropped, impaired.delayed, impaired.overflow, options.latest_only ? "latest" : "interpolated");
 	io::printfn("bot %d (%s) finished: %d inputs, %d acknowledged", session.world.self_id, options.mode.name(),
 		prediction.sequence, session.applied);
 	return 0;

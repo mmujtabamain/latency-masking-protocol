@@ -88,6 +88,24 @@ def resources(bots):
     }
 
 
+def impairment(bots, server):
+    """What the impairment stage did, summed over the bots' end records and the server's last
+    counters. `overflow` counts datagrams the stage discarded on its own (queue full or datagram
+    too large): that is not configured loss, so a trial with overflow > 0 is not valid."""
+    totals = {"dropped": 0, "delayed": 0, "overflow": 0, "recorded": False}
+    for bot in bots:
+        if bot.end and "impair_overflow" in bot.end:
+            totals["recorded"] = True
+            for key in ("dropped", "delayed", "overflow"):
+                totals[key] += bot.end[f"impair_{key}"]
+    last = next((e for e in reversed(server) if e["ev"] == "impair_stats"), None)
+    if last:
+        totals["recorded"] = True
+        for key in ("dropped", "delayed", "overflow"):
+            totals[key] += last[key]
+    return totals
+
+
 def analyze(directory, settle_us=1_000_000, warmup_us=0, window=None):
     """Matches motion onsets with their first display at every other bot.
 
@@ -151,6 +169,7 @@ def analyze(directory, settle_us=1_000_000, warmup_us=0, window=None):
         "server_apply": summary(server_apply),
         "arrival": summary(arrival),
         "resources": resources(bots),
+        "impairment": impairment(bots, server),
         "raw": {"first_visible_us": first_visible, "confirmation_us": confirmation, "arrival_us": arrival},
     }
 

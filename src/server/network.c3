@@ -225,6 +225,7 @@ fn int serve(void* argument)
 	while (mem::@atomic_load(g_accepting))
 	{
 		g_impair.apply(shared::ImpairHost.SERVER, host, shared::now_us() - started, &g_trace);
+		g_impair.report(shared::now_us(), &g_trace);
 		enet::Event event;
 		int kind = host.poll(&event, 1);
 		if (kind < 0)

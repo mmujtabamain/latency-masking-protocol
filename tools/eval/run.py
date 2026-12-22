@@ -33,6 +33,24 @@ def wait_for_text(path, text, process, timeout=20):
     raise TimeoutError(f"timed out waiting for {text!r} in {path}")
 
 
+OVERFLOW_TEXT = "Impairment stage discarded"
+
+
+def impairment_overflow(out):
+    """Names the processes of a trial whose impairment stage overflowed, from their logs and traces."""
+    found = []
+    for log in sorted(Path(out).glob("*.log")):
+        if OVERFLOW_TEXT in log.read_text(errors="replace"):
+            found.append(log.stem)
+    for trace in sorted(Path(out).glob("bot-*.jsonl")):
+        if trace.stem in found:
+            continue
+        for line in trace.read_text(errors="replace").splitlines():
+            if '"ev":"end"' in line and json.loads(line).get("impair_overflow", 0) > 0:
+                found.append(trace.stem)
+    return found
+
+
 def run_trial(build, out, bots=3, seed=1, duration=8.0, mode="server", script="onsets",
               server_args=(), bot_args=None, stagger=0.2, extra_wait=6.0, common=(), start_delays=None,
               modes=None, env=None, peer_ports=False):
@@ -103,6 +121,10 @@ def run_trial(build, out, bots=3, seed=1, duration=8.0, mode="server", script="o
                 failures.append(f"bot-{index + 1} exited with {code}")
         if server.poll() is not None:
             failures.append(f"server exited early with {server.returncode}")
+        overflowed = impairment_overflow(out)
+        if overflowed:
+            failures.append("impairment stage discarded datagrams it could not delay (" + ", ".join(overflowed)
+                            + "): the trial's loss is not the configured loss")
         if failures:
             raise RuntimeError("; ".join(failures))
     finally:

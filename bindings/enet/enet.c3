@@ -29,6 +29,7 @@ extern fn int lmp_wait(void* a, void* b, uint timeout);
 extern fn int lmp_impair(void* host, int port, uint delay_us, uint jitter_us, uint loss_ppm);
 extern fn void lmp_impair_seed(ulong seed);
 extern fn void lmp_impair_stats(ulong* dropped, ulong* delayed, ulong* overflow);
+extern fn int lmp_impair_capacity(int capacity);
 extern fn long lmp_impair_pump();
 extern fn void lmp_host_traffic(void* host, uint* sent, uint* received, uint* packets_sent, uint* packets_received);
 

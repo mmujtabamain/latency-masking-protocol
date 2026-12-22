@@ -52,6 +52,7 @@ static int lmp_queued;
 static uint64_t lmp_state = 0x9E3779B97F4A7C15ull;
 static int lmp_active;
 static uint64_t lmp_dropped, lmp_delayed_count, lmp_overflow;
+static int lmp_capacity = LMP_IMPAIR_QUEUE;
 
 static uint64_t lmp_now_us(void) {
 #ifdef _WIN32
@@ -95,6 +96,17 @@ int lmp_impair_socket(ENetSocket socket, int port, enet_uint32 delay_us, enet_ui
     return 0;
 }
 
+// Limits how many datagrams the stage may hold (1..LMP_IMPAIR_QUEUE); returns the previous limit.
+// Tests use it to reach the overflow path without sending thousands of datagrams.
+int lmp_impair_capacity(int capacity) {
+    int previous = lmp_capacity;
+    lmp_capacity = capacity < 1 ? 1 : capacity > LMP_IMPAIR_QUEUE ? LMP_IMPAIR_QUEUE : capacity;
+    return previous;
+}
+
+// Datagrams the stage dropped as configured loss, delayed, and discarded on its own (overflow:
+// the queue was full or the datagram too large). Overflow is reported to ENet as sent, so it
+// looks like loss to the sender: callers must surface it (shared::Impairments.report).
 void lmp_impair_stats(uint64_t *dropped, uint64_t *delayed, uint64_t *overflow) {
     *dropped = lmp_dropped;
     *delayed = lmp_delayed_count;
@@ -147,7 +159,7 @@ int enet_socket_send(ENetSocket socket, const ENetAddress *address, const ENetBu
     uint64_t delay = rule->delay_us;
     if (rule->jitter_us) delay += lmp_random() % (rule->jitter_us + 1);
     if (!delay) return lmp_real_socket_send(socket, address, buffers, bufferCount);
-    if (lmp_queued >= LMP_IMPAIR_QUEUE || length > LMP_DATAGRAM) {
+    if (lmp_queued >= lmp_capacity || length > LMP_DATAGRAM) {
         lmp_overflow++;
         return (int)length;
     }

@@ -33,6 +33,50 @@ struct Impairments
 {
 	ImpairStep[MAX_IMPAIR_STEPS] steps;
 	int count;
+	ImpairCounters reported;
+	long reported_at;
+}
+
+// What the impairment stage beneath ENet did to datagrams in this process. `dropped` is the
+// configured loss; `overflow` is datagrams the stage itself had to discard (delay queue full or
+// datagram too large), which is NOT configured loss and makes a trial's loss figures wrong.
+struct ImpairCounters
+{
+	ulong dropped;
+	ulong delayed;
+	ulong overflow;
+}
+
+fn ImpairCounters impair_counters()
+{
+	ImpairCounters c;
+	enet::lmp_impair_stats(&c.dropped, &c.delayed, &c.overflow);
+	return c;
+}
+
+const long IMPAIR_REPORT_INTERVAL_US = 1_000_000;
+
+// Traces the stage's counters ("impair_stats", cumulative) at most once a second when they
+// changed, and says on stderr whenever the stage discarded datagrams on its own. `force`
+// traces them now (the end of a trial). Returns the counters.
+fn ImpairCounters Impairments.report(&self, long now, Trace* trace = null, bool force = false)
+{
+	if (!force && now - self.reported_at < IMPAIR_REPORT_INTERVAL_US) return self.reported;
+	self.reported_at = now;
+	ImpairCounters c = impair_counters();
+	if (c.overflow > self.reported.overflow)
+	{
+		io::eprintfn("Impairment stage discarded %d datagrams it could not delay (queue full or datagram too large); "
+			"this is not the configured loss.", c.overflow - self.reported.overflow);
+	}
+	bool changed = c.dropped != self.reported.dropped || c.delayed != self.reported.delayed ||
+		c.overflow != self.reported.overflow;
+	if (trace && (changed || force))
+	{
+		trace.event(now, "impair_stats", "\"dropped\":%d,\"delayed\":%d,\"overflow\":%d", c.dropped, c.delayed, c.overflow);
+	}
+	self.reported = c;
+	return c;
 }
 
 fn bool parse_number(String text, double* out)

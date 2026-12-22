@@ -110,6 +110,28 @@ def savings(table, workload):
     return "\n".join(lines) or "- No paired runs."
 
 
+def impairment_line(entries):
+    """States what the impairment stage did across the trials, so a reader can tell configured loss
+    from datagrams the stage discarded on its own (overflow)."""
+    trials = [e for e in entries if "summary" in e]
+    counted = [e["summary"].get("impairment") for e in trials]
+    counted = [c for c in counted if c and c.get("recorded")]
+    if not trials:
+        return "- **Impairment stage counters.** No trial results."
+    if len(counted) < len(trials):
+        return (f"- **Impairment stage counters.** Not recorded for {len(trials) - len(counted)} of {len(trials)} "
+                "trials (results from before the counters were traced): their loss is the configured loss only "
+                "if the stage never overflowed, which those results cannot show.")
+    dropped = sum(c["dropped"] for c in counted)
+    delayed = sum(c["delayed"] for c in counted)
+    overflow = sum(c["overflow"] for c in counted)
+    verdict = ("so every lost datagram is configured loss" if overflow == 0 else
+               "so those trials' loss exceeds the configured loss and they are reported as failed")
+    return (f"- **Impairment stage counters.** Over {len(counted)} trials the stage dropped {dropped:,} datagrams as "
+            f"configured loss, delayed {delayed:,}, and discarded {overflow:,} on its own (queue full or datagram "
+            f"too large), {verdict}. A trial with any overflow fails (`tools/eval/run.py`).")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
@@ -136,6 +158,7 @@ def main():
     w("- **Paired trials.** Every mode of a workload runs the same seeds, script, server rate, membership and "
       "impairment. Rendering `latest` is the matched-rendering control: remote boxes are drawn at the newest "
       "snapshot without the interpolation delay.\n")
+    w(impairment_line(entries) + "\n")
     if errors:
         w("**Trials that failed and are excluded:** " + "; ".join(
             f"{e['workload']}/{e['mode']}/seed {e['seed']}: {e['error']}" for e in errors) + "\n")

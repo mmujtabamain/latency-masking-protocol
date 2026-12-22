@@ -1,6 +1,7 @@
 module test_shared_impair;
 
 import shared;
+import enet;
 
 fn void impairment_specs_parse_hosts_ports_starts_and_values() @test
 {
@@ -30,4 +31,43 @@ fn void malformed_impairment_specs_are_rejected() @test
 	assert(!list.add("peer@x=10"));
 	assert(!list.add("peer="));
 	assert(list.count == 0);
+}
+
+// Datagrams the stage cannot hold are discarded but reported to ENet as sent, so they look like
+// loss. They must be counted apart from configured loss and surface in Impairments.report.
+fn void impairment_overflow_is_counted_apart_from_configured_loss() @test
+{
+	enet::enet_initialize();
+	enet::Host receiver;
+	enet::Host sender;
+	int receiver_port;
+	int sender_port;
+	assert(receiver.listen(4, 2, &receiver_port));
+	assert(sender.listen(4, 2, &sender_port));
+	int previous = enet::lmp_impair_capacity(1);
+	assert(sender.impair(receiver_port, 20_000, 0, 0));
+
+	Impairments list;
+	ImpairCounters before = list.report(shared::now_us(), null, true);
+	// Two connection attempts flush as two datagrams: the first is delayed, the second has no room.
+	assert(sender.connect(0x7f000001, receiver_port, 2, 0) >= 0);
+	assert(sender.connect(0x7f000001, receiver_port, 2, 0) >= 0);
+	sender.flush();
+	ImpairCounters after = list.report(shared::now_us(), null, true);
+	assert(after.delayed - before.delayed == 1, "one datagram delayed");
+	assert(after.overflow - before.overflow == 1, "one datagram overflowed");
+	assert(after.dropped == before.dropped, "overflow is not configured loss");
+	assert(list.reported.overflow == after.overflow);
+
+	// A throttled report inside the interval returns what was last traced, without reading again.
+	ImpairCounters throttled = list.report(list.reported_at + 1);
+	assert(throttled.overflow == after.overflow);
+
+	// Let the delayed datagram leave before the sockets close, then restore the stage.
+	assert(sender.impair(receiver_port, 0, 0, 0));
+	long deadline = shared::now_us() + 200_000;
+	while (enet::lmp_impair_pump() >= 0 && shared::now_us() < deadline) enet::wait(&receiver, null, 5);
+	enet::lmp_impair_capacity(previous);
+	sender.close();
+	receiver.close();
 }
