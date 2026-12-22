@@ -45,24 +45,24 @@ set +e
 ./gradlew botCheck --no-daemon -q --args="127.0.0.1 $PORT" 2>&1 | grep -E "^\[t|^\[end|  ok  |  FAIL|LMP bot check" | sed -E 's/^\[[0-9:]+\] \[[^]]+\]: (\[STDOUT\]: )?//'
 status=${PIPESTATUS[0]}
 
-# /config server from the console (a server this script started): set, refuse, switch LMP off and on.
+# /config server from the console (a server this script started): set, refuse, switch the relay off and on.
 if [ -n "$started" ]; then
   console() { echo "$1" >&3; }
   expect() { # pattern, description
     for _ in $(seq 1 20); do grep -qE "$1" "$LOG" && { echo "  ok    $2"; return 0; }; sleep 0.5; done
     echo "  FAIL  $2"; status=1
   }
-  console "config server serverWaitMs 80"
-  expect "set server serverWaitMs = 80" "/config server serverWaitMs 80 applies"
-  console "config server simulatedProcessingDelayMs 99999"
-  expect "simulatedProcessingDelayMs must be within 0..5000" "/config server refuses a value out of range"
-  console "config server enabled false"
-  expect "LMP switched off on this server" "/config server enabled false switches LMP off live"
-  console "config server enabled true"
-  expect "LMP switched on on this server" "/config server enabled true switches it on again"
-  console "config server serverWaitMs 50"
-  expect "set server serverWaitMs = 50" "/config server restores serverWaitMs"
-  grep -q "serverWaitMs = 50" run/server/config/lmp-netplay/server.toml 2>/dev/null \
+  console "config server processingDelayMs 80"
+  expect "set server processingDelayMs = 80" "/config server processingDelayMs 80 applies"
+  console "config server processingDelayMs 99999"
+  expect "processingDelayMs must be within 0..2000" "/config server refuses a value out of range"
+  console "config server relayEnabled false"
+  expect "LMP server relay switched off" "/config server relayEnabled false switches the relay off live"
+  console "config server relayEnabled true"
+  expect "LMP server relay switched on" "/config server relayEnabled true switches it on again"
+  console "config server processingDelayMs 0"
+  expect "set server processingDelayMs = 0" "/config server restores processingDelayMs"
+  grep -q "processingDelayMs = 0" run/server/config/lmp-netplay/server.toml 2>/dev/null \
     && echo "  ok    the change is saved to config/lmp-netplay/server.toml" \
     || { echo "  FAIL  the change is saved to config/lmp-netplay/server.toml"; status=1; }
 fi

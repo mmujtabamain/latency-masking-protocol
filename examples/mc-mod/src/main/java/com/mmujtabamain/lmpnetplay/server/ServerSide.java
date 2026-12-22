@@ -36,7 +36,6 @@ public final class ServerSide {
 
 	private static LmpServer core;
 	private static final LmpConfig lmpConfig = new LmpConfig();
-	private static boolean wasEnabled = true;
 	private static MinecraftServer server;
 	private static final Map<Integer, ServerPlayer> players = new HashMap<>();
 	/** Tracking pairs (publisher entity id, viewer entity id) seen from Minecraft, applied once both said HELLO. */
@@ -60,9 +59,10 @@ public final class ServerSide {
 		ServerLifecycleEvents.SERVER_STARTED.register(s -> {
 			server = s;
 			core = new LmpServer(lmpConfig, System.nanoTime(), ServerSide::send);
+			core.serverWait = 50 * Lmp.MS; // vanilla: about a tick plus the client's interpolation
 			applySettings();
-			LmpNetplay.LOGGER.info("LMP server core ready (direct-preview profile, LMP {}, server wait {} ms, simulated processing delay {} ms)",
-				config.enabled ? "on" : "off", config.serverWaitMs, config.simulatedProcessingDelayMs);
+			LmpNetplay.LOGGER.info("LMP server core ready (relay {}, processing delay {} ms)",
+				config.relayEnabled ? "on" : "off", config.processingDelayMs);
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(s -> {
 			core = null;
@@ -135,8 +135,8 @@ public final class ServerSide {
 				core.coverage(e.getKey(), e.getValue());
 			}
 			core.service(now);
-			if (config.logIntervalSeconds > 0 && now >= nextLog) {
-				nextLog = now + config.logIntervalSeconds * Lmp.SEC;
+			if (now >= nextLog) {
+				nextLog = now + 10 * Lmp.SEC;
 				if (!ready.isEmpty()) {
 					LmpNetplay.LOGGER.info("LMP: {} sessions, {} routes, {} introductions, {} grants, {} revocations so far",
 						ready.size(), core.grants().size(), core.metrics.introductions, core.metrics.grants, core.metrics.revocations);
@@ -150,18 +150,14 @@ public final class ServerSide {
 	 * or a config sync applies at once. Timing changes are advertised to every client.
 	 */
 	static void applySettings() {
-		config.applyTo(lmpConfig);
-		long wait = config.serverWaitMs * Lmp.MS, processing = config.simulatedProcessingDelayMs * Lmp.MS;
-		boolean timing = core.serverWait != wait || core.processingDelay != processing;
-		core.serverWait = wait;
-		core.processingDelay = processing;
-		if (timing) core.advertiseTiming();
-		core.paused = !config.enabled;
-		core.relay = config.relay;
-		if (config.enabled != wasEnabled) {
-			wasEnabled = config.enabled;
-			LmpNetplay.LOGGER.info("LMP switched {} on this server{}", config.enabled ? "on" : "off",
-				config.enabled ? "" : ": routes revoked, players fall back to vanilla movement");
+		long processing = config.processingDelayMs * Lmp.MS;
+		if (core.processingDelay != processing) {
+			core.processingDelay = processing;
+			core.advertiseTiming();
+		}
+		if (config.relayEnabled != core.relay) {
+			core.relay = config.relayEnabled;
+			LmpNetplay.LOGGER.info("LMP server relay switched {}", config.relayEnabled ? "on" : "off");
 		}
 	}
 
@@ -175,8 +171,7 @@ public final class ServerSide {
 			Channel ch = ((ConnectionAccessor) ((ServerCommonPacketListenerImplAccessor) handler).lmpNetplay$connection()).lmpNetplay$channel();
 			if (ch == null || ch.pipeline().get(DelayHandler.NAME) != null) return; // in-memory (singleplayer) or already there
 			ch.pipeline().addFirst(DelayHandler.NAME, new DelayHandler(
-				new DelayHandler.Direction(() -> config.simulatedProcessingDelayMs, null),
-				new DelayHandler.Direction(() -> config.simulatedSendDelayMs, () -> config.simulatedSendJitterMs)));
+				new DelayHandler.Direction(() -> config.processingDelayMs, null), null));
 		} catch (RuntimeException e) {
 			LmpNetplay.LOGGER.warn("LMP: could not install the simulated processing delay for {}: {}", handler.getPlayer().getName().getString(), e.toString());
 		}

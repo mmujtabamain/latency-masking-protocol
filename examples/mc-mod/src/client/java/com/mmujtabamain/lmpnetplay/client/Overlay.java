@@ -13,7 +13,6 @@ public final class Overlay {
 	public static void init() {
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(LmpNetplay.MOD_ID, "overlay"), graphics -> {
 			Minecraft mc = Minecraft.getInstance();
-			if (!ClientSide.config.showOverlay) return;
 			List<String> lines = ClientSide.overlayLines(mc);
 			int y = 4;
 			for (String line : lines) {

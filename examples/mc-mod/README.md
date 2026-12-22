@@ -57,7 +57,7 @@ until a normal online run completes.
 
 The local server needs `online-mode=false` for the offline clients. Walk the two players near
 each other: the overlay at the top left shows `● direct` for a player whose movement arrives
-over a direct route, `○ server` otherwise, with the route count and the measured lead.
+over a direct route, `◐ relay` through the server relay, `○ server` otherwise, with the route count and the measured lead.
 
 ## Settings
 
@@ -66,29 +66,23 @@ setting applies at once, without rejoining. Server settings are synced to each c
 operators can change them from it.
 
 Or in game: `/config client` and `/config server` list the settings with their values and
-ranges; `/config client mode relay` or `/config server simulatedProcessingDelayMs 1000` sets one
+ranges; `/config client lmp false` or `/config server processingDelayMs 1000` sets one
 (tab completes names and values). `/config server …` needs an operator; it also works from the
 server console.
 
 | Client | |
 | --- | --- |
-| `mode` | `server` (LMP off), `relay`, `mesh`, `random`, `adaptive` (default), as in the netplay example |
-| `showOverlay`, `showUpdatePaths` | The overlay and its per-player line: `● direct`, `◐ relay`, `○ server` |
-| `peerPort` | Port for incoming direct links (0: any); applies when you next join |
-| `outgoingRoutes`, `incomingRoutes`, `physicalLinks` | Caps on routes and links |
-| `previewExpiryMs`, `probeSpacingMs`, `idleLinkSeconds`, `logIntervalSeconds` | Timers |
-| `simulatedSendDelayMs`, `simulatedSendJitterMs` | Network simulation: everything this client sends (game connection and direct links) is held |
+| `lmp` | On (default): direct previews where faster, the server relay where there is no route. Off: vanilla movement only |
+| `sendingDelayMs` | Everything this client sends (game connection and direct links) is held this long (0 to 2000) |
 
 | Server | |
 | --- | --- |
-| `enabled` | LMP on for this server; off revokes every route |
-| `relay` | The server relay for `relay`-mode players |
-| `serverWaitMs`, `enterSavingMs` | The advertised server wait and the saving a route must offer |
-| `outgoingRoutes`, `incomingRoutes`, `probeBudget`, `probeTimeoutMs`, `leaseSeconds`, `remeasureSeconds`, `logIntervalSeconds` | Caps and timers |
-| `simulatedProcessingDelayMs` | Network simulation: everything each player sends is held before the server reads it |
-| `simulatedSendDelayMs`, `simulatedSendJitterMs` | Network simulation: everything the server sends is held |
+| `processingDelayMs` | Everything each player sends is held this long before the server reads it (0 to 2000) |
+| `relayEnabled` | The server forwards each action as it arrives to players with LMP on |
 
-The simulated delays are a Netty stage at the head of each connection, so they hold every packet,
+Everything else (route caps, timers, the peer port) is a fixed default in `LmpConfig`.
+
+The delays are a Netty stage at the head of each connection, so they hold every packet,
 in order, not only movement. The server logs one LMP summary line every 10 s, and each client
 logs its route, link and lead counts every 10 s.
 
@@ -105,7 +99,7 @@ both ways, direct previews arrive ahead of the server's coverage and decode to t
 position, nothing unauthorized is accepted, a bot switched to relay mode while connected gets
 the other's actions relayed (and its routes back when switched to adaptive), and the routes are
 revoked once tracking stops. It then types `/config server …` into the server console: a value
-is set, an out-of-range one refused, LMP switched off and on, and the change saved.
+is set, an out-of-range one refused, the relay switched off and on, and the change saved.
 
 ## About the template this mod is built on
 

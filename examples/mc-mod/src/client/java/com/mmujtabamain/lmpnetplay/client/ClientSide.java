@@ -44,7 +44,6 @@ public final class ClientSide {
 	static LmpClient core;
 	private static final LmpConfig lmpConfig = new LmpConfig();
 	private static Mode appliedMode;
-	private static long appliedCaps;
 	private static int peerPort;
 	static PeerNet net;
 	static int swings;
@@ -92,12 +91,10 @@ public final class ClientSide {
 				});
 			}
 		});
-		net.sendDelay = new DelayHandler.Direction(() -> config.simulatedSendDelayMs, () -> config.simulatedSendJitterMs);
-		int port = net.listen(config.peerPort);
+		net.sendDelay = new DelayHandler.Direction(() -> config.sendingDelayMs, null);
+		int port = net.listen(0);
 		peerPort = port;
-		config.applyTo(lmpConfig);
-		appliedMode = config.mode;
-		appliedCaps = lmpConfig.packedCaps();
+		appliedMode = mode();
 		// Always started, even in SERVER mode, so the mode can change without rejoining.
 		core = new LmpClient(lmpConfig, new LmpClient.Host() {
 			public void sendUpstream(int channel, byte[] record) {
@@ -115,10 +112,10 @@ public final class ClientSide {
 			public void hangup(int link) {
 				if (net != null) net.hangup(link);
 			}
-		}, config.mode.bits);
+		}, bits(appliedMode));
 		core.hello(port);
 		sequence = 0;
-		LmpNetplay.LOGGER.info("LMP client started (mode {}, peer port {})", config.mode, port);
+		LmpNetplay.LOGGER.info("LMP client started (LMP {}, peer port {})", config.lmp ? "on" : "off", port);
 	}
 
 	private static void stop() {
@@ -150,8 +147,8 @@ public final class ClientSide {
 		ClientPlayNetworking.send(new ActionSequencePayload(seq, element));
 		c.publish(seq, element, now);
 		applyAll(mc);
-		if (config.logIntervalSeconds > 0 && now >= nextLog) {
-			nextLog = now + config.logIntervalSeconds * Lmp.SEC;
+		if (now >= nextLog) {
+			nextLog = now + LOG_INTERVAL;
 			LmpNetplay.LOGGER.info("LMP stats: {}", stats(mc));
 		}
 	}
@@ -177,16 +174,25 @@ public final class ClientSide {
 	 * effect at once: protocol timers and caps, and the mode (a later HELLO, spec 6).
 	 */
 	private static void applySettings(LmpClient c) {
-		config.applyTo(lmpConfig);
-		long caps = lmpConfig.packedCaps();
-		if (config.mode != appliedMode || caps != appliedCaps) {
-			if (config.mode != appliedMode) LmpNetplay.LOGGER.info("LMP mode {} -> {}", appliedMode, config.mode);
-			appliedMode = config.mode;
-			appliedCaps = caps;
-			c.setMode(config.mode.bits, peerPort);
-			if (config.mode == Mode.SERVER) shownSwings.clear();
+		Mode mode = mode();
+		if (mode != appliedMode) {
+			LmpNetplay.LOGGER.info("LMP switched {} on this client", config.lmp ? "on" : "off");
+			appliedMode = mode;
+			c.setMode(bits(mode), peerPort);
+			if (mode == Mode.SERVER) shownSwings.clear();
 		}
 	}
+
+	/** The LMP switch: on is adaptive direct previews, with the server relay where there is no route. */
+	static Mode mode() {
+		return config.lmp ? Mode.ADAPTIVE : Mode.SERVER;
+	}
+
+	static int bits(Mode mode) {
+		return mode == Mode.SERVER ? 0 : mode.bits | Lmp.MODE_RELAY;
+	}
+
+	private static final long LOG_INTERVAL = 10 * Lmp.SEC;
 
 	/** The network simulation stage at the head of the game connection: holds everything sent. */
 	private static void installDelay(Minecraft mc) {
@@ -195,7 +201,7 @@ public final class ClientSide {
 			Channel ch = ((ConnectionAccessor) mc.getConnection().getConnection()).lmpNetplay$channel();
 			if (ch == null || ch.pipeline().get(DelayHandler.NAME) != null) return;
 			ch.pipeline().addFirst(DelayHandler.NAME, new DelayHandler(null,
-				new DelayHandler.Direction(() -> config.simulatedSendDelayMs, () -> config.simulatedSendJitterMs)));
+				new DelayHandler.Direction(() -> config.sendingDelayMs, null)));
 		} catch (RuntimeException e) {
 			LmpNetplay.LOGGER.warn("LMP: could not install the simulated send delay: {}", e.toString());
 		}
@@ -225,11 +231,10 @@ public final class ClientSide {
 		}
 		long now = now();
 		long lead = c.metrics.leadCount == 0 ? 0 : c.metrics.leadSum / c.metrics.leadCount / Lmp.MS;
-		String sim = config.simulatedSendDelayMs + config.simulatedSendJitterMs > 0
-			? ", send delay " + config.simulatedSendDelayMs + (config.simulatedSendJitterMs > 0 ? "\u00b1" + config.simulatedSendJitterMs : "") + " ms" : "";
-		lines.add("LMP " + appliedMode.name().toLowerCase() + ": " + c.grants().size() + " routes, " + c.links().size() +
+		String sim = config.sendingDelayMs > 0 ? ", sending delay " + config.sendingDelayMs + " ms" : "";
+		lines.add((appliedMode == Mode.SERVER ? "LMP off" : "LMP on") + ": " + c.grants().size() + " routes, " + c.links().size() +
 			" links, previews lead vanilla by " + lead + " ms" + sim);
-		if (mc.level == null || !config.showUpdatePaths) return lines;
+		if (mc.level == null) return lines;
 		for (var player : mc.level.players()) {
 			if (player == mc.player) continue;
 			Long session = c.sessionOf(player.getId());

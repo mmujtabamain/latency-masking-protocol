@@ -313,6 +313,26 @@ class FlowTest {
 	}
 
 	@Test
+	void lmpOnGetsTheRelayUntilADirectRouteForms() {
+		// The client's "LMP on" switch: adaptive direct routes plus the server relay (MODE_PEERS | MODE_RELAY).
+		World w = new World();
+		w.server.serverWait = 50_000;
+		LmpClient a = w.join(1), b = w.join(2, Lmp.MODE_PEERS | Lmp.MODE_RELAY);
+		w.run(500_000);
+		w.server.interest(1, 2, true, w.now);
+		w.server.relay(1, a.nextSequence(), element(1));
+		w.pump();
+		assertEquals(1, b.metrics.relayedReceived, "relayed while the route is still being measured");
+		w.run(1_000_000);
+		assertEquals(1, w.server.grants().size(), "and the direct route still forms");
+		long seq = a.nextSequence();
+		a.publish(seq, element(2), w.now);
+		w.server.relay(1, seq, element(2));
+		w.pump();
+		assertArrayEquals(element(2), b.publisher(a.session).latest(w.now, Lmp.SEC), "the same action from both paths is one operation");
+	}
+
+	@Test
 	void meshAndRandomGrantRoutesThatAdaptiveRefuses() {
 		for (int mode : new int[] {Lmp.MODE_PEERS | Lmp.MODE_MESH, Lmp.MODE_PEERS | Lmp.MODE_RANDOM}) {
 			World w = new World();
