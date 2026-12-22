@@ -4,6 +4,25 @@ A small C3 client/server world built on the `gpui` bindings. The server owns
 one box per connected client in a 1000 × 1000 world. The client camera follows
 its own box as it moves with WASD or the arrow keys.
 
+## Repository layout
+
+| Directory | Contents |
+| --- | --- |
+| `protocol/src/` | Transport-independent LMP core, using only the C3 standard library |
+| `protocol/test/` | Protocol tests and deterministic simulations |
+| `examples/netplay/` | Client, server, bot, game rules, ENet adapter and demo tests |
+| `common/assets/` | Shared fonts and runtime assets |
+| `common/bindings/` | C3 bindings for ENet and GPUI |
+| `common/native/`, `common/vendor/` | Native host build scripts, patches and upstream dependencies |
+| `common/c3/`, `common/lib/` | Local toolchain installed by setup and C3 libraries |
+| `common/test/` | Binding and native host tests |
+| `tools/` | Scale harness, benchmarks, evaluation, packaging and verification |
+
+Run commands from the repository root. The root `project.json` builds all targets
+and collects the three test suites. Run `./tools/test_protocol.sh` to test LMP
+without building ENet, GPUI or the demo. Setup and run scripts copy shared assets
+beside the executables in `build/<preset>/`.
+
 ## Runnable executables
 
 Download the archive for your platform from the [v0.1.0 release](https://github.com/mmujtabamain/latency-masking-protocol/releases/tag/v0.1.0).
@@ -30,18 +49,18 @@ Omit `--headless` to open the server window.
   seeded movement scripts, JSON-lines traces.
 - `scale` — in-memory discovery scale harness (10 to 10,000 sessions).
 
-The Latency Masking Protocol (LMP) itself lives in `src/lmp/`: a sans-I/O core
+The Latency Masking Protocol (LMP) itself lives in `protocol/src/`: a sans-I/O core
 shared by the server, the client and the bot. [docs/lmp.md](docs/lmp.md) explains
 the protocol, the modes, the trial tools and the milestone gates;
 [docs/eval/report.md](docs/eval/report.md) is the evaluation report.
 
 ## GPUI bindings
 
-The `gpui` module under `bindings/gpui/` provides a fluent C3 API over the
+The `gpui` module under `common/bindings/gpui/` provides a fluent C3 API over the
 vendored GPUI.NET native host. Applications construct native elements in C3;
 the host performs layout, text shaping, painting, and window management.
 
-Build the native host once with `./native/build_host.sh`, then run either
+Build the native host once with `./common/native/build_host.sh`, then run either
 target with `./run.sh`.
 
 - [docs/architecture.md](docs/architecture.md)
@@ -134,9 +153,9 @@ positions.
 Manual commands:
 
 ```sh
-.c3/c3c build server
-.c3/c3c build client
-.c3/c3c test
+common/c3/c3c build server
+common/c3/c3c build client
+common/c3/c3c test
 ```
 
 ## Server options
@@ -180,8 +199,8 @@ independently of these delays.
 
 ## ENet networking
 
-ENet 1.3.18 is compiled into both executables from `vendor/enet/` using the
-C3 bindings in `bindings/enet/`. Building requires a C compiler. No separate
+ENet 1.3.18 is compiled into both executables from `common/vendor/enet/` using the
+C3 bindings in `common/bindings/enet/`. Building requires a C compiler. No separate
 ENet installation or runtime library is required.
 
 The server owns one player per connected peer, up to 32. It simulates at
@@ -218,22 +237,22 @@ the acknowledged position and disconnects.
 
 ## Toolchain
 
-The project-local compiler, formatter, and language server live in `.c3/`:
+The project-local compiler, formatter, and language server live in `common/c3/`:
 
-- `.c3/c3c`
-- `.c3/c3fmt`
-- `.c3/c3_ls`
+- `common/c3/c3c`
+- `common/c3/c3fmt`
+- `common/c3/c3_ls`
 
 Run `./setup.sh` to download and install them. Setup unpacks the latest
-precompiled release archives into `.c3/`.
+precompiled release archives into `common/c3/`.
 
 On macOS, if an archive was downloaded through a browser, approve the unpacked
 binaries once before running them:
 
 ```sh
-xattr -d com.apple.quarantine /path/to/repo/.c3/c3c
-xattr -d com.apple.quarantine /path/to/repo/.c3/c3fmt
-xattr -d com.apple.quarantine /path/to/repo/.c3/c3_ls
+xattr -d com.apple.quarantine /path/to/repo/common/c3/c3c
+xattr -d com.apple.quarantine /path/to/repo/common/c3/c3fmt
+xattr -d com.apple.quarantine /path/to/repo/common/c3/c3_ls
 ```
 
 ## Development
@@ -245,17 +264,17 @@ On macOS, install the Xcode command line tools.
 ./run.sh server
 ```
 
-`.c3/c3fmt --help` and `.c3/c3_ls --version` work after setup.
+`common/c3/c3fmt --help` and `common/c3/c3_ls --version` work after setup.
 
 `setup.sh` is repeatable machine setup. `run.sh` builds and runs one target
 with `build/<preset>/` as its working directory; run presets are orchestrated
-by `.dev/scripts/run_preset.py`. Setup without `--clean` reuses `.c3/`, fetched
-libraries, and build output. `--clean` discards `.c3/`, `build/`, and
+by `.dev/scripts/run_preset.py`. Setup without `--clean` reuses `common/c3/`, fetched
+libraries, and build output. `--clean` discards `common/c3/`, `build/`, and
 downloaded toolchain archives and downloads the compiler fresh.
 
 ## Editors
 
-Both editors use the repository-local binaries in `.c3/`; no PATH changes or
+Both editors use the repository-local binaries in `common/c3/`; no PATH changes or
 global tool installs are required. Run `./setup.sh` first so `c3c`, `c3fmt`,
 and `c3_ls` exist.
 
@@ -294,13 +313,13 @@ tasks. `.zed/debug.json` starts CodeLLDB on the debug executable.
 2. Uninstall the official `c3.vscode-c3` extension. Both extensions register
    the `c3` language and would otherwise fight over the language client.
 3. Open the repository. `.vscode/settings.json` points the extension at
-   `.c3/c3_ls`, `.c3/c3c`, and `.c3/c3fmt`; `.vscode/tasks.json` and
+   `common/c3/c3_ls`, `common/c3/c3c`, and `common/c3/c3fmt`; `.vscode/tasks.json` and
    `.vscode/launch.json` provide the same workflows as Zed.
 
 The extension also supports workspace-relative paths in `c3.lsp.path`,
 `c3.lsp.compilerPath`, `c3.format.path`, and `c3.stdlib-path`, including
 `${workspaceFolder}`, `${workspaceRoot}`, `~`, and relative paths. When those
-settings are empty it prefers `<workspace>/.c3/` and falls back to a managed
+settings are empty it prefers `<workspace>/common/c3/` and falls back to a managed
 download outside this repository.
 
 `./.dev/scripts/editors.sh build-vscode` runs `npm ci` and `npm run build`,
@@ -309,10 +328,10 @@ writing `.dev/editors/lmp/c3-vscode-integration/c3-vscode-integration.vsix`.
 ## Dependencies
 
 Edit `project.json` (`"dependencies"` and `"dependency-search-paths"`) to add
-C3 libraries, then run `.c3/c3c project fetch <library>` or `./setup.sh`.
-Installed `.c3l` libraries reside in `lib/`.
+C3 libraries, then run `common/c3/c3c project fetch <library>` or `./setup.sh`.
+Installed `.c3l` libraries reside in `common/lib/`.
 For a fresh setup from clean downloads, run `./setup.sh --clean`.
-**Warning:** this deletes `.c3/` and `build/`, including local changes inside
+**Warning:** this deletes `common/c3/` and `build/`, including local changes inside
 those directories. Source files and `.git` remain intact. Use
 `./setup.sh release --clean` for a clean release setup.
 
@@ -358,12 +377,3 @@ git remote add origin <repository-url>
 For an existing repository, use `git remote -v` to inspect the remote. Use
 `git remote set-url origin <repository-url>` to change it, or
 `git remote add origin <repository-url>` when none exists.
-
-## Sources and assets
-
-Sources are discovered recursively in `src/shared/`, `src/server/`, and
-`src/client/` via target source lists in `project.json`. Tests live in `test/`
-via `"test-sources": [ "test/**" ]`, and `LICENSE` comes from `c3c init`.
-
-Files in `assets/` are copied beside the executables after building in
-`setup.sh` / `run.sh`, and the run launcher executes from `build/<preset>/`.

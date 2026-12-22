@@ -3,7 +3,7 @@
 set -eu
 
 project_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-c3_dir="$project_root/.c3"
+c3_dir="$project_root/common/c3"
 
 resolve_archive_info() {
     os_name=$(uname -s)
@@ -78,7 +78,7 @@ extract_archive() {
             ;;
     esac
 
-    # Archives unpack under a single top-level directory (e.g., c3/); flatten into .c3/.
+    # Archives unpack under a single top-level directory (e.g., c3/); flatten into common/c3/.
     source_dir="$staging_dir"
     if [ -d "$staging_dir/c3" ]; then
         source_dir="$staging_dir/c3"

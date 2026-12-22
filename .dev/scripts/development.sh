@@ -61,11 +61,11 @@ c3c_path() {
     if is_windows_host; then
         suffix=".exe"
     fi
-    if [ -x "$project_root/.c3/c3c$suffix" ]; then
-        printf '%s\n' "$project_root/.c3/c3c$suffix"
+    if [ -x "$project_root/common/c3/c3c$suffix" ]; then
+        printf '%s\n' "$project_root/common/c3/c3c$suffix"
         return 0
     fi
-    for candidate in "$project_root"/.c3/*/c3c"$suffix"; do
+    for candidate in "$project_root"/common/c3/*/c3c"$suffix"; do
         if [ -x "$candidate" ]; then
             printf '%s\n' "$candidate"
             return 0
@@ -82,7 +82,7 @@ build_target() {
     c3c=$(c3c_path)
 
     printf '%s\n' "-- Building $target ($preset)"
-    mkdir -p "$build_dir/obj/$target" "$project_root/lib"
+    mkdir -p "$build_dir/obj/$target" "$project_root/common/lib"
     set -- "$opt_flag" -q \
         --build-dir "$build_dir/obj/$target" \
         --output-dir "$build_dir"
@@ -106,16 +106,16 @@ build_development_project() {
     fi
 
     build_dir="$project_root/build/$preset"
-    if [ -d "$project_root/assets" ]; then
+    if [ -d "$project_root/common/assets" ]; then
         printf '%s\n' "-- Copying assets beside the executables"
         rm -rf "$build_dir/assets"
         mkdir -p "$build_dir/assets"
-        cp -R "$project_root/assets/." "$build_dir/assets/"
+        cp -R "$project_root/common/assets/." "$build_dir/assets/"
     fi
 
     platform=$(host_platform)
     library=$(host_library_name "$platform")
-    host_library="$project_root/native/prebuilt/$platform/$library"
+    host_library="$project_root/common/native/prebuilt/$platform/$library"
     if [ -f "$host_library" ]; then
         printf '%s\n' "-- Staging GPUI native host beside the executables"
         cp "$host_library" "$build_dir/$library"

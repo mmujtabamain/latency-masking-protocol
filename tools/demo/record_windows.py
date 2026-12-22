@@ -2,7 +2,7 @@
 """Records the LMP server window and a GUI client on DISPLAY=:1 with burned-in captions.
 
 Scene A: 7 players in one global interest group. Scene B: spatial interest cells.
-Needs the GPUI native host (native/build_host.sh), a desktop on :1 (devbench-desktop start),
+Needs the GPUI native host (common/native/build_host.sh), a desktop on :1 (devbench-desktop start),
 xdotool and ffmpeg. Coordinates assume a 1366x768 screen with the server window at x=466 (the
 window manager's placement here). Writes seg*.mp4, raw.mp4, captions.json and demo.mp4 into
 build/demo (or $LMP_DEMO_DIR).

@@ -43,7 +43,7 @@ These observations identify integration points, not filenames that must survive 
 | Application | Stream policies, authoritative ordering decisions, state transitions, rendering and rollback | Peer enumeration and packet duplication |
 | Evaluation harness | Clocks, path impairment, workloads, tracing, metrics and the headless scripted client | Interactive GUI timing for deterministic tests |
 
-Place reusable code under a dedicated src/lmp module tree. Keep ENet ABI access in bindings/enet. Integrate at the client and server network loops. Add a headless client target that shares the client network code without GPUI: it plays a scripted motion workload, selects a delivery mode, and writes structured traces. The integration gates, workloads and evaluation all run on it. Preserve standalone builds, headless server and release probe. Follow current equivalent modules if the checkout evolves. Use a fake clock and in-memory transport for deterministic tests.
+Place reusable code under a dedicated protocol/src module tree. Keep ENet ABI access in common/bindings/enet. Integrate at the client and server network loops. Add a headless client target that shares the client network code without GPUI: it plays a scripted motion workload, selects a delivery mode, and writes structured traces. The integration gates, workloads and evaluation all run on it. Preserve standalone builds, headless server and release probe. Follow current equivalent modules if the checkout evolves. Use a fake clock and in-memory transport for deterministic tests.
 
 ## 3. Protocol invariants and vocabulary
 
@@ -388,7 +388,7 @@ Add seeded event-sequence tests that reorder, duplicate, delay and drop preview 
 
 ### Integration gates
 
-- Build the server, the client and the headless client with the repository C3 toolchain. Run .c3/c3c test, .c3/c3c build server, .c3/c3c build client and the headless client's build where the local setup provides that path. Preserve headless startup and client --probe 127.0.0.1 8080.
+- Build the server, the client and the headless client with the repository C3 toolchain. Run common/c3/c3c test, common/c3/c3c build server, common/c3/c3c build client and the headless client's build where the local setup provides that path. Preserve headless startup and client --probe 127.0.0.1 8080.
 - Exercise a real ENet server with at least three headless clients. Verify A → B only, mutual reuse, disjoint C, candidate saturation, peer exit, server exit, reconnection and stale delayed packets.
 - Verify the direct socket path on loopback and two LAN hosts where available. Unreachable endpoints must cleanly fall back. Keep synthetic transport tests distinct from real network results.
 - Manually verify smooth movement, authoritative outlines, peer diagnostics, peer loss and clean restoration. Check supported platform builds through the existing release workflow.

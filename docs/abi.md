@@ -12,15 +12,15 @@
 | Host crate | `crates/gpui-dotnet/hosts/default` |
 | Library name | `gpui_dotnet` (`cdylib`) |
 | Entry point | `gpui_dotnet_get_api(uint32_t requested_version)` |
-| License | MIT (GPUI.NET); see `vendor/gpui-dotnet/LICENSE` and `NOTICE` |
+| License | MIT (GPUI.NET); see `common/vendor/gpui-dotnet/LICENSE` and `NOTICE` |
 
-The host is vendored at `vendor/gpui-dotnet/` and is not modified by this
+The host is vendored at `common/vendor/gpui-dotnet/` and is not modified by this
 project. Only the copied release dylib is post-processed for the macOS 27 linker
 issue described in `docs/packaging.md`.
 
 ## Toolchain
 
-- C3 `0.8.6` (project-local `.c3/c3c`)
+- C3 `0.8.6` (project-local `common/c3/c3c`)
 - Rust/Cargo `1.95.0`, macOS ARM64
 - macOS `27.2.1`, Xcode 21 (`ld-27106.1`)
 - Native dependencies: macOS system frameworks (AppKit, Metal, CoreText,
@@ -71,7 +71,7 @@ slot and the struct size before running the application.
 | `NativeMenuCommand` | 32 |
 | `NativeMenuRecord` | 32 |
 
-`bindings/gpui/abi/layout_tests.c3` asserts these sizes at compile time.
+`common/test/abi/layout_test.c3` asserts these sizes at compile time.
 
 `RenderArena` field order:
 

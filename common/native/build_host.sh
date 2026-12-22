@@ -61,7 +61,7 @@ mkdir -p "$(dirname -- "$destination")"
 if [ "$host_os" = Darwin ]; then
     # ld-27106 can emit an unaligned LC_SYMTAB string pool, which dyld rejects.
     codesign --remove-signature "$built_library"
-    python3 "$root/tools/patch_macho.py" "$built_library" "$built_library"
+    python3 "$root/../tools/patch_macho.py" "$built_library" "$built_library"
     codesign --force --sign - "$built_library"
 fi
 

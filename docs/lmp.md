@@ -21,20 +21,20 @@ through the server alone.
 
 | Path | What it holds |
 | --- | --- |
-| `src/lmp/types.c3` | IDs, policies, delivery classes, `Config` and its defaults |
-| `src/lmp/codec.c3` | The generic envelope (type, flags, length) and the table-driven record schemas |
-| `src/lmp/receiver.c3` | Ordered receivers for SPECULATIVE, AUTHORITATIVE and LATEST_STATE streams |
-| `src/lmp/covered.c3` | The COVERED receiver: previews settled by checkpoint coverage (movement) |
-| `src/lmp/membership.c3` | Dense per-group publisher and subscriber arrays with swap-delete and generations |
-| `src/lmp/server.c3` | `ServerCore`: sessions, streams, decisions, baselines, grants, relay mode, timing |
-| `src/lmp/discovery.c3` | Server-side bounded sampling, paired introductions and directional admission |
-| `src/lmp/client.c3` | `ClientCore`: subscriptions, publishing, preview authorization, reports |
-| `src/lmp/peers.c3` | Client-side discovery: candidates, cooldowns, links, Peer hello, probes |
-| `src/lmp/selection.c3` | Adaptive selection: estimates, usefulness, hysteresis, replacement |
-| `src/lmp/sim.c3` | Seeded in-memory network used by the deterministic tests |
-| `src/game/session.c3` | The ENet adapter: upstream and peer hosts, upstream-first servicing, modes |
-| `src/game/remote.c3` | Remote rendering: replay of previewed inputs above coverage, smoothing, fallback |
-| `bindings/enet/` | Bridge (delivery classes, peer host, RTT, traffic) and the impairment stage |
+| `protocol/src/types.c3` | IDs, policies, delivery classes, `Config` and its defaults |
+| `protocol/src/codec.c3` | The generic envelope (type, flags, length) and the table-driven record schemas |
+| `protocol/src/receiver.c3` | Ordered receivers for SPECULATIVE, AUTHORITATIVE and LATEST_STATE streams |
+| `protocol/src/covered.c3` | The COVERED receiver: previews settled by checkpoint coverage (movement) |
+| `protocol/src/membership.c3` | Dense per-group publisher and subscriber arrays with swap-delete and generations |
+| `protocol/src/server.c3` | `ServerCore`: sessions, streams, decisions, baselines, grants, relay mode, timing |
+| `protocol/src/discovery.c3` | Server-side bounded sampling, paired introductions and directional admission |
+| `protocol/src/client.c3` | `ClientCore`: subscriptions, publishing, preview authorization, reports |
+| `protocol/src/peers.c3` | Client-side discovery: candidates, cooldowns, links, Peer hello, probes |
+| `protocol/src/selection.c3` | Adaptive selection: estimates, usefulness, hysteresis, replacement |
+| `protocol/src/sim.c3` | Seeded in-memory network used by the deterministic tests |
+| `examples/netplay/src/game/session.c3` | The ENet adapter: upstream and peer hosts, upstream-first servicing, modes |
+| `examples/netplay/src/game/remote.c3` | Remote rendering: replay of previewed inputs above coverage, smoothing, fallback |
+| `common/bindings/enet/` | Bridge (delivery classes, peer host, RTT, traffic) and the impairment stage |
 
 The core never touches sockets or clocks: adapters feed it bytes and microsecond timestamps and
 drain its outbox. That is what lets the same code run in the deterministic tests, the headless
@@ -93,7 +93,7 @@ transfers existing routes to the new group in one control message.
 
 `./run.sh server` opens a window with a slim header (players, peer links, spatial when on), the
 World and Network tabs and a **Details** toggle for the side panel. One-way routes use chevrons (›››) pointing toward the recipient. Two-way routes share a single
-row of bars (|||). When the two publishers belong to different groups, the lower player ID determines the group colour (native GPUI paths: `gpui::drawing()` and `gpui::path()` in `bindings/gpui/components/drawing.c3`).
+row of bars (|||). When the two publishers belong to different groups, the lower player ID determines the group colour (native GPUI paths: `gpui::drawing()` and `gpui::path()` in `common/bindings/gpui/components/drawing.c3`).
 
 - **World**: the map with the 5×5 interest cells, short movement trails, the routes and the
   players. Click a player to select it: its 3×3 interest neighbourhood is shaded and its routes
@@ -109,7 +109,7 @@ The side panel shows the selected player (mode, server RTT, publication group, r
 input rate and route counts, the folded **Controls** (processing delay, a live delay and loss on
 every datagram the server sends, the server relay, overlay toggles) and a short activity feed of
 routes opened, moved between cells, closed, and introductions. The window draws from a copy the
-ENet thread captures every 100 ms (`src/shared/netview.c3`); the server never sees peer RTTs or
+ENet thread captures every 100 ms (`examples/netplay/src/shared/netview.c3`); the server never sees peer RTTs or
 preview traffic, so the window shows only what it knows.
 
 Trusted LAN or one machine only: introductions correlate handshakes, they do not authenticate
@@ -150,7 +150,7 @@ matched-rendering control.
 | `tools/eval/check_m6.py` | Spatial interests: no irrelevant or unauthorized preview, routes survive crossings |
 | `tools/eval/check_m7.py` | The evaluation reproduces and its report discloses its limits |
 
-The deterministic tests (`.c3/c3c test --test-filter lmp_test`) cover the core without a
+The deterministic tests (`common/c3/c3c test --test-filter lmp_test`) cover the core without a
 network: every preview/decision permutation, the list fixture under impairment, discovery,
 adaptive selection, interests, sampling at 10,000 sessions.
 

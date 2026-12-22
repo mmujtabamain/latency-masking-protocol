@@ -5,7 +5,7 @@ Revision `879d8b21f60b`, 2 paired seeds per configuration, 20 s per trial with t
 ## How it was measured
 
 - **One machine, loopback ENet.** A headless server and headless bots (`build/debug/server`, `build/debug/bot`) run as separate processes on one host and share one monotonic clock, so timestamps compare directly.
-- **Impairment beneath ENet.** Delay, jitter and loss are injected on datagrams in the ENet socket layer (`bindings/enet/platform.c`), seeded per process. ENet's retransmissions and RTT estimates react to them.
+- **Impairment beneath ENet.** Delay, jitter and loss are injected on datagrams in the ENet socket layer (`common/bindings/enet/platform.c`), seeded per process. ENet's retransmissions and RTT estimates react to them.
 - **Workload.** Seeded motion onsets separated by idle periods. First visible is the first 4 ms display frame (a render-submission proxy, not frame presentation) that moves the remote box after a 200 ms rest. Preview arrival is the first preview carrying the onset; confirmation is the first snapshot showing it.
 - **Paired trials.** Every mode of a workload runs the same seeds, script, server rate, membership and impairment. Rendering `latest` is the matched-rendering control: remote boxes are drawn at the newest snapshot without the interpolation delay.
 

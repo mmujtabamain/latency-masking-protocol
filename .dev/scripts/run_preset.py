@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Tuple
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
-# LMP client modes (src/game/session.c3). LMP is on by default (adaptive); server is plain
+# LMP client modes (examples/netplay/src/game/session.c3). LMP is on by default (adaptive); server is plain
 # server-only delivery with no previews, which is what no-lmp selects.
 LMP_MODES = ("server", "relay", "mesh", "random", "adaptive")
 DEFAULT_MODE = "adaptive"

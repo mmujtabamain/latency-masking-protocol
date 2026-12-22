@@ -2,7 +2,7 @@ module gpui::abi;
 
 // Exact C ABI declarations for GPUI.NET's native host.
 //
-// Layout source: vendor/gpui-dotnet/crates/gpui-dotnet/src/abi.rs
+// Layout source: common/vendor/gpui-dotnet/crates/gpui-dotnet/src/abi.rs
 // Pinned revision: d27731929f559a2524e8cd8dad7b0a98ad983641
 // ABI version: 11
 

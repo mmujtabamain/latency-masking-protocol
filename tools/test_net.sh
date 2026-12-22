@@ -6,7 +6,7 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
-c3c="$root/.c3/c3c"
+c3c="$root/common/c3/c3c"
 out=build/debug
 mkdir -p "$out/obj/server" "$out/obj/client" "$out/obj/bot" "$out/obj/scale" "$out/test-obj"
 
@@ -18,8 +18,8 @@ for filter in test_shared_wire test_shared_motion test_shared_impair test_comman
     "$c3c" test --build-dir "$out/test-obj" --output-dir "$out" --test-filter "$filter" --test-quiet
 done
 
-# The GPUI arena tests need the native host (native/build_host.sh); run them when it is built.
-if ls native/prebuilt/*/libgpui_dotnet.* >/dev/null 2>&1; then
+# The GPUI arena tests need the native host (common/native/build_host.sh); run them when it is built.
+if ls common/native/prebuilt/*/libgpui_dotnet.* >/dev/null 2>&1; then
     "$c3c" test --build-dir "$out/test-obj" --output-dir "$out" --test-filter test_dashboard --test-quiet
 fi
 

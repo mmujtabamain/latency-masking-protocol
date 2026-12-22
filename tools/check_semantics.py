@@ -8,16 +8,16 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SEMANTIC = ROOT / "vendor/gpui-dotnet/crates/gpui-dotnet/src/semantic.g.rs"
+SEMANTIC = ROOT / "common/vendor/gpui-dotnet/crates/gpui-dotnet/src/semantic.g.rs"
 SOURCES = [
-    ROOT / "bindings/gpui/api/generated/style_ops.c3",
-    ROOT / "bindings/gpui/api/style.c3",
-    ROOT / "bindings/gpui/api/element.c3",
-    ROOT / "bindings/gpui/components/button.c3",
-    ROOT / "bindings/gpui/components/image.c3",
-    ROOT / "bindings/gpui/components/input.c3",
-    ROOT / "bindings/gpui/components/list.c3",
-    ROOT / "bindings/gpui/components/scroll.c3",
+    ROOT / "common/bindings/gpui/api/generated/style_ops.c3",
+    ROOT / "common/bindings/gpui/api/style.c3",
+    ROOT / "common/bindings/gpui/api/element.c3",
+    ROOT / "common/bindings/gpui/components/button.c3",
+    ROOT / "common/bindings/gpui/components/image.c3",
+    ROOT / "common/bindings/gpui/components/input.c3",
+    ROOT / "common/bindings/gpui/components/list.c3",
+    ROOT / "common/bindings/gpui/components/scroll.c3",
 ]
 
 EXPECTED = {
