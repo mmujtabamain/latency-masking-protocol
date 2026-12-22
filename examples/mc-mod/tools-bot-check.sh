@@ -24,7 +24,7 @@ if ! listening; then
   setsid bash -c 'sleep 100000 | ./gradlew runServer --no-daemon -q' > "$LOG" 2>&1 &
   started=$!
   for _ in $(seq 1 120); do
-    grep -q "Done (" "$LOG" 2>/dev/null && break
+    grep -q "LMP server core ready" "$LOG" 2>/dev/null && break
     if grep -q "Failed to start" "$LOG" 2>/dev/null; then echo "Server failed to start; see $LOG" >&2; exit 1; fi
     sleep 1
   done
