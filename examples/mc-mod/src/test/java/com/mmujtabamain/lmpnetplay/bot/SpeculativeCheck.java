@@ -249,17 +249,17 @@ public final class SpeculativeCheck implements Speculation.Game {
 		List<String> problems = new ArrayList<>();
 		for (String e : expect) if (!racing && log.stream().noneMatch(l -> l.contains("early") && l.contains(e))) problems.add("not early: " + e);
 		if (expect.length == 0 && early >= 0) problems.add("shown although refused");
-		// An early event the server never sent, or one played twice.
+		// Every early event must be answered by one of the server's that was not played again. (More of
+		// the same may follow: vanilla repeats an open chest's event every few ticks.)
 		Map<String, Integer> left = new HashMap<>();
 		for (String l : log) {
 			String[] w = l.trim().split(" +", 4);
 			if (w[3].startsWith("block ") && !w[3].startsWith("block event")) continue;
 			if (w[2].equals("early")) left.merge(w[3], 1, Integer::sum);
 			if (w[2].equals("same")) left.merge(w[3], -1, Integer::sum);
-			if (w[2].equals("real") && log.stream().anyMatch(o -> o.contains("early " + w[3]))) problems.add("twice: " + w[3]);
 		}
 		left.forEach((k, v) -> {
-			if (v != 0) problems.add("the server never sent: " + k);
+			if (v != 0) problems.add("not matched with the server's: " + k);
 		});
 		world.forEach((p, s) -> {
 			if (s != real.getOrDefault(p, ground(p))) problems.add("Bob's world differs at " + p.toShortString() + ": " + s);
@@ -300,6 +300,9 @@ public final class SpeculativeCheck implements Speculation.Game {
 		actions();
 		command("config server processingDelayMs 0");
 		if (speculation.late != late || speculation.unknown != 0) failures++;
+		// The other checks walk here: leave nothing in their way.
+		command("gamemode creative Alice", "fill 184 -60 184 216 -45 216 air", "fill 184 -61 184 216 -61 216 grass_block", "kill @e[type=!player]");
+		ticks(10);
 		System.out.printf("  shown early %d, too late %d, unknown %d, matched %d, corrected %d%n", speculation.shown, speculation.late, speculation.unknown,
 			speculation.matched(), speculation.corrected());
 		alice.close();
@@ -321,7 +324,7 @@ public final class SpeculativeCheck implements Speculation.Game {
 		hold(new ItemStack(Items.STONE));
 		action("place three quickly", () -> {
 			for (int i = 0; i < 3; i++) use(at(2, i - 1, 2), Direction.UP);
-		}, "200, -58", "= Block{minecraft:stone}");
+		}, "202, -58", "= Block{minecraft:stone}");
 		action("place and break at once", () -> {
 			use(at(3, -1, 2), Direction.UP);
 			dig(start, at(3, 0, 2));

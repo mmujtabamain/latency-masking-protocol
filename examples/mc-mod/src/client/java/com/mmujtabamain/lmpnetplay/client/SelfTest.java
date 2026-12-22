@@ -96,6 +96,9 @@ final class SelfTest {
 	}
 
 	private static void test() throws Exception {
+		// Applies every hook of this mod to the real client's classes now: a wrong one throws here.
+		org.spongepowered.asm.mixin.MixinEnvironment.getCurrentEnvironment().audit();
+		check("every hook fits the real client", true);
 		long t = System.nanoTime();
 		server = SpeculativeServer.start();
 		System.out.printf("  hidden server started in %.1f s%n", (System.nanoTime() - t) / 1e9);

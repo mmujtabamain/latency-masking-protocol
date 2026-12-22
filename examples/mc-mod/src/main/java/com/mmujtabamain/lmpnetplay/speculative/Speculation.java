@@ -158,7 +158,12 @@ public final class Speculation implements Operations.Handler {
 				game.show(b.getPos(), b.getBlockState());
 			} else {
 				Runnable back = game.play(p);
-				if (back == null) continue;
+				if (back == null) {
+					// Vanilla sends some swings twice and ignores the second: the server's second one
+					// comes later, when it would start another swing, so it counts as shown too.
+					if (!results.unmatched(op).contains(Events.key(p))) continue;
+					back = NOTHING;
+				}
 				results.event(op, Events.key(p));
 				if (back != NOTHING) undo.computeIfAbsent(op, k -> new HashMap<>()).put(Events.key(p), back);
 			}

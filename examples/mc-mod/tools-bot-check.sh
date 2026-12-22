@@ -38,6 +38,7 @@ stop() {
   [ -n "$started" ] || return 0
   exec 3>&- 2>/dev/null || true
   kill -- "-$started" 2>/dev/null || true
+  for _ in $(seq 1 60); do listening || break; sleep 0.25; done # so the next check starts its own
   rm -f "$CONSOLE"
 }
 trap stop EXIT
