@@ -13,9 +13,8 @@ bool g_accepting = true;
 String g_bind    = shared::DEFAULT_HOST;
 int g_port       = shared::DEFAULT_PORT;
 shared::WindowGeometry g_window;
-const int VIEW_WIDTH = 720;
-const int VIEW_HEIGHT = 730;
-const int CONTROLS_HEIGHT = 112;
+const int VIEW_WIDTH = 1180;
+const int VIEW_HEIGHT = 780;
 int g_processing_delay_ms;
 Trace g_trace;
 DelayField g_processing_delay = { .draft[0] = '0', .length = 1 };
@@ -91,50 +90,6 @@ fn void submit_processing_delay(String value)
 {
 	processing_delay_changed(value);
 	apply_processing_delay();
-}
-
-fn gpui::Element render_controls(int player_count)
-{
-	int applied = mem::@atomic_load(g_processing_delay_ms);
-	gpui::Element status = g_processing_delay.invalid
-		? gpui::textf("Enter a whole number from 0 to %d ms.", shared::MAX_DELAY_MS).text_color(0xFCA5A5FF)
-		: gpui::textf("Active delay %d ms", applied).text_color(0xA1A1AAFF);
-	return gpui::div().width_full().height(CONTROLS_HEIGHT).flex_none().flex().flex_col().gap(8)
-		.padding_x(16).padding_y(10).bg(0x18181BFF)
-		.child(gpui::textf("Server %s:%d  ·  %d connected", g_bind, g_port, player_count)
-			.text_size(14).text_color(0xF4F4F5FF))
-		.child(gpui::div().flex().items_center().gap(10)
-			.child(gpui::text("Processing delay (ms)").text_size(13).text_color(0xD4D4D8FF))
-			.child(gpui::input("processing-delay").width(80).value(g_processing_delay.value())
-				.on_change(&processing_delay_changed).on_submit(&submit_processing_delay))
-			.child(gpui::button("Apply").flex_none().padding_x(14).height(32).rounded(6)
-				.bg(0xE4E4E7FF).text_color(0x18181BFF)
-				.hover_bg(0xF4F4F5FF).active_bg(0xD4D4D8FF).on_click(&apply_processing_delay)))
-		.child(status.text_size(12));
-}
-
-fn gpui::Element render()
-{
-	WorldState state;
-	world_snapshot(&state);
-	float width = VIEW_WIDTH;
-	float height = VIEW_HEIGHT;
-	gpui::viewport_size(&width, &height);
-	float size = math::max(0.0f, math::min(width, height - CONTROLS_HEIGHT) - 24);
-	float scale = size / shared::WORLD_WIDTH;
-	gpui::Element map = gpui::div().relative().size(size, size).flex_none().overflow_hidden();
-	if (size > 0)
-	{
-		map = map.child(shared::grid(size, size, 0, 0, shared::GRID_STEP * scale));
-		foreach (&box : state.boxes[:state.count])
-		{
-			map = map.child(shared::player_square(box, box.x * scale, box.y * scale,
-				shared::BOX_SIZE * scale, false));
-		}
-	}
-	return gpui::div().size_full().flex().flex_col().overflow_hidden().bg(0x0B0B0DFF)
-		.child(render_controls(state.count))
-		.child(gpui::div().width_full().flex_1().center().child(map));
 }
 
 fn int run_gui()

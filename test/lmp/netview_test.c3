@@ -1,0 +1,213 @@
+module lmp_test_netview;
+
+import lmp;
+import netview;
+import shared;
+import std::math;
+
+// The server window's topology model: captured from a real ServerCore with sessions,
+// memberships, introductions and grants, and diffed into the activity feed.
+
+fn lmp::ServerCore* new_core()
+{
+	lmp::ServerCore* core = mem::new(lmp::ServerCore);
+	core.init(lmp::default_config(), 7, {});
+	ulong[2] groups = { shared::GLOBAL_GROUP, shared::CELL_GROUP_BASE + 12 };
+	assert(core.register_stream(shared::MOVEMENT_STREAM, lmp::Policy.COVERED, groups[..], 16));
+	return core;
+}
+
+fn void free_core(lmp::ServerCore* core)
+{
+	core.free();
+	mem::free(core);
+}
+
+// Connects player `player` on conn `conn`, publishing and subscribing in `group`.
+fn int join(lmp::ServerCore* core, int conn, int player, ulong group, char mode = lmp::MODE_PEERS)
+{
+	assert(core.on_connect(conn, player, 0x7f000001, (ushort)(40000 + conn)));
+	int slot = core.slot_of_conn(conn);
+	core.sessions[slot].mode = mode;
+	core.sessions[slot].hello = true;
+	core.subscribe(slot, group, lmp::ROLE_PUBLISH, 0);
+	core.subscribe(slot, group, lmp::ROLE_SUBSCRIBE, 0);
+	return slot;
+}
+
+fn void capture_builds_nodes_links_groups_and_grants() @test
+{
+	lmp::ServerCore* core = new_core();
+	defer free_core(core);
+	int a = join(core, 3, 30, shared::GLOBAL_GROUP);
+	int b = join(core, 1, 10, shared::GLOBAL_GROUP, lmp::MODE_RELAY);
+	int c = join(core, 2, 20, shared::GLOBAL_GROUP);
+	core.sessions[a].rtt = 12_000;
+	assert(core.grant(a, c, shared::GLOBAL_GROUP, 0));
+	assert(core.grant(c, a, shared::GLOBAL_GROUP, 0));
+	core.disc.introductions[0] = { .used = true, .pair = 5, .a = b, .b = c, .expires = 1_000_000 };
+
+	netview::Seed[3] seeds = {
+		{ .conn = 3, .player = 30, .x = 100, .y = 200, .cell = 5, .color = 0x11223344 },
+		{ .conn = 1, .player = 10, .x = 10, .y = 20, .cell = 0, .color = 0x55667788 },
+		{ .conn = 2, .player = 20, .x = 500, .y = 500, .cell = 12, .color = 0x99AABBCC },
+	};
+	netview::Snapshot snap;
+	snap.capture(core, seeds[..], 1000);
+
+	assert(snap.node_count == 3);
+	// Ordered by player id, with positions from the seeds and the session's details.
+	assert(snap.nodes[0].player == 10 && snap.nodes[1].player == 20 && snap.nodes[2].player == 30);
+	assert(snap.nodes[2].x == 100 && snap.nodes[2].cell == 5 && snap.nodes[2].rtt_us == 12_000);
+	assert(snap.nodes[0].mode == lmp::MODE_RELAY);
+	assert(snap.nodes[2].publication == shared::GLOBAL_GROUP && snap.nodes[2].subscription_count == 1);
+	assert(snap.nodes[2].grants_out == 1 && snap.nodes[2].grants_in == 1);
+
+	assert(snap.grant_count == 2);
+	// One physical link 20-30 carrying both directions, and one pending introduction 10-20.
+	assert(snap.link_count == 2);
+	int both = snap.link_index(1, 2, false);
+	int pending = snap.link_index(0, 1, false);
+	assert(both >= 0 && pending >= 0);
+	assert(!snap.links[both].pending && snap.links[both].a_to_b && snap.links[both].b_to_a);
+	assert(snap.links[pending].pending && !snap.links[pending].a_to_b && !snap.links[pending].b_to_a);
+
+	assert(snap.group_count == 1 && snap.groups[0].id == shared::GLOBAL_GROUP);
+	assert(snap.groups[0].publishers == 3 && snap.groups[0].subscribers == 3 && snap.groups[0].grants == 2);
+	// The first capture is the baseline: nothing in the feed.
+	assert(snap.feed_count == 0);
+}
+
+fn void capture_logs_joins_grants_transfers_ends_and_leaves() @test
+{
+	lmp::ServerCore* core = new_core();
+	defer free_core(core);
+	ulong cell = shared::CELL_GROUP_BASE + 12;
+	int a = join(core, 0, 1, shared::GLOBAL_GROUP);
+	int b = join(core, 1, 2, shared::GLOBAL_GROUP);
+	core.subscribe(b, cell, lmp::ROLE_SUBSCRIBE, 0);
+	netview::Snapshot snap;
+	snap.capture(core, {}, 0);
+
+	int c = join(core, 2, 3, shared::GLOBAL_GROUP);
+	ulong first = core.grant(a, b, shared::GLOBAL_GROUP, 0);
+	assert(first);
+	snap.capture(core, {}, 500_000);
+	assert(snap.feed_count == 2);
+	assert(snap.recent(1).kind == netview::ActivityKind.JOIN && snap.recent(1).a == 3);
+	netview::Activity* granted = snap.recent(0);
+	assert(granted.kind == netview::ActivityKind.GRANT && granted.a == 1 && granted.b == 2 && granted.group == shared::GLOBAL_GROUP);
+	assert(granted.describe() == "grant P1 → P2 in global");
+
+	// The publisher moves to the cell: the server replaces the grant on the same route.
+	assert(core.move_publication(a, shared::MOVEMENT_STREAM, shared::GLOBAL_GROUP, cell, 600_000));
+	snap.capture(core, {}, 1_000_000);
+	netview::Activity* moved = snap.recent(0);
+	assert(moved.kind == netview::ActivityKind.TRANSFER && moved.a == 1 && moved.b == 2);
+	assert(moved.from_group == shared::GLOBAL_GROUP && moved.group == cell);
+	assert(moved.describe() == "transfer P1 → P2: global → cell 12 (2,2)");
+
+	// The recipient leaves: its grant ends and it is gone.
+	core.on_disconnect(1, 1_200_000);
+	snap.capture(core, {}, 1_500_000);
+	assert(snap.node_count == 2 && snap.grant_count == 0);
+	bool ended;
+	bool left;
+	for (int i = 0; i < snap.feed_count; i++)
+	{
+		netview::Activity* e = snap.recent(i);
+		if (e.kind == netview::ActivityKind.END && e.a == 1 && e.b == 2) ended = true;
+		if (e.kind == netview::ActivityKind.LEAVE && e.a == 2) left = true;
+	}
+	assert(ended && left);
+	(void)c;
+}
+
+fn void feed_is_a_bounded_ring_newest_first() @test
+{
+	netview::Snapshot snap;
+	for (int i = 0; i < netview::FEED + 5; i++) snap.log(i, netview::ActivityKind.JOIN, i);
+	assert(snap.feed_count == netview::FEED);
+	assert(snap.recent(0).a == netview::FEED + 4);
+	assert(snap.recent(netview::FEED - 1).a == 5);
+	assert(snap.recent(netview::FEED) == null);
+	snap.clear_feed();
+	assert(snap.feed_count == 0 && snap.recent(0) == null);
+}
+
+fn void rates_are_smoothed_per_second() @test
+{
+	lmp::ServerCore* core = new_core();
+	defer free_core(core);
+	netview::Snapshot snap;
+	snap.capture(core, {}, 0);
+	core.metrics.submissions += 60;
+	snap.capture(core, {}, 500_000);
+	// First interval: 60 in 0.5 s smoothed from 0 with weight 0.3 is 36/s.
+	assert(math::abs(snap.rates.submissions - 36.0) < 1e-9);
+	snap.capture(core, {}, 1_000_000);
+	assert(snap.rates.submissions < 36.0);
+}
+
+fn void dotted_segments_and_arrows_respect_trim_and_spacing() @test
+{
+	netview::Point[64] out;
+	int n = netview::dots({ 0, 0 }, { 100, 0 }, 10, 15, 25, out[..]);
+	// From 15 to 75 inclusive every 10 units.
+	assert(n == 7);
+	assert(out[0].x == 15 && out[6].x == 75 && out[3].y == 0);
+	assert(netview::dots({ 0, 0 }, { 30, 0 }, 10, 15, 20, out[..]) == 0);
+	assert(netview::dots({ 0, 0 }, { 1000, 0 }, 1, 0, 0, out[..]) == 64);
+
+	int h = netview::arrow_head({ 0, 0 }, { 100, 0 }, 20, 8, out[..]);
+	assert(h == 5);
+	assert(out[0].x == 80 && out[0].y == 0);
+	// Arms sit behind the tip and on both sides of the segment.
+	assert(out[1].x < 80 && out[2].x < 80 && out[1].y == -out[2].y && out[1].y != 0);
+
+	netview::Point a = { 0, 0 };
+	netview::Point b = { 10, 0 };
+	netview::offset_pair(&a, &b, 3);
+	assert(a.y == 3 && b.y == 3 && a.x == 0);
+}
+
+fn void layouts_place_nodes_on_rings_and_in_cells() @test
+{
+	netview::Point top = netview::ring(4, 0, 50, 50, 10);
+	assert(math::abs(top.x - 50) < 1e-4 && math::abs(top.y - 40) < 1e-4);
+	netview::Point right = netview::ring(4, 1, 50, 50, 10);
+	assert(math::abs(right.x - 60) < 1e-4 && math::abs(right.y - 50) < 1e-4);
+
+	netview::Snapshot snap;
+	snap.node_count = 3;
+	snap.nodes[0].publication = shared::CELL_GROUP_BASE + 0;
+	snap.nodes[1].publication = shared::CELL_GROUP_BASE + 24;
+	snap.nodes[2].publication = shared::CELL_GROUP_BASE + 24;
+	assert(netview::is_spatial(&snap));
+	// Alone in cell 0: the tile's centre. Cell 24 is the bottom-right tile of 5x5 in a 500 square.
+	netview::Point p0 = netview::interest_position(&snap, 0, 500);
+	assert(p0.x == 50 && p0.y == 50);
+	netview::Point p1 = netview::interest_position(&snap, 1, 500);
+	netview::Point p2 = netview::interest_position(&snap, 2, 500);
+	assert(p1.x > 400 && p1.y > 400 && p2.x > 400 && p2.y > 400);
+	assert(p1.x != p2.x || p1.y != p2.y);
+
+	snap.nodes[0].publication = shared::GLOBAL_GROUP;
+	snap.nodes[1].publication = shared::GLOBAL_GROUP;
+	snap.nodes[2].publication = shared::GLOBAL_GROUP;
+	assert(!netview::is_spatial(&snap));
+	netview::Point g = netview::interest_position(&snap, 0, 500);
+	assert(math::abs(g.x - 250) < 1e-3 && math::abs(g.y - 70) < 1e-3);
+}
+
+fn void names_read_as_words() @test
+{
+	assert(netview::mode_name(0) == "server only");
+	assert(netview::mode_name(lmp::MODE_RELAY) == "relay");
+	assert(netview::mode_name(lmp::MODE_PEERS) == "peers");
+	assert(netview::mode_name(lmp::MODE_RELAY | lmp::MODE_PEERS) == "relay + peers");
+	assert(netview::group_name(shared::GLOBAL_GROUP) == "global");
+	assert(netview::group_name(shared::LIST_GROUP) == "list");
+	assert(netview::group_name(shared::CELL_GROUP_BASE + 7) == "cell 7 (2,1)");
+	assert(netview::group_color(shared::CELL_GROUP_BASE + 1) != netview::group_color(shared::CELL_GROUP_BASE + 2));
+}

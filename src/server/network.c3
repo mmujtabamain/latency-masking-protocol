@@ -1,7 +1,9 @@
 module server;
 
 import enet;
+import gpui;
 import lmp;
+import netview;
 import shared;
 import std::core::mem;
 import std::io;
@@ -73,6 +75,61 @@ fn void stop_protocol()
 
 shared::Impairments g_impair;
 bool g_spatial;
+
+// The server window's view of the overlay. The ENet thread captures into g_net_live and
+// publishes a copy under g_map_mutex; the GUI copies g_net out (window.c3).
+netview::Snapshot g_net_live;
+netview::Snapshot g_net;
+long g_last_capture;
+const long CAPTURE_INTERVAL = 100 * lmp::MS;
+bool g_clear_feed;              // GUI request, handled on the ENet thread
+
+// Live server-leg impairment from the window: delay (ms) and loss (percent) on every datagram the
+// server sends. g_live_impair_version changes on every edit so the ENet thread applies it once.
+int g_live_delay_ms;
+int g_live_loss_percent;
+int g_live_impair_version;
+int g_live_impair_applied;
+
+fn void capture_network(enet::Host* host, long now)
+{
+	netview::Seed[shared::MAX_CLIENTS] seeds;
+	int count;
+	foreach (conn, &player : g_players)
+	{
+		if (!player.box.id) continue;
+		seeds[count++] = { .conn = (int)conn, .player = player.box.id, .x = player.box.x, .y = player.box.y,
+			.cell = g_spatial && player.interests ? player.cell : shared::cell_of(player.box.x, player.box.y),
+			.color = player.box.color };
+	}
+	if (mem::@atomic_load(g_clear_feed))
+	{
+		mem::@atomic_store(g_clear_feed, false);
+		g_net_live.clear_feed();
+	}
+	g_net_live.capture(g_core, seeds[:count], now);
+	g_map_mutex.lock()!!;
+	g_net = g_net_live;
+	g_map_mutex.unlock();
+	(void)gpui::notify();
+}
+
+fn void apply_live_impairment(enet::Host* host)
+{
+	int version = mem::@atomic_load(g_live_impair_version);
+	if (version == g_live_impair_applied) return;
+	g_live_impair_applied = version;
+	int delay = mem::@atomic_load(g_live_delay_ms);
+	int loss = mem::@atomic_load(g_live_loss_percent);
+	if (!host.impair(0, (uint)delay * 1000, 0, (uint)loss * 10_000))
+	{
+		io::eprintn("Could not apply the live server-leg impairment.");
+		return;
+	}
+	g_trace.event(shared::now_us(), "impair", "\"host\":%d,\"port\":0,\"delay_us\":%d,\"jitter_us\":0,\"loss_ppm\":%d,\"live\":true",
+		(int)shared::ImpairHost.SERVER, delay * 1000, loss * 10_000);
+	io::eprintfn("Server-leg impairment set from the window: %d ms delay, %d%% loss.", delay, loss);
+}
 long g_cell_changes;
 
 // Spatial interests: the server derives every right from the confirmed box center. A player
@@ -161,7 +218,7 @@ fn void handle_event(enet::Host* host, int kind, enet::Event* event, Clock now)
 						host.drop(event.slot);
 						return;
 					}
-					if (g_relay_enabled) relay_inputs(event.slot, bytes);
+					if (mem::@atomic_load(g_relay_enabled)) relay_inputs(event.slot, bytes);
 				case lmp::CHANNEL_CONTROL:
 				case lmp::CHANNEL_EVENTS:
 					g_core.on_receive(event.slot, event.channel, bytes, now_us);
@@ -226,6 +283,7 @@ fn int serve(void* argument)
 	{
 		g_impair.apply(shared::ImpairHost.SERVER, host, shared::now_us() - started, &g_trace);
 		g_impair.report(shared::now_us(), &g_trace);
+		if (!g_headless) apply_live_impairment(host);
 		enet::Event event;
 		int kind = host.poll(&event, 1);
 		if (kind < 0)
@@ -259,6 +317,11 @@ fn int serve(void* argument)
 			// Mean wait from receipt to simulation, plus half a snapshot interval, plus the delay.
 			g_core.server_wait = processing + (long)g_consume_wait + (long)shared::TICK * shared::SNAPSHOT_TICKS / 2000;
 			g_core.advertise_timing(shared::MOVEMENT_STREAM);
+		}
+		if (!g_headless && now_us - g_last_capture >= CAPTURE_INTERVAL)
+		{
+			g_last_capture = now_us;
+			capture_network(host, now_us);
 		}
 		flush_protocol(host);
 	}
