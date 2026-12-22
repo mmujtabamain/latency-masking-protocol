@@ -627,6 +627,11 @@ fn int main(String[] args)
 			if (!game::parse_mode(args[++i], &g_mode)) io::eprintfn("Unknown mode %s; using server.", args[i]);
 			continue;
 		}
+		if (args[i] == "--spatial")
+		{
+			g_spatial = true;
+			continue;
+		}
 		if (args[i] == "--connect")
 		{
 			auto_connect = true;

@@ -15,6 +15,7 @@ Thread g_network;
 bool g_network_running;
 
 Mode g_mode = Mode.SERVER;
+bool g_spatial;   // --spatial: the server assigns interest cells; skip the global subscription
 RemoteView g_remote;
 Position[shared::MAX_CLIENTS] g_display;
 UpdatePath[shared::MAX_CLIENTS] g_paths;   // where each remote player's motion comes from now
@@ -48,7 +49,7 @@ fn int network_thread(void* argument)
 	lmp::Config config = lmp::default_config();
 	config.expiry_initial = 4 * lmp::SEC + 500 * lmp::MS;
 	if (!session.open((String)g_connect_host[:g_connect_host_length], g_connect_port, g_mode, config,
-		{ .context = session, .on_event = &on_protocol_event }))
+		{ .context = session, .on_event = &on_protocol_event }, 0, g_spatial))
 	{
 		set_error("Could not connect to the server.", attempt);
 		return 0;
