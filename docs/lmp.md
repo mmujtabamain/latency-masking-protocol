@@ -92,8 +92,8 @@ transfers existing routes to the new group in one control message.
 ## The server window
 
 `./run.sh server` opens a window with a slim header (players, peer links, spatial when on), the
-World and Network tabs and a **Details** toggle for the side panel. Every directed route is a
-row of chevrons (›››) pointing from publisher to recipient, coloured by interest group (native GPUI paths: `gpui::drawing()` and `gpui::path()` in `bindings/gpui/components/drawing.c3`).
+World and Network tabs and a **Details** toggle for the side panel. One-way routes use chevrons (›››) pointing toward the recipient. Two-way routes share a single
+row of bars (|||). When the two publishers belong to different groups, the lower player ID determines the group colour (native GPUI paths: `gpui::drawing()` and `gpui::path()` in `bindings/gpui/components/drawing.c3`).
 
 - **World**: the map with the 5×5 interest cells, short movement trails, the routes and the
   players. Click a player to select it: its 3×3 interest neighbourhood is shaded and its routes

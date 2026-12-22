@@ -50,7 +50,7 @@ fn int network_thread(void* argument)
 	lmp::Config config = lmp::default_config();
 	config.expiry_initial = 4 * lmp::SEC + 500 * lmp::MS;
 	if (!session.open((String)g_connect_host[:g_connect_host_length], g_connect_port, g_mode, config,
-		{ .context = session, .on_event = &on_protocol_event }, 0, g_spatial))
+		{ .context = session, .on_event = &on_protocol_event }, 0, g_spatial, g_mode == Mode.SERVER))
 	{
 		set_error("Could not connect to the server.", attempt);
 		return 0;
@@ -96,7 +96,7 @@ fn int network_thread(void* argument)
 			next = next + shared::TICK;
 		}
 		int count = g_prediction.batch(session.sent, now, inputs[..], &newest);
-		if (sampled) recent_count = g_prediction.recent(recent[..], &recent_newest);
+		if (sampled && g_mode.peers()) recent_count = g_prediction.recent(recent[..], &recent_newest);
 		long at = shared::now_us();
 		bool frame = at >= next_frame;
 		if (frame)

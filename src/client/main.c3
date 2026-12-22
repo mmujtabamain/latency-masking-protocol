@@ -30,7 +30,7 @@ const int VIEW_HEIGHT   = 600;
 const int MARKER_WIDTH  = 64;
 const int MARKER_HEIGHT = 24;
 const int CONTROL_BAR_INSET = 48;     // the bottom bar (Random motion, Debug)
-const int CONTROL_PANEL_INSET = 210;  // with the debug panel open
+const int CONTROL_PANEL_INSET = 276;  // with the debug panel open
 
 struct MarkerPosition
 {
@@ -62,6 +62,7 @@ bool g_focus_pending;
 bool g_show_server_positions;
 bool g_show_diagnostics;
 bool g_show_paths = true;
+Mode g_launch_mode = Mode.ADAPTIVE;
 bool g_show_debug;              // the debug panel above the bottom bar is folded by default
 bool g_random_motion;           // --random-motion or the Random motion button: the client moves itself
 game::Script g_wander;
@@ -244,6 +245,11 @@ fn void connect_clicked()
 		return;
 	}
 
+	start_connection();
+}
+
+fn void start_connection()
+{
 	g_state_mutex.lock()!!;
 	g_attempt++;
 	g_held = 0;
@@ -324,6 +330,52 @@ fn gpui::Element render_sending_delay()
 		.child(status.text_size(12));
 }
 
+fn void select_mode(Mode mode)
+{
+	if (mode == g_mode) return;
+	g_state_mutex.lock()!!;
+	UiState state = g_client.state;
+	if (state == UiState.CONNECTING)
+	{
+		g_state_mutex.unlock();
+		return;
+	}
+	// Retire the old worker before changing its mode or opening new ENet hosts.
+	g_attempt++;
+	g_state_mutex.unlock();
+	if (g_network_running)
+	{
+		(void)g_network.join();
+		g_network_running = false;
+	}
+	g_mode = mode;
+	if (state == UiState.CONNECTED) { start_connection(); }
+	else { (void)gpui::notify(); }
+}
+
+fn void select_server() { select_mode(Mode.SERVER); }
+fn void select_relay() { select_mode(Mode.RELAY); }
+fn void select_adaptive() { select_mode(Mode.ADAPTIVE); }
+fn void select_launch_mode() { select_mode(g_launch_mode); }
+
+fn gpui::Element render_mode_selector(bool connected)
+{
+	gpui::Element choices = gpui::div().flex().flex_wrap(1).gap(4)
+		.child(bar_button("Server", g_mode == Mode.SERVER, &select_server))
+		.child(bar_button("Relay", g_mode == Mode.RELAY, &select_relay))
+		.child(bar_button("Adaptive", g_mode == Mode.ADAPTIVE, &select_adaptive));
+	// Preserve access to experimental modes explicitly requested on the command line.
+	if (g_launch_mode == Mode.MESH || g_launch_mode == Mode.RANDOM)
+	{
+		choices = choices.child(bar_button(g_launch_mode == Mode.MESH ? "Mesh" : "Random",
+			g_mode == g_launch_mode, &select_launch_mode));
+	}
+	return gpui::div().flex().flex_col().gap(4)
+		.child(gpui::text(connected ? "Mode · changing rejoins this client" : "Movement mode")
+			.text_size(12).text_color(0xD4D4D8FF))
+		.child(choices);
+}
+
 fn void toggle_server_positions()
 {
 	g_show_server_positions = !g_show_server_positions;
@@ -401,6 +453,7 @@ fn gpui::Element render_form(UiState state, String error)
 				.on_submit(&connect_submitted))
 			.child(render_sending_delay())
 			.child(render_server_positions_toggle())
+			.child(render_mode_selector(false))
 			.child(button)
 			.child(status));
 	return gpui::scroll("connect-form").size_full().scroll_y().bg(0x0B0B0FFF).child(form);
@@ -565,7 +618,7 @@ fn gpui::Element render_world(WorldState* world, Position camera, Position[] pos
 	return view.child(shared::player_square(self, center_x, center_y, shared::BOX_SIZE, true))
 		.child(gpui::div().absolute().left(12).top(10).padding_x(8).padding_y(4).rounded(5).bg(shared::FIELD_BACKGROUND)
 			.child(gpui::textf("Player %d  ·  %d players  ·  %s%s", self.id, world.count,
-				g_mode == Mode.SERVER ? "LMP off" : string::tformat("LMP %s", g_mode.name()),
+				g_mode == Mode.SERVER ? "Server · LMP off" : string::tformat("LMP %s", g_mode.name()),
 				g_show_debug && g_show_paths && width >= 480 ? string::tformat("  ·  %s", path_summary(world, paths)) : "")
 				.text_size(12).text_color(0xD4D4D8FF)))
 		.child(gpui::div().absolute().left(0).right(0).top(0).bottom(control_inset()).on_mouse_down(&focus_world));
@@ -652,6 +705,7 @@ fn gpui::Element render()
 		if (g_show_debug)
 		{
 			gpui::Element debug = gpui::div().padding_x(10).padding_y(8).rounded(6).bg(0x18181BF0).flex().flex_col().gap(6)
+				.child(render_mode_selector(true))
 				.child(render_sending_delay())
 				.child(render_server_positions_toggle())
 				.child(render_paths_toggle())
@@ -659,6 +713,11 @@ fn gpui::Element render()
 			if (width < 480 && g_show_paths)
 			{
 				debug = debug.child(gpui::text(path_summary(&world, paths[:world.count])).text_size(11).text_color(0xD4D4D8FF));
+			}
+			if (height < 360)
+			{
+				debug = gpui::scroll("client-debug").scroll_y().width(math::min(320.0f, width - 24))
+					.height(math::max(64.0f, height - 88)).child(debug);
 			}
 			controls = controls.child(debug);
 		}
@@ -736,6 +795,7 @@ fn int main(String[] args)
 	}
 	copy_buffer(g_host[..], &g_host_length, host);
 	copy_buffer(g_port[..], &g_port_length, port);
+	g_launch_mode = g_mode;
 	if (random_motion) set_random_motion(true);
 	if (auto_connect) connect_clicked();
 

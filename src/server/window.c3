@@ -184,33 +184,75 @@ fn void add_line(gpui::Element* ink, netview::Point a, netview::Point b, uint co
 	*ink = ink.child(gpui::path().stroke(color, width).move_to(from.x, from.y).line_to(to.x, to.y));
 }
 
+const float BAR_SPACING = 6;
+const float BAR_WIDTH = 2.5f;
+const float BAR_HEIGHT = 7;
 const float CHEVRON_SPACING = 9;
-const float CHEVRON_SIZE = 3.5f;
-const float CHEVRON_THICKNESS = 2;
+const float CHEVRON_SIZE = 5f;
+const float CHEVRON_THICKNESS = 3;
 
-// A directed route: a row of static filled chevrons pointing at the recipient, one filled path.
-// Each chevron is a band: its back edge (arm, tip, arm) and the same edge moved forward. Nothing on
-// it animates: the server does not see the direct traffic, so a route only says the publisher may
-// send to the recipient, and which way.
-fn void add_flow(gpui::Element* canvas, gpui::Element* ink, netview::Point a, netview::Point b, uint color, float trim,
-	float offset = 0, bool bright = true)
+// Draw each physical link once. Anchor both styles at the lower player ID.
+fn void add_flow(gpui::Element* ink, netview::Point a, netview::Point b, uint color, float trim,
+	bool bright, bool reverse, bool both)
 {
-	(void)canvas;
-	if (offset != 0) netview::offset_pair(&a, &b, offset);
+	if (reverse)
+	{
+		netview::Point tmp = a;
+		a = b;
+		b = tmp;
+	}
 	netview::Point[3 * 160] points;
-	int n = netview::chevrons(a, b, trim, trim, CHEVRON_SPACING, CHEVRON_SIZE, points[..]);
-	if (!n) return;
 	float dx = b.x - a.x;
 	float dy = b.y - a.y;
 	float length = math::sqrt(dx * dx + dy * dy);
+	if (length <= 2 * trim) return;
+	int n = both ? (int)((length - 2 * trim) / BAR_SPACING) + 1
+		: netview::chevrons(a, b, trim, trim, CHEVRON_SPACING, CHEVRON_SIZE, points[..], reverse);
+	if (!n) return;
 	float fx = dx / length * CHEVRON_THICKNESS;
 	float fy = dy / length * CHEVRON_THICKNESS;
-	gpui::Element row = gpui::path().fill((color & 0xFFFFFF00) | (bright ? 0xF0 : 0x48));
+	gpui::Element row = gpui::path().fill((color & 0xFFFFFF00) | (bright ? (both ? 0xFF : 0xE0) : 0x48));
 	for (int k = 0; k < n; k++)
 	{
+		if (both)
+		{
+			float d = trim + (float)k * BAR_SPACING;
+			float width = netview::bar_width(length - trim - d, BAR_WIDTH);
+			if (width <= 0) break;
+			float ux = dx / length;
+			float uy = dy / length;
+			float x = a.x + ux * d;
+			float y = a.y + uy * d;
+			float nx = -uy * BAR_HEIGHT * 0.5f;
+			float ny = ux * BAR_HEIGHT * 0.5f;
+			row = row.move_to(x + nx, y + ny)
+				.line_to(x + nx + ux * width, y + ny + uy * width)
+				.line_to(x - nx + ux * width, y - ny + uy * width)
+				.line_to(x - nx, y - ny).close_path();
+			continue;
+		}
 		netview::Point arm = points[k * 3];
 		netview::Point tip = points[k * 3 + 1];
 		netview::Point other = points[k * 3 + 2];
+		if ((float)k * CHEVRON_SPACING + CHEVRON_SIZE + CHEVRON_THICKNESS > length - 2 * trim)
+		{
+			netview::Point axis = { dx / length, dy / length };
+			netview::Point end = { b.x - axis.x * trim, b.y - axis.y * trim };
+			netview::Point[4] band = { arm, { arm.x + fx, arm.y + fy }, { tip.x + fx, tip.y + fy }, tip };
+			for (int side = 0; side < 2; side++)
+			{
+				netview::Point[5] clipped;
+				int count = netview::clip_arm(band, end, axis, &clipped);
+				if (count >= 3)
+				{
+					row = row.move_to(clipped[0].x, clipped[0].y);
+					for (int j = 1; j < count; j++) row = row.line_to(clipped[j].x, clipped[j].y);
+					row = row.close_path();
+				}
+				band = { tip, { tip.x + fx, tip.y + fy }, { other.x + fx, other.y + fy }, other };
+			}
+			continue;
+		}
 		row = row.move_to(arm.x, arm.y)
 			.line_to(arm.x + fx, arm.y + fy)
 			.line_to(tip.x + fx, tip.y + fy)
@@ -318,14 +360,17 @@ fn gpui::Element render_world_view(WorldState* state, netview::Snapshot* net, fl
 	}
 	if (g_show_grants)
 	{
-		for (int i = 0; i < net.grant_count; i++)
+		for (int i = 0; i < net.link_count; i++)
 		{
-			netview::Grant* g = &net.grants[i];
-			netview::Node* from = &net.nodes[g.from];
-			netview::Node* to = &net.nodes[g.to];
-			bool focus = !g_selected || from.player == g_selected || to.player == g_selected;
-			add_flow(&map, &ink, { from.x * scale, from.y * scale }, { to.x * scale, to.y * scale }, netview::group_color(g.group),
-				shared::BOX_SIZE * scale * 0.75f, 5, focus);
+			netview::Link* l = &net.links[i];
+			if (l.pending) continue;
+			netview::Grant* g = &net.grants[l.route_grant];
+			netview::Point from;
+			netview::Point to;
+			if (!net.world_route(g, state, &from, &to)) continue;
+			bool focus = !g_selected || net.nodes[g.from].player == g_selected || net.nodes[g.to].player == g_selected;
+			add_flow(&ink, { from.x * scale, from.y * scale }, { to.x * scale, to.y * scale }, netview::group_color(g.group),
+				shared::BOX_SIZE * scale * 0.75f, focus, net.nodes[g.from].player > net.nodes[g.to].player, l.a_to_b && l.b_to_a);
 		}
 	}
 	foreach (&box : state.boxes[:state.count])
@@ -353,7 +398,7 @@ fn gpui::Element render_connections(netview::Snapshot* net, float size)
 
 	// The server star: every client's upstream connection (its RTT is in the player panel).
 	for (int i = 0; i < net.node_count; i++) add_line(&ink, centre, at[i], STAR_LINK, 1, 24, radius + 2);
-	// Direct peer links: one physical connection; an arrow per direction that holds a grant.
+	// Direct peer links: one row per connection, with bars for reciprocal grants.
 	for (int i = 0; i < net.link_count; i++)
 	{
 		netview::Link* l = &net.links[i];
@@ -363,8 +408,9 @@ fn gpui::Element render_connections(netview::Snapshot* net, float size)
 			add_line(&ink, at[l.a], at[l.b], focus ? 0xFBBF24B0 : 0xFBBF2440, 1.5f, radius + 3, radius + 3);
 			continue;
 		}
-		if (l.a_to_b) add_flow(&canvas, &ink, at[l.a], at[l.b], PEER_LINK, radius + 3, l.b_to_a ? 5 : 0, focus);
-		if (l.b_to_a) add_flow(&canvas, &ink, at[l.b], at[l.a], PEER_LINK, radius + 3, l.a_to_b ? 5 : 0, focus);
+		netview::Grant* g = &net.grants[l.route_grant];
+		add_flow(&ink, at[g.from], at[g.to], PEER_LINK, radius + 3, focus,
+			net.nodes[g.from].player > net.nodes[g.to].player, l.a_to_b && l.b_to_a);
 	}
 	canvas = canvas.child(gpui::div().absolute().left(centre.x - 24).top(centre.y - 14).size(48, 28).rounded(6)
 		.bg(0x27272AFF).border(1).border_color(0x52525BFF).center()
@@ -383,7 +429,7 @@ fn gpui::Element render_interests(netview::Snapshot* net, float size)
 	gpui::Element canvas = gpui::div().relative().size(size, size).flex_none().overflow_hidden().rounded(6).bg(0x101012FF);
 	if (size <= 0) return canvas;
 	float radius = math::max(11.0f, math::min(18.0f, size / 36));
-	bool spatial = netview::is_spatial(net);
+	bool spatial = g_spatial || netview::is_spatial(net);
 	netview::Node* selected = g_selected && net.node_of_player(g_selected) >= 0 ? &net.nodes[net.node_of_player(g_selected)] : null;
 	netview::Point[netview::MAX_NODES] at;
 	for (int i = 0; i < net.node_count; i++) at[i] = netview::interest_position(net, i, size);
@@ -420,11 +466,13 @@ fn gpui::Element render_interests(netview::Snapshot* net, float size)
 			.bg(0x1E3A5FFF).border(1).border_color(ACCENT).center()
 			.child(label("global", INK, 11)));
 	}
-	for (int i = 0; i < net.grant_count; i++)
+	for (int i = 0; i < net.link_count; i++)
 	{
-		netview::Grant* g = &net.grants[i];
+		netview::Link* l = &net.links[i];
+		if (l.pending) continue;
+		netview::Grant* g = &net.grants[l.route_grant];
 		bool focus = !g_selected || net.nodes[g.from].player == g_selected || net.nodes[g.to].player == g_selected;
-		add_flow(&canvas, &ink, at[g.from], at[g.to], netview::group_color(g.group), radius + 3, 5, focus);
+		add_flow(&ink, at[g.from], at[g.to], netview::group_color(g.group), radius + 3, focus, net.nodes[g.from].player > net.nodes[g.to].player, l.a_to_b && l.b_to_a);
 	}
 	for (int i = 0; i < net.node_count; i++) canvas = canvas.child(node_disc(&net.nodes[i], at[i], radius, net.nodes[i].player == g_selected));
 	return canvas;
@@ -436,17 +484,17 @@ fn gpui::Element render_legend(netview::Snapshot* net)
 	gpui::Element legend = gpui::div().flex().flex_wrap(1).gap_x(12).gap_y(2).items_center();
 	if (g_view == View.WORLD)
 	{
-		return legend.child(swatch(PEER_LINK, "Preview route · chevrons point to recipient"))
+		return legend.child(swatch(PEER_LINK, "››› one way · ||| both ways"))
 			.child(label("click a player", FAINT, 11));
 	}
 	if (g_topology == Topology.CONNECTIONS)
 	{
 		return legend.child(swatch(STAR_LINK, "to server"))
-			.child(swatch(PEER_LINK, "peer route (chevrons point at the recipient)"))
+			.child(swatch(PEER_LINK, "››› one way · ||| both ways"))
 			.child(swatch(PENDING_LINK, "introduced"));
 	}
 	return legend.child(swatch(ACCENT, "group"))
-		.child(label("Outlined groups show subscriptions", FAINT, 11));
+		.child(label("››› one way · ||| both ways · outlines show subscriptions", FAINT, 11));
 }
 
 // ---- Side panel -------------------------------------------------------------------------------

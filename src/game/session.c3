@@ -97,12 +97,15 @@ struct Session
 }
 
 fn bool Session.open(&self, String name, int port, Mode mode, lmp::Config config, lmp::ClientApp app, int peer_port = 0,
-	bool spatial = false)
+	bool spatial = false, bool snapshots_only = false)
 {
+	if (snapshots_only && mode != Mode.SERVER) return false;
 	*self = { .mode = mode, .config = config, .publication_group = shared::GLOBAL_GROUP, .peer_port = peer_port,
 		.spatial = spatial };
 	self.deadline = clock::now() + time::ms(shared::CLIENT_TIMEOUT_MS);
 	if (!self.upstream.open(name, port, 1, shared::CHANNELS, false, shared::PROTOCOL_VERSION)) return false;
+	// The GUI can emulate a client without LMP. Benchmark bots may still use list streams in server mode.
+	if (snapshots_only) return true;
 	if (mode.peers() && !self.peers.listen(PEER_SLOTS, shared::CHANNELS, &self.peer_port))
 	{
 		self.upstream.close();
@@ -137,12 +140,14 @@ fn void Session.close(&self)
 
 fn lmp::CoveredRx* Session.movement(&self)
 {
+	if (!self.core) return null;
 	lmp::ClientStream* s = self.core.stream(shared::MOVEMENT_STREAM);
 	return s ? s.covered : null;
 }
 
 fn void Session.on_upstream_connected(&self)
 {
+	if (!self.core) return;
 	self.core.start();
 	// With spatial interests the server derives movement rights from the confirmed position.
 	if (!self.spatial)
@@ -197,7 +202,7 @@ fn PollResult Session.poll(&self, uint timeout_ms)
 					self.deadline = clock::now() + time::ms(shared::CLIENT_TIMEOUT_MS);
 					result = PollResult.SNAPSHOT;
 				}
-				else if (event.channel > shared::SNAPSHOT_CHANNEL)
+				else if (self.core && event.channel > shared::SNAPSHOT_CHANNEL)
 				{
 					self.core.on_receive(lmp::UPSTREAM, event.channel, bytes, now);
 				}
@@ -205,6 +210,11 @@ fn PollResult Session.poll(&self, uint timeout_ms)
 		}
 	}
 	if (clock::now() > self.deadline) return PollResult.FAILED;
+	if (!self.core)
+	{
+		if (!activity && timeout_ms && result == PollResult.NOTHING) enet::wait(&self.upstream, &self.peers, timeout_ms);
+		return result;
+	}
 	if (self.peers.is_open())
 	{
 		int handled;
@@ -420,13 +430,13 @@ fn String SessionStats.describe(&self, Allocator allocator)
 fn SessionStats stats(Session* session, RemoteView* remote)
 {
 	SessionStats s = { .mode = session.mode, .server_rtt_ms = -1, .peer_rtt_ms = -1, .lead_ms = -1 };
+	uint rtt;
+	uint variance;
+	if (session.upstream.is_open() && session.upstream.rtt(0, &rtt, &variance)) s.server_rtt_ms = rtt;
 	if (!session.core) return s;
 	s.outgoing = session.core.direction_count(true);
 	s.incoming = session.core.direction_count(false);
 	s.candidates = session.core.discovery.candidate_count();
-	uint rtt;
-	uint variance;
-	if (session.upstream.is_open() && session.upstream.rtt(0, &rtt, &variance)) s.server_rtt_ms = rtt;
 	s.peer_rtt_ms = session.core.discovery.best_rtt_ms();
 	s.lead_ms = session.core.discovery.mean_lead_ms();
 	lmp::CoveredRx* rx = session.movement();

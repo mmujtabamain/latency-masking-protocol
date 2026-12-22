@@ -205,7 +205,6 @@ fn void handle_event(enet::Host* host, int kind, enet::Event* event, Clock now)
 				*player = {};
 				return;
 			}
-			g_core.announce(g_core.slot_of_conn(event.slot), true);
 		case enet::RECEIVE:
 			if (!player.box.id) return;
 			char[] bytes = event.bytes[:event.data];
@@ -223,7 +222,12 @@ fn void handle_event(enet::Host* host, int kind, enet::Event* event, Clock now)
 					if (mem::@atomic_load(g_relay_enabled)) relay_inputs(event.slot, bytes);
 				case lmp::CHANNEL_CONTROL:
 				case lmp::CHANNEL_EVENTS:
+					// Plain clients never send HELLO. Announce a peer only once it opts in.
+					int slot = g_core.slot_of_conn(event.slot);
+					if (slot < 0) return;
+					bool ready = g_core.sessions[slot].hello;
 					g_core.on_receive(event.slot, event.channel, bytes, now_us);
+					if (!ready && g_core.sessions[slot].hello) g_core.announce(slot, true);
 				default:
 					// Clients never send previews or snapshots upstream.
 			}
@@ -251,6 +255,8 @@ fn void flush_protocol(enet::Host* host)
 {
 	while (lmp::Out* out = g_core.outbox.pop())
 	{
+		int slot = g_core.slot_of_conn(out.conn);
+		if (slot < 0 || !g_core.sessions[slot].hello) continue;
 		if (!host.deliver(out.conn, out.channel, out.bytes[:out.length], (int)lmp::channel_delivery(out.channel).ordinal))
 		{
 			io::eprintfn("lmp: could not queue %d bytes for slot %d", out.length, out.conn);

@@ -102,7 +102,7 @@ usage() {
     printf '%s\n' "${BOLD}${BLUE}Usage:${RESET}"
     printf '  %srun.sh%s %s<server|client>%s %s[debug|release]%s %s[--] [args...]%s\n' \
         "${BOLD}" "${RESET}" "${BOLD}" "${RESET}" "${GRAY}" "${RESET}" "${GRAY}" "${RESET}"
-    printf '  %srun.sh%s %s--<preset>%s %s[debug|release] [no-lmp|relay|mesh|random|adaptive]%s\n' \
+    printf '  %srun.sh%s %s--<preset>%s %s[debug|release] [no-lmp|relay|mesh|random|adaptive] [--spatial]%s\n' \
         "${BOLD}" "${RESET}" "${GREEN}${BOLD}" "${RESET}" "${GRAY}" "${RESET}"
     printf '  %srun.sh%s %s--list%s\n' "${BOLD}" "${RESET}" "${GREEN}${BOLD}" "${RESET}"
     printf '\n%s\n' "${BOLD}${BLUE}Presets:${RESET}"
@@ -141,6 +141,7 @@ case "$1" in
         shift
         requested_preset=debug
         lmp_mode=adaptive
+        spatial=
         while [[ $# -gt 0 ]]; do
             case "$1" in
                 debug|release)
@@ -149,6 +150,10 @@ case "$1" in
                     ;;
                 server|relay|mesh|random|adaptive)
                     lmp_mode=$1
+                    shift
+                    ;;
+                --spatial)
+                    spatial=--spatial
                     shift
                     ;;
                 no-lmp|--no-lmp)
@@ -172,10 +177,10 @@ case "$1" in
         run build_development_project "$project_root" "$preset" all
         success "Built server and client ($preset)."
         step "Starting preset --$preset_name ($preset)"
-        log "${GRAY}\$ run_preset.py --$preset_name --build-preset $preset --mode $lmp_mode${RESET}"
+        log "${GRAY}\$ run_preset.py --$preset_name --build-preset $preset --mode $lmp_mode${spatial:+ $spatial}${RESET}"
         cd "$project_root"
         exec "$python_cmd" "$project_root/.dev/scripts/run_preset.py" "$preset_name" \
-            --root "$project_root" --build-preset "$preset" --mode "$lmp_mode"
+            --root "$project_root" --build-preset "$preset" --mode "$lmp_mode" ${spatial:+"$spatial"}
         ;;
 esac
 

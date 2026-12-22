@@ -70,6 +70,7 @@ fn void capture_builds_nodes_links_groups_and_grants() @test
 	int pending = snap.link_index(0, 1, false);
 	assert(both >= 0 && pending >= 0);
 	assert(!snap.links[both].pending && snap.links[both].a_to_b && snap.links[both].b_to_a);
+	assert(snap.nodes[snap.grants[snap.links[both].route_grant].from].player == 20);
 	assert(snap.links[pending].pending && !snap.links[pending].a_to_b && !snap.links[pending].b_to_a);
 
 	assert(snap.group_count == 1 && snap.groups[0].id == shared::GLOBAL_GROUP);
@@ -275,9 +276,9 @@ fn void chevron_rows_point_from_publisher_to_recipient() @test
 	// Reversed: tips point toward the new b.
 	assert(netview::chevrons({ 100, 0 }, { 0, 0 }, 10, 10, 8, 4, out[..]) == 10);
 	assert(out[1].x < out[0].x);
-	// Bounded by the output and empty when too short.
+	// Bounded by the output, including partial slots up to the trim.
 	assert(netview::chevrons({ 0, 0 }, { 1000, 0 }, 0, 0, 2, 4, out[..]) == 20);
-	assert(netview::chevrons({ 0, 0 }, { 22, 0 }, 10, 10, 8, 4, out[..]) == 0);
+	assert(netview::chevrons({ 0, 0 }, { 22, 0 }, 10, 10, 8, 4, out[..]) == 1);
 }
 
 fn void trimmed_segments_stop_at_the_discs() @test
@@ -321,4 +322,75 @@ fn void chevrons_keep_their_place_as_a_route_changes_length() @test
 	for (int k = 0; k < n * 3; k++) assert(math::abs(near[k].x - far[k].x) < 1e-4 && math::abs(near[k].y - far[k].y) < 1e-4);
 	// The first tip sits one chevron in from the publisher's trim, whatever the length.
 	assert(math::abs(near[1].x - 14) < 1e-4);
+}
+
+fn void world_routes_follow_both_squares_between_network_captures() @test
+{
+	netview::Snapshot snap;
+	snap.node_count = 2;
+	snap.nodes[0].player = 7;
+	snap.nodes[1].player = 9;
+	netview::Grant grant = { .from = 0, .to = 1 };
+	shared::WorldState world;
+	world.count = 2;
+	world.boxes[0].id = 9;
+	world.boxes[1].id = 7;
+	netview::Point from;
+	netview::Point to;
+	for (int tick = 0; tick < 6; tick++)
+	{
+		world.boxes[1].x += 3;
+		world.boxes[0].y += 2;
+		assert(snap.world_route(&grant, &world, &from, &to));
+		assert(from.x == world.boxes[1].x && to.y == world.boxes[0].y);
+	}
+	world.boxes[0].id = 10;
+	assert(!snap.world_route(&grant, &world, &from, &to));
+}
+
+fn void opposite_chevrons_share_slots_as_players_move() @test
+{
+	netview::Point[90] forward;
+	netview::Point[90] backward;
+	for (int distance = 80; distance <= 104; distance++)
+	{
+		netview::Point end = { (float)distance, 0 };
+		int n = netview::chevrons({ 0, 0 }, end, 10, 12, 9, 3.5f, forward[..]);
+		assert(n > 0 && n == netview::chevrons({ 0, 0 }, end, 10, 12, 9, 3.5f, backward[..], true));
+		for (int i = 0; i < 3 * n; i += 3)
+		{
+			assert(forward[i].x == backward[i + 1].x);
+			assert(forward[i + 1].x == backward[i].x);
+			assert(forward[i].x < forward[i + 1].x);
+		}
+	}
+}
+
+fn void chevron_arms_clip_at_fractional_lengths() @test
+{
+	netview::Point[4] arm = { { 0, 4 }, { 3, 4 }, { 8, 0 }, { 5, 0 } };
+	netview::Point[5] clipped;
+	for (int side = -1; side <= 1; side += 2)
+	{
+		for (int i = 1; i < 32; i++)
+		{
+			float cut = (float)i * 0.25f;
+			int n = netview::clip_arm(arm, { cut, 0 }, { (float)side, 0 }, &clipped);
+			assert(n >= 3 && n <= 5);
+			int hits;
+			foreach (p : clipped[:n])
+			{
+				assert((p.x - cut) * (float)side <= 1e-5f);
+				if (math::abs(p.x - cut) < 1e-5f) hits++;
+			}
+			assert(hits == 2);
+		}
+	}
+}
+
+fn void two_way_bars_clip_at_the_route_end() @test
+{
+	assert(netview::bar_width(-1, 3) == 0);
+	assert(netview::bar_width(1.25f, 3) == 1.25f);
+	assert(netview::bar_width(9, 3) == 3);
 }

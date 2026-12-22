@@ -34,3 +34,14 @@ fn void diagnostics_list_routes_and_counts() @test
 		assert(text.contains("Pending 4 · corrections 1 · expired 2 · fallbacks 5"));
 	};
 }
+
+fn void snapshot_only_client_skips_protocol_startup() @test
+{
+	game::Session session = { .mode = Mode.SERVER };
+	session.on_upstream_connected();
+	assert(!session.started && !session.core && !session.peers.is_open());
+	assert(!session.movement());
+	game::RemoteView remote;
+	SessionStats stats = game::stats(&session, &remote);
+	assert(stats.mode == Mode.SERVER && !stats.outgoing && !stats.incoming && !stats.candidates);
+}

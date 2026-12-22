@@ -72,6 +72,21 @@ Pass `release` as the preset for an optimized build:
 ./run.sh client release
 ```
 
+### Per-client LMP
+
+Choose **Movement mode** on the connection form or open **Debug** in any client,
+including a preset window. Changing mode rejoins only that client with a new
+player ID and spawn position. Selecting the current mode leaves it connected.
+
+| Mode | How this client receives remote movement |
+| --- | --- |
+| Server (LMP off) | Authoritative snapshots only |
+| Relay | The server forwards eligible inputs as they arrive, then confirms movement in snapshots |
+| Adaptive (default) | Direct peer previews when faster, otherwise server snapshots |
+
+Use `--mode server`, `--mode relay`, or `--mode adaptive` to choose the initial mode.
+`--no-lmp` means Server. Clients launched in Mesh or Random also retain that option.
+
 ### Run presets
 
 Run presets start a local server and several automatically connected clients in
@@ -86,6 +101,10 @@ full-height first column.
 | `./run.sh --3x2` | headless | 6 clients in a 3 × 2 grid |
 | `./run.sh --server-1x2` | left column | 2 clients stacked on the right |
 | `./run.sh --server-2x2` | left column | 4 clients in a 2 × 2 grid on the right |
+
+Add `--spatial` to any preset to assign interest cells automatically as players move.
+For example, run `./run.sh --server-2x2 --spatial` and open **Network → Interests**
+to see the 5 × 5 cell grid. Presets use one global group by default.
 
 Add `release` after a preset name for an optimized build, and use
 `./run.sh --list` to print the available presets. LMP is on by default: preset

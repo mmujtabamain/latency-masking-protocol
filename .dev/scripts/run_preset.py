@@ -1038,11 +1038,12 @@ def _macos_activate_pid(pid: int) -> None:
 
 
 class PresetRunner:
-    def __init__(self, root: Path, preset: Preset, build_preset: str, mode: str = DEFAULT_MODE):
+    def __init__(self, root: Path, preset: Preset, build_preset: str, mode: str = DEFAULT_MODE, spatial: bool = False):
         self.root = root.resolve()
         self.preset = preset
         self.build_preset = build_preset
         self.mode = mode
+        self.spatial = spatial
         self.bin_dir = self.root / "build" / build_preset
         self.log_dir = self.root / ".tmp" / "presets" / preset.name
         self.state_path = self.log_dir / "state.json"
@@ -1210,6 +1211,8 @@ class PresetRunner:
             "--port",
             str(DEFAULT_PORT),
         ]
+        if self.spatial:
+            server_args.append("--spatial")
         if not self.preset.server_visible:
             server_args.append("--headless")
         elif self.layout is not None:
@@ -1314,6 +1317,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--build-preset", choices=("debug", "release"), default="debug")
     parser.add_argument("--mode", choices=LMP_MODES, default=DEFAULT_MODE,
                         help="LMP mode of every client (default: adaptive; server turns LMP off)")
+    parser.add_argument("--spatial", action="store_true", help="Assign server interest cells from player positions")
     parser.add_argument("--no-lmp", action="store_true", help="Clients run server-only (same as --mode server)")
     parser.add_argument("--list", action="store_true", help="List available presets")
     parser.add_argument("--check", action="store_true", help="Validate a preset name without launching")
@@ -1343,7 +1347,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     install_signal_handlers()
     runner: Optional[PresetRunner] = None
     try:
-        runner = PresetRunner(args.root, preset, args.build_preset, "server" if args.no_lmp else args.mode)
+        runner = PresetRunner(args.root, preset, args.build_preset, "server" if args.no_lmp else args.mode, spatial=args.spatial)
         return runner.run()
     except StopRequested as stop:
         return 128 + stop.signum

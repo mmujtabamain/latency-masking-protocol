@@ -69,6 +69,7 @@ struct Link
 	bool pending;           // introduced, no grant yet
 	bool a_to_b;            // a holds a grant to preview to b
 	bool b_to_a;
+	int route_grant;         // representative grant for drawing this link once
 }
 
 struct Group
@@ -141,6 +142,18 @@ fn int Snapshot.node_of_player(&self, int player)
 {
 	for (int i = 0; i < self.node_count; i++) if (self.nodes[i].player == player) return i;
 	return -1;
+}
+
+// Grants update at 10 Hz. Resolve their endpoints against the same 60 Hz frame as the
+// squares, by player ID since joins and departures can change the order between captures.
+fn bool Snapshot.world_route(&self, Grant* grant, shared::WorldState* world, Point* from, Point* to)
+{
+	int a = world.box_index(self.nodes[grant.from].player);
+	int b = world.box_index(self.nodes[grant.to].player);
+	if (a < 0 || b < 0) return false;
+	*from = { world.boxes[a].x, world.boxes[a].y };
+	*to = { world.boxes[b].x, world.boxes[b].y };
+	return true;
 }
 
 fn Activity* Snapshot.recent(&self, int age)
@@ -254,6 +267,8 @@ fn void Snapshot.capture(&self, lmp::ServerCore* core, Seed[] seeds, long now, l
 		if (link >= 0)
 		{
 			Link* l = &self.links[link];
+			// Prefer the lower player ID's group for reciprocal links, independent of capture order.
+			if (l.pending || self.nodes[from].player < self.nodes[to].player) l.route_grant = self.grant_count - 1;
 			l.pending = false;
 			if (from == l.a) { l.a_to_b = true; } else { l.b_to_a = true; }
 		}
@@ -508,10 +523,16 @@ fn bool trim(Point a, Point b, float trim_a, float trim_b, Point* from, Point* t
 	return true;
 }
 
+// A two-way route uses perpendicular bars. Only the last bar can be partially visible.
+fn float bar_width(float remaining, float thickness)
+{
+	return math::max(0.0f, math::min(remaining, thickness));
+}
+
 // A route drawn as a row of chevrons (›››) pointing from a to b, between the trims: each chevron
 // is three points (one arm, the tip, the other arm), `spacing` apart along the line from the
-// publisher's end, `size` deep and as wide. Returns how many chevrons were written (3 points each).
-fn int chevrons(Point a, Point b, float trim_a, float trim_b, float spacing, float size, Point[] out)
+// shared anchor a. Reverse mirrors each arrow in its slot. Returns how many chevrons were written (3 points each).
+fn int chevrons(Point a, Point b, float trim_a, float trim_b, float spacing, float size, Point[] out, bool reverse = false)
 {
 	Point from;
 	Point to;
@@ -519,25 +540,49 @@ fn int chevrons(Point a, Point b, float trim_a, float trim_b, float spacing, flo
 	float dx = to.x - from.x;
 	float dy = to.y - from.y;
 	float length = math::sqrt(dx * dx + dy * dy);
-	if (length < size) return 0;
+	if (length <= 0) return 0;
 	float ux = dx / length;
 	float uy = dy / length;
-	int count = (int)((length - size) / spacing) + 1;
-	// Pinned to the publisher's end: as the route grows or shrinks each chevron keeps its place and
-	// only the last one comes or goes at the recipient's end (re-centring made the whole row jump).
-	float start = size;
+	// Include the last partially visible slot. The renderer clips its filled arms.
+	int count = (int)(length / spacing);
+	if ((float)count * spacing < length) count++;
+	// Both directions grow from the same end, even when the players cross.
+	float start = reverse ? 0 : size;
+	float depth = reverse ? -size : size;
 	int n;
 	for (int k = 0; k < count && (usz)(n + 3) <= out.len; k++)
 	{
 		float d = start + (float)k * spacing;
 		Point tip = { from.x + ux * d, from.y + uy * d };
-		float bx = tip.x - ux * size;
-		float by = tip.y - uy * size;
+		float bx = tip.x - ux * depth;
+		float by = tip.y - uy * depth;
 		out[n++] = { bx - uy * size * 0.8f, by + ux * size * 0.8f };
 		out[n++] = tip;
 		out[n++] = { bx + uy * size * 0.8f, by - ux * size * 0.8f };
 	}
 	return n / 3;
+}
+
+// Clip one convex arm at the route end. Clipping the two arms separately lets
+// a partial chevron split into two pieces without bridging the empty centre.
+fn int clip_arm(Point[4] arm, Point end, Point axis, Point[5]* out)
+{
+	int n;
+	Point prev = arm[3];
+	float before = (prev.x - end.x) * axis.x + (prev.y - end.y) * axis.y;
+	foreach (p : arm)
+	{
+		float after = (p.x - end.x) * axis.x + (p.y - end.y) * axis.y;
+		if ((before < 0 && after > 0) || (before > 0 && after < 0))
+		{
+			float t = before / (before - after);
+			(*out)[n++] = { prev.x + t * (p.x - prev.x), prev.y + t * (p.y - prev.y) };
+		}
+		if (after <= 0) (*out)[n++] = p;
+		prev = p;
+		before = after;
+	}
+	return n;
 }
 
 // Offsets a segment sideways so the two directions of one link do not overlap.
