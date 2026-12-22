@@ -37,6 +37,17 @@ authority. It is a server and client mod in one jar, with a pure-Java LMP implem
 
 Needs JDK 25.
 
+To run the local demo, read the [Minecraft EULA](https://aka.ms/MinecraftEULA).
+If you agree, create `run/server/eula.txt` containing `eula=true` and run
+`./run_demo.sh` from this directory. It starts a loopback-only server and
+tiles Alice and Bob on the primary display. Press Ctrl+C to stop the demo.
+Logs are under `run/demo/`. The launcher creates local offline server settings
+on first use and checks existing settings before starting.
+
+With dependencies already cached, `./run_demo.sh --cached` skips asset downloads
+and runs Gradle offline. Missing sounds and other assets will be unavailable
+until a normal online run completes.
+
 ```sh
 ./gradlew runServer            # dedicated server with the mod (run/server; accept the EULA there)
 ./gradlew runClientAlice       # offline client "Alice", joins localhost:25565
