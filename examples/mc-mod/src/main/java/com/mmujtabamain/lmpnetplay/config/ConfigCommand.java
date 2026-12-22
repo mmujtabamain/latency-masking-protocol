@@ -4,7 +4,6 @@ import com.mmujtabamain.lmpnetplay.LmpNetplay;
 import com.mmujtabamain.lmpnetplay.server.ServerSide;
 import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
-import me.fzzyhmstrs.fzzy_config.api.ConfigApiJava;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.CommandPermissionLevels;
 import net.minecraft.commands.CommandSourceStack;
@@ -45,7 +44,6 @@ public final class ConfigCommand {
 								return 0;
 							}
 							ServerSide.config.save();
-							ConfigApiJava.network().syncConfig(ServerSide.config, c.getSource().getServer());
 							String now = s.get(ServerSide.config);
 							LmpNetplay.LOGGER.info("LMP: {} set server {} = {}", c.getSource().getTextName(), s.name(), now);
 							c.getSource().sendSuccess(() -> Component.literal("server " + s.name() + " = " + now), true);

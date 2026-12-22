@@ -6,6 +6,7 @@ import com.mmujtabamain.lmpnetplay.mixin.ConnectionAccessor;
 import com.mmujtabamain.lmpnetplay.mixin.ServerCommonPacketListenerImplAccessor;
 import com.mmujtabamain.lmpnetplay.net.DelayHandler;
 import io.netty.channel.Channel;
+import me.fzzyhmstrs.fzzy_config.api.ConfigApiJava;
 import com.mmujtabamain.lmpnetplay.lmp.Lmp;
 import com.mmujtabamain.lmpnetplay.lmp.LmpConfig;
 import com.mmujtabamain.lmpnetplay.lmp.LmpServer;
@@ -151,6 +152,7 @@ public final class ServerSide {
 	 */
 	static void applySettings() {
 		long processing = config.processingDelayMs * Lmp.MS;
+		if (core.processingDelay == processing && core.relay == config.relayEnabled) return;
 		if (core.processingDelay != processing) {
 			core.processingDelay = processing;
 			core.advertiseTiming();
@@ -159,6 +161,9 @@ public final class ServerSide {
 			core.relay = config.relayEnabled;
 			LmpNetplay.LOGGER.info("LMP server relay switched {}", config.relayEnabled ? "on" : "off");
 		}
+		// The menu and commands both mutate the registered config. Broadcast the
+		// complete accepted state once, after applying all changes for this tick.
+		ConfigApiJava.network().syncConfig(config, server);
 	}
 
 	/**
