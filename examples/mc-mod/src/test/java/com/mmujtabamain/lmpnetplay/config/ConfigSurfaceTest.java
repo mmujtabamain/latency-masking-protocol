@@ -25,7 +25,7 @@ class ConfigSurfaceTest {
 	@Test
 	void onlyTheAgreedSettingsExist() throws Exception {
 		assertEquals(List.of("processingDelayMs", "relayEnabled"), settings("ServerConfig"));
-		assertEquals(List.of("lmp", "sendingDelayMs"), settings("ClientConfig"));
+		assertEquals(List.of("lmp", "sendingDelayMs", "showServerHitboxes"), settings("ClientConfig"));
 	}
 
 	@Test

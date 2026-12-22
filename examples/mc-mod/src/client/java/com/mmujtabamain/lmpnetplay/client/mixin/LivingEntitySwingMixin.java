@@ -15,6 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class LivingEntitySwingMixin {
 	@Inject(method = "swing(Lnet/minecraft/world/InteractionHand;Lnet/minecraft/world/item/component/SwingAnimation;Z)Z", at = @At("RETURN"))
 	private void lmpnetplay$countSwing(InteractionHand hand, SwingAnimation animation, boolean send, CallbackInfoReturnable<Boolean> cir) {
-		if (cir.getReturnValueZ() && (Object) this instanceof LocalPlayer) LocalActions.swung();
+		if (cir.getReturnValueZ() && (Object) this instanceof LocalPlayer
+			&& hand == InteractionHand.MAIN_HAND && SwingAnimation.DEFAULT.equals(animation)) LocalActions.swung();
 	}
 }

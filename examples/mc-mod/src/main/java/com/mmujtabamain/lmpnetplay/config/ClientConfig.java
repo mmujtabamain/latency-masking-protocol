@@ -20,4 +20,6 @@ public class ClientConfig extends Config {
 	/** Everything this client sends (to the server and over direct links) is held this long first. */
 	@ValidatedInt.Restrict(min = 0, max = 2000)
 	public int sendingDelayMs = 0;
+
+	public boolean showServerHitboxes = false;
 }

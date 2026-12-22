@@ -33,6 +33,15 @@ public record Action(double x, double y, double z, float yRot, float xRot, float
 		return a;
 	}
 
+	public static boolean sameAngle(float a, float b, float tolerance) {
+		return Math.abs(Math.IEEEremainder((double) a - b, 360)) <= tolerance;
+	}
+
+	public boolean matches(double x, double y, double z, float yaw, float pitch, double distance, float angle) {
+		return Math.abs(this.x - x) <= distance && Math.abs(this.y - y) <= distance && Math.abs(this.z - z) <= distance
+			&& sameAngle(yRot, yaw, angle) && sameAngle(xRot, pitch, angle);
+	}
+
 	public boolean has(int flag) {
 		return (flags & flag) != 0;
 	}

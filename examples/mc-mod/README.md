@@ -21,7 +21,9 @@ authority. It is a server and client mod in one jar, with a pure-Java LMP implem
 - **Settling**: the vanilla movement packets stay authoritative. Each tick the client tells the
   server the action's sequence (`lmp-netplay:seq`); after the vanilla entity update the server
   sends COVERAGE, and anything at or below it is settled. The receiving client moves the other
-  player to the newest unsettled direct action, and back to vanilla when there is none.
+  player to the newest unsettled direct action. Vanilla updates still advance the position
+  codec. When coverage catches up, matching targets need no animation and differences correct
+  the displayed pose. Only default main-hand swings are previewed.
 - **Safety**: a preview is only shown if its grant, publisher, link and membership generation
   all match (spec 9.6); peers can never send authority.
 
@@ -73,6 +75,7 @@ server console.
 | Client | |
 | --- | --- |
 | `lmp` | On (default): direct previews where faster, the server relay where there is no route. Off: vanilla movement only |
+| `showServerHitboxes` | Draw a cyan hitbox at each remote player's last server position (off by default). Enable with `/config client showServerHitboxes true`. |
 | `sendingDelayMs` | Everything this client sends (game connection and direct links) is held this long (0 to 2000) |
 
 | Server | |

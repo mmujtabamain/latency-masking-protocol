@@ -7,6 +7,8 @@
   "lmp-netplay.server.relayEnabled.desc": "The server forwards each player's movement as it arrives, for players without a direct route.",
   "lmp-netplay.client.lmp": "LMP",
   "lmp-netplay.client.lmp.desc": "On: nearby players' movement arrives early, directly when that is faster. Off: vanilla movement only.",
+  "lmp-netplay.client.showServerHitboxes": "Show server hitboxes",
+  "lmp-netplay.client.showServerHitboxes.desc": "Draw a cyan box at each remote player's last server position.",
   "lmp-netplay.client.sendingDelayMs": "Sending delay (ms)",
   "lmp-netplay.client.sendingDelayMs.desc": "Everything this client sends, to the server and over direct links, is held this long first."
 }
