@@ -5,16 +5,18 @@ const React = require("react");
 const ReactDOMServer = require("react-dom/server");
 const sharp = require("sharp");
 const fa = require("react-icons/fa");
+const QRCode = require("qrcode");
 const { applyTheme } = require(process.env.SKILL + "/scripts/apply_theme.js");
 
 const HEX = {
   bg: "0B0B0D", surface: "18181B", surface2: "232328", ink: "F4F4F5", muted: "A1A1AA", faint: "71717A",
   blue: "60A5FA", green: "34D399", amber: "FBBF24", violet: "A78BFA", red: "F87171", star: "3F3F46",
 };
+const REPO = "https://github.com/mmujtabamain/latency-masking-protocol";
 const THEME = {
   name: "LMP Netplay",
-  headFontFace: "Calibri",
-  bodyFontFace: "Calibri",
+  headFontFace: "Arial",
+  bodyFontFace: "Arial",
   colors: {
     dk1: HEX.bg, lt1: "FFFFFF", dk2: HEX.surface, lt2: HEX.ink,
     accent1: HEX.blue, accent2: HEX.green, accent3: HEX.amber, accent4: HEX.muted, accent5: HEX.violet, accent6: HEX.red,
@@ -140,7 +142,7 @@ async function icon(Comp, color, size = 256) {
     card(s, "Rule " + (i + 1), x, 1.9, 2.85, 3.9);
     s.addShape(pres.shapes.OVAL, { x: x + 0.35, y: 2.3, w: 0.95, h: 0.95, fill: { color: C.text1 }, line: { color: hex }, objectName: "Rule icon ring " + (i + 1) });
     s.addImage({ data: await icon(I, hex), x: x + 0.58, y: 2.53, w: 0.5, h: 0.5, altText: head });
-    text(s, head, { x: x + 0.35, y: 3.6, w: 2.2, h: 0.5, fontSize: 22, bold: true, color: C.background1 });
+    text(s, head, { x: x + 0.35, y: 3.6, w: 2.4, h: 0.5, fontSize: 18, bold: true, color: C.background1 });
     text(s, body, { x: x + 0.35, y: 4.2, w: 2.2, h: 1.3, fontSize: 16, color: C.accent4 });
   }
 
@@ -152,7 +154,7 @@ async function icon(Comp, color, size = 256) {
     ["Introduce", "Server pairs two players", C.accent3],
     ["Hello", "Link bound to that pair", C.accent5],
     ["Probe", "3 pings measure the path", C.accent1],
-    ["Grant", "Route if it saves ≥ 10 ms", C.accent2],
+    ["Grant", "Route if it saves ≥\u00a010\u00a0ms", C.accent2],
   ];
   for (let i = 0; i < steps.length; i++) {
     const [h, b, col] = steps[i];
@@ -166,7 +168,7 @@ async function icon(Comp, color, size = 256) {
   card(s, "Lease", 0.6, 5.35, 12.1, 1.05);
   text(s, [
     { text: "Leases ", options: { bold: true, color: C.background1 } },
-    { text: "renew every 10 s and lapse after 30 s. Caps: 4 routes out, 4 in. The server can revoke any route.", options: { color: C.accent4 } },
+    { text: "renew every 10 s and lapse after 30 s. At most 4 routes out, 4 in. The server can revoke any.", options: { color: C.accent4 } },
   ], { x: 0.95, y: 5.35, w: 11.5, h: 1.05, valign: "middle", fontSize: 18 });
 
   // 6. Delivery policies ---------------------------------------------------------------------
@@ -211,9 +213,9 @@ async function icon(Comp, color, size = 256) {
   s.addText("The netplay example", { placeholder: "title" });
   s.addText("Coloured squares, one server, direct routes between nearby players", { placeholder: "body" });
 
-  s = content("Netplay", "Seven players, routes at a glance");
-  s.addImage({ path: SHOTS + "/connections.png", x: 0.6, y: 1.55, w: 8.9, h: 5.0, altText: "Netplay client and server window: Network view with peer routes between seven players" });
-  const legend = [[C.accent2, "Peer route", "chevrons point at the recipient"], [C.accent3, "Introduced", "measuring, no route yet"], [C.accent4, "To server", "every player, always"]];
+  s = content("Netplay", "Four players, routes at a glance");
+  s.addImage({ path: SHOTS + "/connections.png", x: 0.6, y: 1.55, w: 8.9, h: 5.0, altText: "Netplay client and server window: Network view beside four clients, with the direct routes between players" });
+  const legend = [[C.accent2, "Direct route", "››› one way, ||| both ways"], [C.accent3, "Introduced", "measuring, no route yet"], [C.accent4, "To server", "every player, always"]];
   for (let i = 0; i < legend.length; i++) {
     const [col, h, b] = legend[i];
     const y = 1.75 + i * 1.5;
@@ -223,7 +225,7 @@ async function icon(Comp, color, size = 256) {
   }
 
   s = content("Netplay", "Interest follows position");
-  s.addImage({ path: SHOTS + "/world.png", x: 4.0, y: 1.55, w: 8.9, h: 5.0, altText: "Netplay server World view: spatial cells, trails and a route between players 4 and 6" });
+  s.addImage({ path: SHOTS + "/world.png", x: 4.0, y: 1.55, w: 8.9, h: 5.0, altText: "Netplay server World view beside four clients: spatial cells, trails and direct routes between nearby players" });
   text(s, "Spatial cells", { x: 0.6, y: 1.8, w: 3.1, h: 0.5, fontSize: 22, bold: true, color: C.background1 });
   text(s, "Publish in your cell, listen to the 3 × 3 around it.", { x: 0.6, y: 2.4, w: 3.1, h: 1.1, fontSize: 16, color: C.accent4 });
   text(s, "Moving cell", { x: 0.6, y: 3.8, w: 3.1, h: 0.5, fontSize: 22, bold: true, color: C.background1 });
@@ -250,7 +252,7 @@ async function icon(Comp, color, size = 256) {
   s = content("Results", "It picks the faster path, every time");
   const cases = [
     ["Fast direct path", "−214 ms", "Direct previews", C.accent2],
-    ["No added delay", "Relay ≈ LMP", "Skipping the server's waits is the gain", C.accent1],
+    ["No added delay", "−56 ms", "No wait for the server's tick or snapshot", C.accent2],
     ["Slow direct path", "No route", "Stays on the server path", C.accent4],
     ["Direct path dies", "Falls back", "Server path takes over", C.accent3],
   ];
@@ -263,11 +265,16 @@ async function icon(Comp, color, size = 256) {
     text(s, b, { x: x + 0.4, y: y + 1.55, w: 5.2, h: 0.45, fontSize: 16, color: C.background2 });
   }
 
-  // 12. Close --------------------------------------------------------------------------------
+  s.addNotes("Against server-only, medians. With no added delay the saving comes from skipping the server's tick, snapshot and interpolation waits; a server relay saves about the same there. The direct path pulls ahead once the trip to the server is slow: 167 ms faster than relay in the principal comparison.");
+
+  // 13. Close --------------------------------------------------------------------------------
   pres.addSection({ title: "Close" });
   s = pres.addSlide({ masterName: "LMP_TITLE", sectionTitle: "Close" });
-  s.addText("Fast when it can be. Correct always.", { placeholder: "title" });
-  s.addText("Run it:  ./run.sh --server-1x2", { placeholder: "body" });
+  s.addText("Thank you", { placeholder: "title" });
+  s.addText("Any questions?", { placeholder: "body" });
+  const qr = await QRCode.toDataURL(REPO, { width: 900, margin: 2, errorCorrectionLevel: "M", color: { dark: "#" + HEX.bg, light: "#FFFFFF" } });
+  s.addImage({ data: qr.replace(/^data:/, ""), x: 9.1, y: 2.0, w: 3.0, h: 3.0, altText: "QR code: " + REPO, hyperlink: { url: REPO } });
+  text(s, REPO.replace("https://", "").replace("/latency", "/\nlatency"), { x: 8.4, y: 5.15, w: 4.4, h: 0.7, align: "center", fontSize: 14, color: C.accent4 });
 
   const out = process.env.OUT || __dirname + "/LMP.pptx";
   await pres.writeFile({ fileName: out });
