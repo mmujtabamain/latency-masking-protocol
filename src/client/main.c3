@@ -16,6 +16,7 @@ enum UiState
 {
 	DISCONNECTED,
 	CONNECTING,
+	SWITCHING,  // Keep the previous world visible until the new session publishes a snapshot.
 	CONNECTED,
 	ERROR,
 }
@@ -152,18 +153,6 @@ fn bool set_world(WorldState* world, uint attempt, Session* session)
 	return true;
 }
 
-fn void set_connecting(uint attempt)
-{
-	g_state_mutex.lock()!!;
-	if (g_attempt == attempt)
-	{
-		g_client.state = UiState.CONNECTING;
-		g_client.error_length = 0;
-	}
-	g_state_mutex.unlock();
-	(void)gpui::notify();
-}
-
 fn bool attempt_is_current(uint attempt)
 {
 	g_state_mutex.lock()!!;
@@ -226,7 +215,7 @@ fn void connect_clicked()
 	g_state_mutex.lock()!!;
 	UiState state = g_client.state;
 	g_state_mutex.unlock();
-	if (state == UiState.CONNECTING || state == UiState.CONNECTED) return;
+	if (state != UiState.DISCONNECTED && state != UiState.ERROR) return;
 	if (!store_sending_delay())
 	{
 		(void)gpui::notify();
@@ -254,8 +243,10 @@ fn void start_connection()
 	g_attempt++;
 	g_held = 0;
 	uint attempt = g_attempt;
+	g_client.state = g_client.state == UiState.CONNECTED ? UiState.SWITCHING : UiState.CONNECTING;
+	g_client.error_length = 0;
 	g_state_mutex.unlock();
-	set_connecting(attempt);
+	(void)gpui::notify();
 
 	WorkerArg* arg = (WorkerArg*)mem::malloc(WorkerArg::size);
 	arg.attempt = attempt;
@@ -335,7 +326,7 @@ fn void select_mode(Mode mode)
 	if (mode == g_mode) return;
 	g_state_mutex.lock()!!;
 	UiState state = g_client.state;
-	if (state == UiState.CONNECTING)
+	if (state == UiState.CONNECTING || state == UiState.SWITCHING)
 	{
 		g_state_mutex.unlock();
 		return;
@@ -618,6 +609,7 @@ fn gpui::Element render_world(WorldState* world, Position camera, Position[] pos
 	return view.child(shared::player_square(self, center_x, center_y, shared::BOX_SIZE, true))
 		.child(gpui::div().absolute().left(12).top(10).padding_x(8).padding_y(4).rounded(5).bg(shared::FIELD_BACKGROUND)
 			.child(gpui::textf("Player %d  ·  %d players  ·  %s%s", self.id, world.count,
+				g_last_ui_state == UiState.SWITCHING ? "Switching mode…" :
 				g_mode == Mode.SERVER ? "Server · LMP off" : string::tformat("LMP %s", g_mode.name()),
 				g_show_debug && g_show_paths && width >= 480 ? string::tformat("  ·  %s", path_summary(world, paths)) : "")
 				.text_size(12).text_color(0xD4D4D8FF)))
@@ -696,7 +688,7 @@ fn gpui::Element render()
 		if (gpui::focus("world") == 0) g_focus_pending = false;
 	}
 
-	if (state == UiState.CONNECTED)
+	if (state == UiState.CONNECTED || state == UiState.SWITCHING)
 	{
 		float width = VIEW_WIDTH;
 		float height = VIEW_HEIGHT;
