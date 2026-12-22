@@ -545,7 +545,8 @@ fn gpui::Element render_world(WorldState* world, Position camera, Position[] pos
 
 	return view.child(shared::player_square(self, center_x, center_y, shared::BOX_SIZE, true))
 		.child(gpui::div().absolute().left(12).top(10).padding_x(8).padding_y(4).rounded(5).bg(shared::FIELD_BACKGROUND)
-			.child(gpui::textf("Client %d  ·  %d connected  ·  WASD / arrows%s", self.id, world.count,
+			.child(gpui::textf("Client %d  ·  %d connected  ·  %s  ·  WASD / arrows%s", self.id, world.count,
+				g_mode == Mode.SERVER ? "LMP off" : string::tformat("LMP %s", g_mode.name()),
 				g_show_paths ? path_summary(world, paths) : "")
 				.text_size(12).text_color(0xD4D4D8FF)))
 		.child(gpui::div().absolute().left(0).right(0).top(0).bottom(CONTROL_PANEL_INSET).on_mouse_down(&focus_world));
@@ -624,7 +625,12 @@ fn int main(String[] args)
 	{
 		if (args[i] == "--mode" && i + 1 < (int)args.len)
 		{
-			if (!game::parse_mode(args[++i], &g_mode)) io::eprintfn("Unknown mode %s; using server.", args[i]);
+			if (!game::parse_mode(args[++i], &g_mode)) io::eprintfn("Unknown mode %s; using %s.", args[i], g_mode.name());
+			continue;
+		}
+		if (args[i] == "--no-lmp")
+		{
+			g_mode = Mode.SERVER;
 			continue;
 		}
 		if (args[i] == "--spatial")

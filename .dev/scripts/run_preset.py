@@ -19,9 +19,10 @@ from typing import Dict, List, Optional, Tuple
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
-# LMP client modes (src/game/session.c3). server is plain server-only delivery: no previews.
+# LMP client modes (src/game/session.c3). LMP is on by default (adaptive); server is plain
+# server-only delivery with no previews, which is what no-lmp selects.
 LMP_MODES = ("server", "relay", "mesh", "random", "adaptive")
-DEFAULT_MODE = "server"
+DEFAULT_MODE = "adaptive"
 
 
 def client_arguments(mode: str, window_args: Optional[List[str]] = None) -> List[str]:
@@ -1312,7 +1313,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--build-preset", choices=("debug", "release"), default="debug")
     parser.add_argument("--mode", choices=LMP_MODES, default=DEFAULT_MODE,
-                        help="LMP mode of every client (default: server-only)")
+                        help="LMP mode of every client (default: adaptive; server turns LMP off)")
+    parser.add_argument("--no-lmp", action="store_true", help="Clients run server-only (same as --mode server)")
     parser.add_argument("--list", action="store_true", help="List available presets")
     parser.add_argument("--check", action="store_true", help="Validate a preset name without launching")
     parser.add_argument("--print-desktop", action="store_true", help="Print desktop and slot geometry without launching")
@@ -1341,7 +1343,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     install_signal_handlers()
     runner: Optional[PresetRunner] = None
     try:
-        runner = PresetRunner(args.root, preset, args.build_preset, args.mode)
+        runner = PresetRunner(args.root, preset, args.build_preset, "server" if args.no_lmp else args.mode)
         return runner.run()
     except StopRequested as stop:
         return 128 + stop.signum

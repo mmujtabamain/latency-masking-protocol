@@ -88,11 +88,12 @@ full-height first column.
 | `./run.sh --server-2x2` | left column | 4 clients in a 2 × 2 grid on the right |
 
 Add `release` after a preset name for an optimized build, and use
-`./run.sh --list` to print the available presets. Preset clients run
-server-only unless you name an LMP mode after the preset:
-`./run.sh --server-1x2 adaptive` (or `relay`, `mesh`, `random`; `release adaptive`
-works too). Without one, remote players move only when the server's snapshots
-do, so a large processing delay shows in full. The launcher fits the grid to
+`./run.sh --list` to print the available presets. LMP is on by default: preset
+clients run in `adaptive` mode. Name another mode after the preset
+(`./run.sh --server-1x2 relay`, `mesh` or `random`; `release relay` works too), or
+`no-lmp` to run them server-only, where remote players move only when the
+server's snapshots do and a large processing delay shows in full. A single client
+takes `--mode <mode>` or `--no-lmp` the same way. The launcher fits the grid to
 the usable area of the active desktop (excluding the macOS menu bar and Dock,
 the Windows taskbar, or the X11 work area) and stops the server when all client
 windows close or on Ctrl-C. Logs and a `state.json` placement report are

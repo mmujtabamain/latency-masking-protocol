@@ -102,14 +102,14 @@ usage() {
     printf '%s\n' "${BOLD}${BLUE}Usage:${RESET}"
     printf '  %srun.sh%s %s<server|client>%s %s[debug|release]%s %s[--] [args...]%s\n' \
         "${BOLD}" "${RESET}" "${BOLD}" "${RESET}" "${GRAY}" "${RESET}" "${GRAY}" "${RESET}"
-    printf '  %srun.sh%s %s--<preset>%s %s[debug|release] [server|relay|mesh|random|adaptive]%s\n' \
+    printf '  %srun.sh%s %s--<preset>%s %s[debug|release] [no-lmp|relay|mesh|random|adaptive]%s\n' \
         "${BOLD}" "${RESET}" "${GREEN}${BOLD}" "${RESET}" "${GRAY}" "${RESET}"
     printf '  %srun.sh%s %s--list%s\n' "${BOLD}" "${RESET}" "${GREEN}${BOLD}" "${RESET}"
     printf '\n%s\n' "${BOLD}${BLUE}Presets:${RESET}"
     print_presets
     printf '\n%s\n' "${GRAY}Presets open a local server and several automatically connected clients${RESET}"
     printf '%s\n' "${GRAY}in a tiled desktop layout. Add 'release' for an optimized build, and an LMP${RESET}"
-    printf '%s\n' "${GRAY}mode for the clients (default server: no previews), e.g. run.sh --server-1x2 adaptive.${RESET}"
+    printf '%s\n' "${GRAY}mode for the clients (default adaptive; no-lmp runs them server-only), e.g. run.sh --server-1x2 no-lmp.${RESET}"
 }
 
 if [[ $# -lt 1 ]]; then
@@ -140,7 +140,7 @@ case "$1" in
         preset_name=${1#--}
         shift
         requested_preset=debug
-        lmp_mode=server
+        lmp_mode=adaptive
         while [[ $# -gt 0 ]]; do
             case "$1" in
                 debug|release)
@@ -149,6 +149,10 @@ case "$1" in
                     ;;
                 server|relay|mesh|random|adaptive)
                     lmp_mode=$1
+                    shift
+                    ;;
+                no-lmp|--no-lmp)
+                    lmp_mode=server
                     shift
                     ;;
                 *)

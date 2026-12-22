@@ -51,7 +51,9 @@ bot, the GUI client and the server.
 
 ## Modes
 
-Choose with `client --mode …` or `bot --mode …`; all modes use the same server.
+Choose with `client --mode …` or `bot --mode …`; all modes use the same server. The GUI client
+and the run presets default to `adaptive` (LMP on); `client --no-lmp` and `run.sh --<preset> no-lmp`
+turn it off. The bot keeps `server` as its default so trials always name their mode.
 
 | Mode | Remote movement is shown from |
 | --- | --- |

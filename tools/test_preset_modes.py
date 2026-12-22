@@ -17,8 +17,8 @@ def test_client_arguments_carry_the_mode_and_window():
     assert args[5:] == ["--window", "1", "2", "3", "4"]
 
 
-def test_default_mode_is_server_only_and_unknown_modes_are_refused():
-    assert presets.DEFAULT_MODE == "server"
+def test_lmp_is_on_by_default_and_unknown_modes_are_refused():
+    assert presets.DEFAULT_MODE == "adaptive"
     assert set(presets.LMP_MODES) == {"server", "relay", "mesh", "random", "adaptive"}
     try:
         presets.client_arguments("teleport")
@@ -35,6 +35,15 @@ def test_command_line_accepts_a_mode():
     bad = subprocess.run([sys.executable, str(ROOT / ".dev/scripts/run_preset.py"), "server-1x2", "--mode", "teleport",
                           "--check"], capture_output=True, text=True)
     assert bad.returncode != 0 and "invalid choice" in bad.stderr
+    off = subprocess.run([sys.executable, str(ROOT / ".dev/scripts/run_preset.py"), "server-1x2", "--no-lmp", "--check"],
+                         capture_output=True, text=True)
+    assert off.returncode == 0, off.stderr
+
+
+def test_run_sh_defaults_to_adaptive_and_maps_no_lmp_to_server():
+    script = (ROOT / ".dev/scripts/run.sh").read_text()
+    assert "lmp_mode=adaptive" in script
+    assert "no-lmp|--no-lmp)" in script and "lmp_mode=server" in script
 
 
 if __name__ == "__main__":

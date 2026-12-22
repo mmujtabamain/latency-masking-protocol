@@ -14,7 +14,8 @@ import std::time::clock;
 Thread g_network;
 bool g_network_running;
 
-Mode g_mode = Mode.SERVER;
+// LMP is on by default (adaptive direct routes); --no-lmp or --mode server turns it off.
+Mode g_mode = Mode.ADAPTIVE;
 bool g_spatial;   // --spatial: the server assigns interest cells; skip the global subscription
 RemoteView g_remote;
 Position[shared::MAX_CLIENTS] g_display;
