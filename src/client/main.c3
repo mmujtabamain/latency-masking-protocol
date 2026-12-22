@@ -357,10 +357,10 @@ fn gpui::Element render_diagnostics_toggle()
 }
 
 // Compact, optional: routes, RTTs, matched lead, pending previews, corrections and expiries.
-fn gpui::Element render_diagnostics(game::SessionStats* stats)
+fn gpui::Element render_diagnostics(game::SessionStats* stats, float width)
 {
 	String text = stats.describe(tmem);
-	gpui::Element panel = gpui::div().absolute().right(12).top(10).padding_x(10).padding_y(6).rounded(6)
+	gpui::Element panel = gpui::div().absolute().right(12).top(width < 780 ? 44 : 10).max_width(width - 24).padding_x(10).padding_y(6).rounded(6)
 		.bg(0x18181BE6).flex().flex_col().gap(2);
 	foreach (line : text.tsplit("\n")) panel = panel.child(gpui::text(line).text_size(11).text_color(0xD4D4D8FF));
 	return panel;
@@ -387,8 +387,11 @@ fn gpui::Element render_form(UiState state, String error)
 	button = button.padding(12).rounded(8).bg(0x3B82F6FF).text_color(0xFFFFFFFF)
 		.hover_bg(0x2563EBFF).active_bg(0x1D4ED8FF);
 
-	return gpui::div().size_full().flex().items_center().justify_center().bg(0x0B0B0FFF)
-		.child(gpui::div().width(380).flex().flex_col().gap(10).padding(24).rounded(14).bg(0x18181BFF).border(1)
+	float width = VIEW_WIDTH;
+	float height = VIEW_HEIGHT;
+	gpui::viewport_size(&width, &height);
+	gpui::Element form = gpui::div().width_full().min_height(height).flex().items_center().justify_center().padding(8)
+		.child(gpui::div().width_full().max_width(380).flex().flex_col().gap(10).padding(width < 396 ? 12 : 24).rounded(14).bg(0x18181BFF).border(1)
 			.border_color(0x3F3F46FF)
 			.child(gpui::text("Connect to server").text_size(24).text_color(0xFFFFFFFF))
 			.child(gpui::text("Host").text_size(13).text_color(0xD4D4D8FF))
@@ -400,6 +403,7 @@ fn gpui::Element render_form(UiState state, String error)
 			.child(render_server_positions_toggle())
 			.child(button)
 			.child(status));
+	return gpui::scroll("connect-form").size_full().scroll_y().bg(0x0B0B0FFF).child(form);
 }
 
 const float MARKER_ARROW = 12;
@@ -562,7 +566,7 @@ fn gpui::Element render_world(WorldState* world, Position camera, Position[] pos
 		.child(gpui::div().absolute().left(12).top(10).padding_x(8).padding_y(4).rounded(5).bg(shared::FIELD_BACKGROUND)
 			.child(gpui::textf("Player %d  ·  %d players  ·  %s%s", self.id, world.count,
 				g_mode == Mode.SERVER ? "LMP off" : string::tformat("LMP %s", g_mode.name()),
-				g_show_debug && g_show_paths ? path_summary(world, paths) : "")
+				g_show_debug && g_show_paths && width >= 480 ? string::tformat("  ·  %s", path_summary(world, paths)) : "")
 				.text_size(12).text_color(0xD4D4D8FF)))
 		.child(gpui::div().absolute().left(0).right(0).top(0).bottom(control_inset()).on_mouse_down(&focus_world));
 }
@@ -604,7 +608,7 @@ fn String path_summary(WorldState* world, UpdatePath[] paths)
 	BoxState* self = game::local_box(world);
 	int[3] counts;
 	for (int i = 0; i < world.count; i++) if (!self || world.boxes[i].id != self.id) counts[paths[i].ordinal]++;
-	return string::tformat("  ·  %d direct, %d relay, %d server", counts[UpdatePath.DIRECT.ordinal],
+	return string::tformat("%d direct, %d relay, %d server", counts[UpdatePath.DIRECT.ordinal],
 		counts[UpdatePath.RELAY.ordinal], counts[UpdatePath.SERVER.ordinal]);
 }
 
@@ -641,23 +645,30 @@ fn gpui::Element render()
 
 	if (state == UiState.CONNECTED)
 	{
-		gpui::Element controls = gpui::div().absolute().left(12).bottom(8).flex().flex_col().gap(6);
+		float width = VIEW_WIDTH;
+		float height = VIEW_HEIGHT;
+		gpui::viewport_size(&width, &height);
+		gpui::Element controls = gpui::div().absolute().left(12).bottom(8).max_width(width - 24).flex().flex_col().gap(6);
 		if (g_show_debug)
 		{
-			controls = controls.child(gpui::div().padding_x(10).padding_y(8).rounded(6).bg(0x18181BF0).flex().flex_col().gap(6)
+			gpui::Element debug = gpui::div().padding_x(10).padding_y(8).rounded(6).bg(0x18181BF0).flex().flex_col().gap(6)
 				.child(render_sending_delay())
 				.child(render_server_positions_toggle())
 				.child(render_paths_toggle())
-				.child(render_diagnostics_toggle()));
+				.child(render_diagnostics_toggle());
+			if (width < 480 && g_show_paths)
+			{
+				debug = debug.child(gpui::text(path_summary(&world, paths[:world.count])).text_size(11).text_color(0xD4D4D8FF));
+			}
+			controls = controls.child(debug);
 		}
 		controls = controls.child(gpui::div().flex().gap(6)
 			.child(bar_button(g_random_motion ? "● Random motion" : "Random motion", g_random_motion, &toggle_random_motion))
 			.child(bar_button(g_show_debug ? "Debug ▾" : "Debug ▸", g_show_debug, &toggle_debug)));
 		gpui::Element view = gpui::div().size_full().relative().overflow_hidden()
-			.child(render_world(&world, camera, positions[:world.count], paths[:world.count]))
-			.child(controls);
-		if (g_show_diagnostics) view = view.child(render_diagnostics(&stats));
-		return view;
+			.child(render_world(&world, camera, positions[:world.count], paths[:world.count]));
+		if (g_show_diagnostics) view = view.child(render_diagnostics(&stats, width));
+		return view.child(controls);
 	}
 	return render_form(state, (String)error_buffer[:error_length]);
 }

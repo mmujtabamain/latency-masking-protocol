@@ -436,7 +436,7 @@ fn gpui::Element render_legend(netview::Snapshot* net)
 	gpui::Element legend = gpui::div().flex().flex_wrap(1).gap_x(12).gap_y(2).items_center();
 	if (g_view == View.WORLD)
 	{
-		return legend.child(swatch(PEER_LINK, "direct preview route: chevrons point at the recipient"))
+		return legend.child(swatch(PEER_LINK, "Preview route · chevrons point to recipient"))
 			.child(label("click a player", FAINT, 11));
 	}
 	if (g_topology == Topology.CONNECTIONS)
@@ -446,7 +446,7 @@ fn gpui::Element render_legend(netview::Snapshot* net)
 			.child(swatch(PENDING_LINK, "introduced"));
 	}
 	return legend.child(swatch(ACCENT, "group"))
-		.child(label("routes coloured by group · a selected player's subscriptions are outlined", FAINT, 11));
+		.child(label("Outlined groups show subscriptions", FAINT, 11));
 }
 
 // ---- Side panel -------------------------------------------------------------------------------
@@ -577,7 +577,7 @@ fn gpui::Element render_header(WorldState* state, netview::Snapshot* net, netvie
 	if (spatial) chips = chips.child(chip("spatial", ACCENT));
 	gpui::Element title = gpui::div().flex().items_center().gap(10).min_width(0)
 		.child(label("LMP Server", INK, 15).text_weight(700).flex_none());
-	if (layout.one_row_header) title = title.child(label(string::tformat(":%d", g_port), FAINT, 12).flex_none());
+	if (layout.one_row_header || layout.compact) title = title.child(label(string::tformat(":%d", g_port), FAINT, 12).flex_none());
 	gpui::Element tabs = gpui::div().flex().gap(6).flex_none()
 		.child(tab("World", g_view == View.WORLD, &show_world))
 		.child(tab("Network", g_view == View.NETWORK, &show_network))
@@ -586,6 +586,10 @@ fn gpui::Element render_header(WorldState* state, netview::Snapshot* net, netvie
 	if (layout.one_row_header)
 	{
 		return header.flex().items_center().gap(12).child(title).child(chips).child(gpui::div().flex_1()).child(tabs);
+	}
+	if (layout.compact)
+	{
+		return header.flex().flex_col().justify_center().gap(6).child(title).child(chips).child(tabs);
 	}
 	return header.flex().flex_col().justify_center().gap(8)
 		.child(gpui::div().flex().items_center().justify_between().gap(8).child(title).child(tabs))
@@ -643,17 +647,18 @@ fn gpui::Element render()
 	}
 	main = main.child(canvas).child(gpui::div().width(size).child(render_legend(net)));
 
-	// Built only where it is attached: GPUI rejects a frame holding an element outside the tree.
 	gpui::Element body;
-	if (!g_show_panel)
+	// Only build attached elements. GPUI rejects unreachable nodes with status -13.
+	if (!g_show_panel && !layout.narrow)
 	{
 		body = gpui::div().width_full().flex_1().flex().overflow_hidden().child(main.flex_1());
 	}
 	else if (layout.narrow)
 	{
 		// One column: canvas, then the panel, scrolling together.
-		body = gpui::scroll("server-body").width_full().flex_1().scroll_y()
-			.child(gpui::div().width_full().flex().flex_col().child(main).child(render_panel(net)));
+		gpui::Element column = gpui::div().width_full().flex().flex_col().child(main.flex_none());
+		if (g_show_panel) column = column.child(render_panel(net).flex_none());
+		body = gpui::scroll("server-body").width_full().flex_1().scroll_y().child(column);
 	}
 	else
 	{
