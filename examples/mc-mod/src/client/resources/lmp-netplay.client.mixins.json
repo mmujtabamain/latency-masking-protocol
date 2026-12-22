@@ -2,7 +2,10 @@
   "required": true,
   "package": "com.mmujtabamain.lmpnetplay.client.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": [],
+  "client": [
+    "ClientPacketListenerMixin",
+    "LivingEntitySwingMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   },

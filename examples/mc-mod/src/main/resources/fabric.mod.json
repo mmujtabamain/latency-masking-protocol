@@ -8,14 +8,17 @@
     "mmujtabamain"
   ],
   "contact": {
-    "homepage": "https://github.com/__GITHUB_OWNER__/__GITHUB_REPO__",
-    "sources": "https://github.com/__GITHUB_OWNER__/__GITHUB_REPO__",
-    "issues": "https://github.com/__GITHUB_OWNER__/__GITHUB_REPO__/issues"
+    "homepage": "https://github.com/mmujtabamain/latency-masking-protocol",
+    "sources": "https://github.com/mmujtabamain/latency-masking-protocol",
+    "issues": "https://github.com/mmujtabamain/latency-masking-protocol/issues"
   },
   "license": "CC0-1.0",
   "icon": "assets/lmp-netplay/icon.png",
-  "environment": "client",
+  "environment": "*",
   "entrypoints": {
+    "main": [
+      "com.mmujtabamain.lmpnetplay.LmpNetplay"
+    ],
     "client": [
       "com.mmujtabamain.lmpnetplay.client.LmpNetplayClient"
     ],

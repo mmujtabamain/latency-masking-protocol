@@ -1,5 +1,9 @@
 {
   "text.autoconfig.lmp-netplay.title": "LMP Netplay",
-  "text.autoconfig.lmp-netplay.option.exampleToggle": "Example Toggle",
-  "text.autoconfig.lmp-netplay.option.exampleToggle.@Tooltip": "An example Cloth Config option. Replace with your own."
+  "text.autoconfig.lmp-netplay.option.enabled": "LMP enabled",
+  "text.autoconfig.lmp-netplay.option.enabled.@Tooltip": "Show nearby players' actions early over direct links. Applies on the next join.",
+  "text.autoconfig.lmp-netplay.option.showOverlay": "Show overlay",
+  "text.autoconfig.lmp-netplay.option.showOverlay.@Tooltip": "Top-left list of nearby players and whether their actions arrive direct or through the server.",
+  "text.autoconfig.lmp-netplay.option.peerPort": "Peer port",
+  "text.autoconfig.lmp-netplay.option.peerPort.@Tooltip": "Port other players connect to; 0 picks a free one. Applies on the next join."
 }

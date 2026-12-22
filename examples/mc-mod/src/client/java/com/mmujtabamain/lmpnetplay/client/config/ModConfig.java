@@ -9,10 +9,17 @@ import me.shedaniel.autoconfig.annotation.ConfigEntry.Gui.Tooltip;
 @Config(name = LmpNetplay.MOD_ID)
 public final class ModConfig implements ConfigData
 {
-    // Example option. Add your own fields; the Cloth Config screen is generated from them.
-    // Remember to add matching "text.autoconfig.lmp-netplay.option.<field>" keys to the lang file.
+    /** Take part in LMP: show nearby players' actions early over direct links. Applies on the next join. */
     @Tooltip
-    public boolean exampleToggle = true;
+    public boolean enabled = true;
+
+    /** Show the overlay with each nearby player's path (direct or server). */
+    @Tooltip
+    public boolean showOverlay = true;
+
+    /** Port for direct links from other players; 0 picks a free one. Applies on the next join. */
+    @Tooltip
+    public int peerPort = 0;
 
     public static ModConfig get() { return AutoConfig.getConfigHolder(ModConfig.class).getConfig(); }
 }
