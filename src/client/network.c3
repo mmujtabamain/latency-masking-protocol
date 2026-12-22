@@ -84,7 +84,10 @@ fn int network_thread(void* argument)
 		while (now >= next)
 		{
 			int delay = mem::@atomic_load(g_sending_delay_ms);
-			if (!g_prediction.push(input_direction(g_held), next + time::ms(delay)))
+			// Held keys always steer; otherwise Random motion walks the player around.
+			MoveInput input = input_direction(g_held);
+			if (g_random_motion && !input.dx && !input.dy) input = g_wander.wander(g_wander_tick++, g_prediction.position);
+			if (!g_prediction.push(input, next + time::ms(delay)))
 			{
 				g_state_mutex.unlock();
 				set_error("Input history exhausted. Reconnect to synchronize.", attempt);

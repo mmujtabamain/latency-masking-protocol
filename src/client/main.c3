@@ -28,7 +28,8 @@ const int VIEW_WIDTH    = 900;
 const int VIEW_HEIGHT   = 600;
 const int MARKER_WIDTH  = 64;
 const int MARKER_HEIGHT = 24;
-const int CONTROL_PANEL_INSET = 144;
+const int CONTROL_BAR_INSET = 48;     // the bottom bar (Random motion, Debug)
+const int CONTROL_PANEL_INSET = 210;  // with the debug panel open
 
 struct MarkerPosition
 {
@@ -60,6 +61,10 @@ bool g_focus_pending;
 bool g_show_server_positions;
 bool g_show_diagnostics;
 bool g_show_paths = true;
+bool g_show_debug;              // the debug panel above the bottom bar is folded by default
+bool g_random_motion;           // --random-motion or the Random motion button: the client moves itself
+game::Script g_wander;
+long g_wander_tick;
 UiState g_last_ui_state;
 int g_sending_delay_ms;
 DelayField g_sending_delay = { .draft[0] = '0', .length = 1 };
@@ -419,7 +424,7 @@ fn bool marker_overlaps(MarkerPosition point, MarkerPosition[] placed)
 fn MarkerPosition marker_position(float dx, float dy, float half_width, float half_height, MarkerPosition[] placed)
 {
 	float edge_x = math::max(0.0f, half_width - MARKER_WIDTH / 2 - 10);
-	float edge_y = math::max(0.0f, half_height - MARKER_HEIGHT / 2 - CONTROL_PANEL_INSET);
+	float edge_y = math::max(0.0f, half_height - MARKER_HEIGHT / 2 - control_inset());
 	if (edge_x == 0 || edge_y == 0) return { };
 
 	float horizontal = math::abs(dx) / edge_x;
@@ -486,13 +491,12 @@ fn gpui::Element path_swatch(uint color, String text)
 		.child(gpui::text(text).text_size(11).text_color(0xA1A1AAFF));
 }
 
-// The path badge under a remote player: which route its displayed motion comes from now.
+// The path of a remote player as a small dot on its square's corner (legend in the debug panel).
 fn gpui::Element path_badge(UpdatePath path, float x, float y)
 {
-	uint color = path_color(path);
-	return gpui::div().absolute().left(x - 30).top(y + shared::BOX_SIZE / 2 + 3).width(60).flex().justify_center()
-		.child(gpui::div().padding_x(6).height(16).rounded(8).bg(0x18181BE6).border(1).border_color(color).flex().items_center()
-			.child(gpui::text(path.label()).text_size(10).text_color(color)));
+	float half = shared::BOX_SIZE / 2;
+	return gpui::div().absolute().left(x + half - 7).top(y - half - 3).size(10, 10).rounded(5)
+		.bg(path_color(path)).border(1.5f).border_color(0x111113FF);
 }
 
 fn gpui::Element render_world(WorldState* world, Position camera, Position[] positions, UpdatePath[] paths)
@@ -550,11 +554,43 @@ fn gpui::Element render_world(WorldState* world, Position camera, Position[] pos
 
 	return view.child(shared::player_square(self, center_x, center_y, shared::BOX_SIZE, true))
 		.child(gpui::div().absolute().left(12).top(10).padding_x(8).padding_y(4).rounded(5).bg(shared::FIELD_BACKGROUND)
-			.child(gpui::textf("Client %d  ·  %d connected  ·  %s  ·  WASD / arrows%s", self.id, world.count,
+			.child(gpui::textf("Player %d  ·  %d players  ·  %s%s", self.id, world.count,
 				g_mode == Mode.SERVER ? "LMP off" : string::tformat("LMP %s", g_mode.name()),
-				g_show_paths ? path_summary(world, paths) : "")
+				g_show_debug && g_show_paths ? path_summary(world, paths) : "")
 				.text_size(12).text_color(0xD4D4D8FF)))
-		.child(gpui::div().absolute().left(0).right(0).top(0).bottom(CONTROL_PANEL_INSET).on_mouse_down(&focus_world));
+		.child(gpui::div().absolute().left(0).right(0).top(0).bottom(control_inset()).on_mouse_down(&focus_world));
+}
+
+fn float control_inset() => g_show_debug ? CONTROL_PANEL_INSET : CONTROL_BAR_INSET;
+
+fn gpui::Element bar_button(String text, bool on, ClickCallback on_click)
+{
+	return gpui::button(text).flex_none().padding_x(10).height(28).rounded(6).text_size(12)
+		.bg(on ? 0x2563EBFF : 0x18181BF0).text_color(on ? 0xFFFFFFFF : 0xD4D4D8FF)
+		.hover_bg(on ? 0x3B82F6FF : 0x27272AFF).on_click(on_click);
+}
+
+fn void toggle_debug()
+{
+	g_show_debug = !g_show_debug;
+	if (g_last_ui_state == UiState.CONNECTED) focus_world();
+	(void)gpui::notify();
+}
+
+// Random motion: the client walks itself around (keys still steer while held).
+fn void set_random_motion(bool on)
+{
+	g_state_mutex.lock()!!;
+	if (on && !g_random_motion) g_wander.init(ScriptKind.CONTINUOUS, (ulong)clock::now());
+	g_random_motion = on;
+	g_state_mutex.unlock();
+}
+
+fn void toggle_random_motion()
+{
+	set_random_motion(!g_random_motion);
+	if (g_last_ui_state == UiState.CONNECTED) focus_world();
+	(void)gpui::notify();
 }
 
 fn String path_summary(WorldState* world, UpdatePath[] paths)
@@ -599,14 +635,21 @@ fn gpui::Element render()
 
 	if (state == UiState.CONNECTED)
 	{
-		gpui::Element view = gpui::div().size_full().relative().overflow_hidden()
-			.child(render_world(&world, camera, positions[:world.count], paths[:world.count]))
-			.child(gpui::div().absolute().left(12).bottom(8).padding_x(10).padding_y(6).rounded(6)
-				.bg(0x18181BFF).flex().flex_col().gap(6)
+		gpui::Element controls = gpui::div().absolute().left(12).bottom(8).flex().flex_col().gap(6);
+		if (g_show_debug)
+		{
+			controls = controls.child(gpui::div().padding_x(10).padding_y(8).rounded(6).bg(0x18181BF0).flex().flex_col().gap(6)
 				.child(render_sending_delay())
 				.child(render_server_positions_toggle())
 				.child(render_paths_toggle())
 				.child(render_diagnostics_toggle()));
+		}
+		controls = controls.child(gpui::div().flex().gap(6)
+			.child(bar_button(g_random_motion ? "● Random motion" : "Random motion", g_random_motion, &toggle_random_motion))
+			.child(bar_button(g_show_debug ? "Debug ▾" : "Debug ▸", g_show_debug, &toggle_debug)));
+		gpui::Element view = gpui::div().size_full().relative().overflow_hidden()
+			.child(render_world(&world, camera, positions[:world.count], paths[:world.count]))
+			.child(controls);
 		if (g_show_diagnostics) view = view.child(render_diagnostics(&stats));
 		return view;
 	}
@@ -624,6 +667,7 @@ fn int main(String[] args)
 	String host       = shared::DEFAULT_HOST;
 	String port       = string::tformat("%d", shared::DEFAULT_PORT);
 	bool auto_connect = false;
+	bool random_motion = false;
 	shared::WindowGeometry geometry;
 	int positional    = 0;
 	for (int i = 1; i < (int)args.len; i++)
@@ -631,6 +675,11 @@ fn int main(String[] args)
 		if (args[i] == "--mode" && i + 1 < (int)args.len)
 		{
 			if (!game::parse_mode(args[++i], &g_mode)) io::eprintfn("Unknown mode %s; using %s.", args[i], g_mode.name());
+			continue;
+		}
+		if (args[i] == "--random-motion")
+		{
+			random_motion = true;
 			continue;
 		}
 		if (args[i] == "--no-lmp")
@@ -670,6 +719,7 @@ fn int main(String[] args)
 	}
 	copy_buffer(g_host[..], &g_host_length, host);
 	copy_buffer(g_port[..], &g_port_length, port);
+	if (random_motion) set_random_motion(true);
 	if (auto_connect) connect_clicked();
 
 	(void)gpui::run(

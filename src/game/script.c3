@@ -101,3 +101,25 @@ fn MoveInput Script.sample(Script* self, long tick, bool* onset)
 			return self.direction;
 	}
 }
+
+const float WANDER_MARGIN = 90;
+
+// Random motion for a player that can see its own position (the GUI client's "Random motion"):
+// a new random direction every 1/3 to 1 s, turned away from any wall it is close to and heading
+// into, so the player roams the whole world instead of pinning itself in a corner.
+fn MoveInput Script.wander(Script* self, long tick, Position at)
+{
+	if (tick >= self.segment_end || !self.moving)
+	{
+		self.direction = DIRECTIONS[self.rng.range(0, 7)];
+		self.segment_end = tick + self.rng.range(20, 60);
+		self.moving = true;
+	}
+	MoveInput d = self.direction;
+	if (at.x < WANDER_MARGIN && d.dx < 0) d.dx = 1;
+	if (at.x > shared::WORLD_WIDTH - WANDER_MARGIN && d.dx > 0) d.dx = -1;
+	if (at.y < WANDER_MARGIN && d.dy < 0) d.dy = 1;
+	if (at.y > shared::WORLD_HEIGHT - WANDER_MARGIN && d.dy > 0) d.dy = -1;
+	self.direction = d;
+	return d;
+}

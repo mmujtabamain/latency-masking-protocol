@@ -27,8 +27,9 @@ enum Topology : char
 }
 
 const int HEADER_HEIGHT = 52;
-const int PANEL_WIDTH = 320;
-const int TRAIL = 28;
+const int PANEL_WIDTH = 280;
+const int TRAIL = 16;
+const long PULSE_PERIOD_US = 1_400_000;   // one pulse crossing per link
 
 const uint INK = 0xF4F4F5FF;
 const uint MUTED = 0xA1A1AAFF;
@@ -56,6 +57,9 @@ int g_selected;                 // player id, 0 for none
 bool g_show_grants = true;
 bool g_show_trails = true;
 bool g_show_cells = true;
+bool g_show_panel = true;        // the side panel (details, controls, feed)
+bool g_show_controls;           // the controls section is folded by default
+float g_phase;                  // pulse phase of this frame, 0..1
 Trail[shared::MAX_CLIENTS] g_trails;
 netview::Snapshot g_view_net;   // the GUI thread's copy of g_net
 DelayField g_live_delay = { .draft[0] = '0', .length = 1 };
@@ -73,6 +77,8 @@ fn void toggle_trails() { g_show_trails = !g_show_trails; (void)gpui::notify(); 
 fn void toggle_cells() { g_show_cells = !g_show_cells; (void)gpui::notify(); }
 fn void clear_selection() { g_selected = 0; (void)gpui::notify(); }
 fn void clear_feed() { mem::@atomic_store(g_clear_feed, true); }
+fn void toggle_panel() { g_show_panel = !g_show_panel; (void)gpui::notify(); }
+fn void toggle_controls() { g_show_controls = !g_show_controls; (void)gpui::notify(); }
 
 fn void toggle_relay()
 {
@@ -178,27 +184,37 @@ fn gpui::Element add_dots(gpui::Element parent, netview::Point a, netview::Point
 	return parent;
 }
 
-fn gpui::Element add_arrow(gpui::Element parent, netview::Point a, netview::Point b, uint color, float trim,
-	float offset = 0, float dot = 3)
+// A directed link: a faint track plus bright pulses travelling from a to b (the direction).
+fn gpui::Element add_flow(gpui::Element parent, netview::Point a, netview::Point b, uint color, float trim,
+	float offset = 0, bool bright = true)
 {
 	if (offset != 0) netview::offset_pair(&a, &b, offset);
-	parent = add_dots(parent, a, b, 6, dot, color, trim, trim + 4);
-	netview::Point[5] head;
-	int n = netview::arrow_head(a, b, trim, 9, head[..]);
-	for (int i = 0; i < n; i++)
+	uint track = (color & 0xFFFFFF00) | (bright ? 0x70 : 0x22);
+	parent = add_dots(parent, a, b, 5, 1.5f, track, trim, trim);
+	if (!bright) return parent;
+	// Each pulse is a small comet: a bright head with a fading tail behind it, so the direction
+	// reads even in a still frame.
+	const float[3] SIZE = { 6, 4, 2.5f };
+	const uint[3] ALPHA = { 0xFF, 0xAA, 0x66 };
+	for (int part = 2; part >= 0; part--)
 	{
-		float size = i == 0 ? dot + 2 : dot + 1;
-		parent = parent.child(gpui::div().absolute().left(head[i].x - size / 2).top(head[i].y - size / 2)
-			.size(size, size).rounded(size / 2).bg(color));
+		netview::Point[3] beads;
+		int n = netview::pulses(a, b, trim, trim + 3, g_phase - 0.03f * part, 3, beads[..]);
+		float size = SIZE[part];
+		for (int i = 0; i < n; i++)
+		{
+			parent = parent.child(gpui::div().absolute().left(beads[i].x - size / 2).top(beads[i].y - size / 2)
+				.size(size, size).rounded(size / 2).bg((color & 0xFFFFFF00) | ALPHA[part]));
+		}
 	}
 	return parent;
 }
 
-fn gpui::Element node_disc(netview::Node* n, netview::Point at, float radius, bool selected, String caption)
+fn gpui::Element node_disc(netview::Node* n, netview::Point at, float radius, bool selected)
 {
 	gpui::Element disc = gpui::div().absolute().left(at.x - radius).top(at.y - radius).size(radius * 2, radius * 2)
 		.rounded(radius).bg(n.color).center()
-		.child(gpui::textf("P%d", n.player).text_size(11).text_color(0x111113FF).text_weight(600))
+		.child(gpui::textf("%d", n.player).text_size(11).text_color(0x111113FF).text_weight(600))
 		.on_click_payload(&select_player, (ulong)n.player);
 	if (selected)
 	{
@@ -206,12 +222,10 @@ fn gpui::Element node_disc(netview::Node* n, netview::Point at, float radius, bo
 	}
 	else if (!(n.mode & lmp::MODE_PEERS))
 	{
-		disc = disc.border(2).border_color(0x52525BFF);
+		// Not taking part in peer discovery (server-only or relay): a grey ring sets it apart.
+		disc = disc.border(2).border_color(0x71717AFF);
 	}
-	return gpui::div().absolute().left(0).top(0).size_full()
-		.child(disc)
-		.child(gpui::div().absolute().left(at.x - 60).top(at.y + radius + 2).width(120).flex().justify_center()
-			.child(label(caption, MUTED, 10)));
+	return disc;
 }
 
 // ---- World view -------------------------------------------------------------------------------
@@ -263,16 +277,12 @@ fn gpui::Element render_world_view(WorldState* state, netview::Snapshot* net, fl
 		{
 			float x = (float)(cell % shared::CELLS_PER_SIDE) * tile;
 			float y = (float)(cell / shared::CELLS_PER_SIDE) * tile;
-			int publishers;
-			for (int i = 0; i < net.node_count; i++) if (net.nodes[i].cell == cell) publishers++;
 			bool interest;
 			for (int k = 0; k < around_count; k++) if (around[k] == cell) interest = true;
-			uint fill = selected && selected.cell == cell ? 0x60A5FA40 : interest ? 0x60A5FA1C : publishers ? 0xFFFFFF08 : 0;
+			uint fill = selected && selected.cell == cell ? 0x60A5FA38 : interest ? 0x60A5FA18 : 0;
 			gpui::Element tile_box = gpui::div().absolute().left(x).top(y).size(tile, tile)
-				.border(1).border_color(0x3F3F4699);
+				.border(1).border_color(0x3F3F4680);
 			if (fill) tile_box = tile_box.bg(fill);
-			tile_box = tile_box.child(gpui::div().absolute().left(5).top(4)
-				.child(label(string::tformat("cell %d", cell), 0x52525BFF, 10)));
 			map = map.child(tile_box);
 		}
 	}
@@ -285,8 +295,8 @@ fn gpui::Element render_world_view(WorldState* state, netview::Snapshot* net, fl
 			for (int k = 0; k < t.count; k++)
 			{
 				netview::Point p = t.points[(t.head - 1 - k + TRAIL * 2) % TRAIL];
-				float alpha = 160.0f * (1.0f - (float)k / TRAIL);
-				map = map.child(gpui::div().absolute().left(p.x * scale - 2).top(p.y * scale - 2).size(4, 4).rounded(2)
+				float alpha = 110.0f * (1.0f - (float)k / TRAIL);
+				map = map.child(gpui::div().absolute().left(p.x * scale - 1.5f).top(p.y * scale - 1.5f).size(3, 3).rounded(2)
 					.bg(color | (uint)alpha));
 			}
 		}
@@ -299,10 +309,8 @@ fn gpui::Element render_world_view(WorldState* state, netview::Snapshot* net, fl
 			netview::Node* from = &net.nodes[g.from];
 			netview::Node* to = &net.nodes[g.to];
 			bool focus = !g_selected || from.player == g_selected || to.player == g_selected;
-			uint color = netview::group_color(g.group);
-			if (!focus) color = (color & 0xFFFFFF00) | 0x40;
-			map = add_arrow(map, { from.x * scale, from.y * scale }, { to.x * scale, to.y * scale }, color,
-				shared::BOX_SIZE * scale * 0.75f, 4);
+			map = add_flow(map, { from.x * scale, from.y * scale }, { to.x * scale, to.y * scale }, netview::group_color(g.group),
+				shared::BOX_SIZE * scale * 0.75f, 3, focus);
 		}
 	}
 	foreach (&box : state.boxes[:state.count])
@@ -326,14 +334,8 @@ fn gpui::Element render_connections(netview::Snapshot* net, float size)
 	netview::Point[netview::MAX_NODES] at;
 	for (int i = 0; i < net.node_count; i++) at[i] = netview::ring(net.node_count, i, centre.x, centre.y, ring_radius);
 
-	// The server star: every client's upstream connection, labelled with the RTT it reports.
-	for (int i = 0; i < net.node_count; i++)
-	{
-		canvas = add_dots(canvas, centre, at[i], 9, 2, STAR_LINK, 34, radius + 3);
-		netview::Point mid = { centre.x + (at[i].x - centre.x) * 0.62f, centre.y + (at[i].y - centre.y) * 0.62f };
-		canvas = canvas.child(gpui::div().absolute().left(mid.x - 26).top(mid.y - 7).width(52).flex().justify_center()
-			.child(label(net.nodes[i].rtt_us > 0 ? string::tformat("%d ms", (int)(net.nodes[i].rtt_us / 1000)) : "", FAINT, 9)));
-	}
+	// The server star: every client's upstream connection (its RTT is in the player panel).
+	for (int i = 0; i < net.node_count; i++) canvas = add_dots(canvas, centre, at[i], 10, 1.5f, STAR_LINK, 24, radius + 3);
 	// Direct peer links: one physical connection; an arrow per direction that holds a grant.
 	for (int i = 0; i < net.link_count; i++)
 	{
@@ -341,23 +343,16 @@ fn gpui::Element render_connections(netview::Snapshot* net, float size)
 		bool focus = !g_selected || net.nodes[l.a].player == g_selected || net.nodes[l.b].player == g_selected;
 		if (l.pending)
 		{
-			canvas = add_dots(canvas, at[l.a], at[l.b], 12, 3, focus ? PENDING_LINK : 0xFBBF2440, radius + 4, radius + 4);
+			canvas = add_dots(canvas, at[l.a], at[l.b], 12, 2.5f, focus ? PENDING_LINK : 0xFBBF2440, radius + 4, radius + 4);
 			continue;
 		}
-		uint color = focus ? PEER_LINK : 0x34D39940;
-		if (l.a_to_b) canvas = add_arrow(canvas, at[l.a], at[l.b], color, radius + 3, l.b_to_a ? 4 : 0);
-		if (l.b_to_a) canvas = add_arrow(canvas, at[l.b], at[l.a], color, radius + 3, l.a_to_b ? 4 : 0);
+		if (l.a_to_b) canvas = add_flow(canvas, at[l.a], at[l.b], PEER_LINK, radius + 3, l.b_to_a ? 3 : 0, focus);
+		if (l.b_to_a) canvas = add_flow(canvas, at[l.b], at[l.a], PEER_LINK, radius + 3, l.a_to_b ? 3 : 0, focus);
 	}
-	canvas = canvas.child(gpui::div().absolute().left(centre.x - 32).top(centre.y - 22).size(64, 44).rounded(8)
-		.bg(0x27272AFF).border(1).border_color(0x52525BFF).center().flex_col()
-		.child(label("Server", INK, 12).text_weight(600))
-		.child(label(string::tformat("%d clients", net.node_count), FAINT, 9)));
-	for (int i = 0; i < net.node_count; i++)
-	{
-		netview::Node* n = &net.nodes[i];
-		String caption = string::tformat("%s · %d↑ %d↓", netview::mode_name(n.mode), n.grants_out, n.grants_in);
-		canvas = canvas.child(node_disc(n, at[i], radius, n.player == g_selected, caption));
-	}
+	canvas = canvas.child(gpui::div().absolute().left(centre.x - 24).top(centre.y - 14).size(48, 28).rounded(6)
+		.bg(0x27272AFF).border(1).border_color(0x52525BFF).center()
+		.child(label("server", MUTED, 11)));
+	for (int i = 0; i < net.node_count; i++) canvas = canvas.child(node_disc(&net.nodes[i], at[i], radius, net.nodes[i].player == g_selected));
 	if (!net.node_count)
 	{
 		canvas = canvas.child(gpui::div().absolute().left(0).top(centre.y + 30).width(size).flex().justify_center()
@@ -390,12 +385,10 @@ fn gpui::Element render_interests(netview::Snapshot* net, float size)
 			uint color = netview::group_color(id);
 			gpui::Element tile_box = gpui::div().absolute().left((float)(cell % shared::CELLS_PER_SIDE) * tile + 2)
 				.top((float)(cell / shared::CELLS_PER_SIDE) * tile + 2).size(tile - 4, tile - 4).rounded(6)
-				.bg(g >= 0 && net.groups[g].publishers ? (color & 0xFFFFFF00) | 0x14 : 0x16161AFF)
-				.border(subscribed ? 2 : 1).border_color(subscribed ? 0xFFFFFFCC : (color & 0xFFFFFF00) | 0x55)
-				.child(gpui::div().absolute().left(6).top(4).flex().flex_col()
-					.child(label(string::tformat("cell %d", cell), (color & 0xFFFFFF00) | 0xCC, 10))
-					.child(label(g >= 0 ? string::tformat("%d pub · %d sub", net.groups[g].publishers, net.groups[g].subscribers) : "empty",
-						FAINT, 9)));
+				.bg(g >= 0 && net.groups[g].publishers ? (color & 0xFFFFFF00) | 0x14 : 0x141417FF)
+				.border(subscribed ? 2 : 1).border_color(subscribed ? 0xFFFFFFCC : (color & 0xFFFFFF00) | 0x40)
+				.child(gpui::div().absolute().left(5).top(3)
+					.child(label(string::tformat("%d", cell), (color & 0xFFFFFF00) | 0x99, 9)));
 			canvas = canvas.child(tile_box);
 		}
 	}
@@ -403,79 +396,56 @@ fn gpui::Element render_interests(netview::Snapshot* net, float size)
 	{
 		// One movement group for everyone: a hub, with a spoke for each member.
 		netview::Point hub = { size / 2, size / 2 };
-		for (int i = 0; i < net.node_count; i++) canvas = add_dots(canvas, hub, at[i], 10, 2, 0x60A5FA55, 40, radius + 3);
-		canvas = canvas.child(gpui::div().absolute().left(hub.x - 46).top(hub.y - 30).size(92, 60).rounded(30)
-			.bg(0x1E3A5FFF).border(1).border_color(ACCENT).center().flex_col()
-			.child(label("global", INK, 12).text_weight(600))
-			.child(label(net.group_index(shared::GLOBAL_GROUP, false) >= 0
-				? string::tformat("%d pub · %d sub", net.groups[net.group_index(shared::GLOBAL_GROUP, false)].publishers,
-					net.groups[net.group_index(shared::GLOBAL_GROUP, false)].subscribers)
-				: "no members", MUTED, 9)));
+		for (int i = 0; i < net.node_count; i++) canvas = add_dots(canvas, hub, at[i], 10, 1.5f, 0x60A5FA40, 32, radius + 3);
+		canvas = canvas.child(gpui::div().absolute().left(hub.x - 30).top(hub.y - 14).size(60, 28).rounded(14)
+			.bg(0x1E3A5FFF).border(1).border_color(ACCENT).center()
+			.child(label("global", INK, 11)));
 	}
 	for (int i = 0; i < net.grant_count; i++)
 	{
 		netview::Grant* g = &net.grants[i];
 		bool focus = !g_selected || net.nodes[g.from].player == g_selected || net.nodes[g.to].player == g_selected;
-		uint color = netview::group_color(g.group);
-		if (!focus) color = (color & 0xFFFFFF00) | 0x40;
-		canvas = add_arrow(canvas, at[g.from], at[g.to], color, radius + 3, 4);
+		canvas = add_flow(canvas, at[g.from], at[g.to], netview::group_color(g.group), radius + 3, 3, focus);
 	}
-	for (int i = 0; i < net.node_count; i++)
-	{
-		netview::Node* n = &net.nodes[i];
-		String caption = string::tformat("%d sub · %d↑ %d↓", n.subscription_count, n.grants_out, n.grants_in);
-		canvas = canvas.child(node_disc(n, at[i], radius, n.player == g_selected, caption));
-	}
+	for (int i = 0; i < net.node_count; i++) canvas = canvas.child(node_disc(&net.nodes[i], at[i], radius, net.nodes[i].player == g_selected));
 	return canvas;
 }
 
+// One short line under the canvas.
 fn gpui::Element render_legend(netview::Snapshot* net)
 {
-	gpui::Element legend = gpui::div().flex().flex_wrap(1).gap_x(14).gap_y(4).items_center();
+	gpui::Element legend = gpui::div().flex().flex_wrap(1).gap_x(12).gap_y(2).items_center();
 	if (g_view == View.WORLD)
 	{
-		legend = legend.child(swatch(0x60A5FA66, "selected player's 3×3 interest cells"))
-			.child(swatch(PEER_LINK, "grant: publisher → recipient, coloured by group"))
-			.child(label("Click a player to inspect it.", FAINT, 11));
+		return legend.child(swatch(PEER_LINK, "direct preview: pulses run publisher → recipient"))
+			.child(label("click a player", FAINT, 11));
 	}
-	else if (g_topology == Topology.CONNECTIONS)
+	if (g_topology == Topology.CONNECTIONS)
 	{
-		legend = legend.child(swatch(STAR_LINK, "upstream to the server (client-reported RTT)"))
-			.child(swatch(PEER_LINK, "direct peer link, arrow per granted direction"))
-			.child(swatch(PENDING_LINK, "introduced, no grant yet"))
-			.child(label("n↑ m↓: grants out and in", FAINT, 11));
+		return legend.child(swatch(STAR_LINK, "to server"))
+			.child(swatch(PEER_LINK, "peer route (pulses show direction)"))
+			.child(swatch(PENDING_LINK, "introduced"));
 	}
-	else
-	{
-		legend = legend.child(swatch(0x60A5FAFF, "global group"))
-			.child(swatch(0x34D399FF, "cell groups (one colour each)"))
-			.child(label("Arrows are directed grants inside a group; a selected player's subscriptions are outlined.", FAINT, 11));
-	}
-	return legend;
+	return legend.child(swatch(ACCENT, "group"))
+		.child(label("routes coloured by group · a selected player's subscriptions are outlined", FAINT, 11));
 }
 
 // ---- Side panel -------------------------------------------------------------------------------
 
 fn gpui::Element render_inspector(netview::Snapshot* net)
 {
-	gpui::Element box = section("Player");
 	int index = g_selected ? net.node_of_player(g_selected) : -1;
-	if (index < 0)
-	{
-		return box.child(label("Click a player in either view to see its session, interests and routes.", FAINT, 12));
-	}
+	if (index < 0) return gpui::div();
 	netview::Node* n = &net.nodes[index];
-	box = box.child(gpui::div().flex().items_center().gap(8)
-			.child(gpui::div().size(14, 14).rounded(4).bg(n.color))
-			.child(label(string::tformat("P%d", n.player), INK, 14).text_weight(600))
+	gpui::Element box = gpui::div().flex().flex_col().gap(5).padding(10).rounded(8).bg(SURFACE)
+		.child(gpui::div().flex().items_center().gap(8)
+			.child(gpui::div().size(12, 12).rounded(3).bg(n.color))
+			.child(label(string::tformat("Player %d", n.player), INK, 13).text_weight(600))
 			.child(gpui::div().flex_1())
-			.child(small_button("Clear", &clear_selection)))
+			.child(small_button("×", &clear_selection)))
 		.child(row("Mode", netview::mode_name(n.mode)))
 		.child(row("Server RTT", ms_text(n.rtt_us)))
-		.child(row("Position", string::tformat("%.0f, %.0f", n.x, n.y)))
-		.child(row("Publishes in", n.publication ? netview::group_name(n.publication) : "nothing"))
-		.child(row("Subscriptions", string::tformat("%d", n.subscription_count)))
-		.child(row("Peer port", n.peer_port ? string::tformat("%d", n.peer_port) : "none"));
+		.child(row("Publishes in", n.publication ? netview::group_name(n.publication) : "nothing"));
 	int shown;
 	for (int i = 0; i < net.grant_count && shown < 8; i++)
 	{
@@ -484,43 +454,42 @@ fn gpui::Element render_inspector(netview::Snapshot* net)
 		shown++;
 		bool out = g.from == index;
 		box = box.child(gpui::div().flex().items_center().gap(6)
-			.child(gpui::div().size(8, 8).rounded(4).bg(netview::group_color(g.group)))
-			.child(label(out ? string::tformat("previews to P%d", net.nodes[g.to].player)
-				: string::tformat("previews from P%d", net.nodes[g.from].player), INK, 12))
-			.child(gpui::div().flex_1())
-			.child(label(netview::group_name(g.group), FAINT, 11)));
+			.child(gpui::div().size(7, 7).rounded(4).bg(netview::group_color(g.group)))
+			.child(label(out ? string::tformat("→ %d", net.nodes[g.to].player) : string::tformat("← %d", net.nodes[g.from].player), INK, 12)));
 	}
-	if (!shown) box = box.child(label("No direct routes: its updates go through the server.", FAINT, 12));
+	if (!shown) box = box.child(label("No direct routes: everything via the server.", FAINT, 11));
 	return box;
 }
 
 fn gpui::Element render_counters(netview::Snapshot* net)
 {
 	lmp::ServerMetrics* m = &net.metrics;
-	return section("LMP activity")
-		.child(row("Movement inputs", string::tformat("%.0f/s  (%d)", net.rates.inputs, net.inputs)))
-		.child(row("List submissions", string::tformat("%.0f/s  (%d)", net.rates.submissions, m.submissions)))
-		.child(row("Relayed previews", string::tformat("%.0f/s  (%d)", net.rates.relayed, m.relayed)))
-		.child(row("Active grants", string::tformat("%d", net.grant_count)))
-		.child(row("Grants issued", string::tformat("%d  (%.1f/s)", m.grants, net.rates.grants)))
-		.child(row("Revocations", string::tformat("%d", m.revocations)))
-		.child(row("Transfers", string::tformat("%d", m.transfers)))
-		.child(row("Rejected / invalid", string::tformat("%d / %d", m.rejected, m.invalid), m.rejected || m.invalid ? WARN : INK));
+	gpui::Element box = gpui::div().flex().flex_col().gap(5).padding(10).rounded(8).bg(SURFACE)
+		.child(row("Inputs", string::tformat("%.0f/s", net.rates.inputs)))
+		.child(row("Routes", string::tformat("%d active · %d transfers", net.grant_count, m.transfers)));
+	if (m.relayed) box = box.child(row("Relayed", string::tformat("%.0f/s", net.rates.relayed)));
+	if (m.submissions) box = box.child(row("List ops", string::tformat("%.0f/s", net.rates.submissions)));
+	if (m.rejected || m.invalid) box = box.child(row("Rejected / invalid", string::tformat("%d / %d", m.rejected, m.invalid), WARN));
+	return box;
 }
 
 fn gpui::Element render_controls_panel()
 {
 	int applied = mem::@atomic_load(g_processing_delay_ms);
 	bool relay = mem::@atomic_load(g_relay_enabled);
-	gpui::Element box = section("Controls")
-		.child(label("Processing delay (ms before each input is simulated)", MUTED, 12))
+	gpui::Element head = gpui::button(g_show_controls ? "Controls ▾" : "Controls ▸").flex_none().height(26).padding_x(10)
+		.rounded(6).text_size(12).bg(SURFACE).text_color(MUTED).hover_bg(SURFACE_2).hover_text_color(INK)
+		.on_click(&toggle_controls);
+	if (!g_show_controls) return gpui::div().flex().child(head);
+	gpui::Element box = gpui::div().flex().flex_col().gap(6).padding(10).rounded(8).bg(SURFACE).child(head)
+		.child(label("Processing delay (ms)", MUTED, 12))
 		.child(gpui::div().flex().items_center().gap(8)
 			.child(gpui::input("processing-delay").width(72).height(30).text_size(13).value(g_processing_delay.value())
 				.on_change(&processing_delay_changed).on_submit(&submit_processing_delay))
 			.child(small_button("Apply", &apply_processing_delay, true)))
 		.child(label(g_processing_delay.invalid ? string::tformat("Enter 0 to %d ms.", shared::MAX_DELAY_MS)
 			: string::tformat("Active: %d ms", applied), g_processing_delay.invalid ? WARN : FAINT, 11))
-		.child(label("Server send delay (ms) and loss (%)", MUTED, 12))
+		.child(label("Server send delay (ms) / loss (%)", MUTED, 12))
 		.child(gpui::div().flex().items_center().gap(8)
 			.child(gpui::input("live-delay").width(64).height(30).text_size(13).value(g_live_delay.value())
 				.on_change(&live_delay_changed).on_submit(&submit_live_delay))
@@ -528,7 +497,7 @@ fn gpui::Element render_controls_panel()
 				.on_change(&live_loss_changed).on_submit(&submit_live_loss))
 			.child(small_button("Set", &apply_live_impairment_clicked, true)))
 		.child(label(g_live_invalid ? "Delay 0 or more, loss 0 to 100." :
-			string::tformat("Active: %d ms, %d%% loss on every datagram the server sends (slows the server path, not peer links)",
+			string::tformat("Active: %d ms, %d%% loss (server path only)",
 				mem::@atomic_load(g_live_delay_ms), mem::@atomic_load(g_live_loss_percent)), g_live_invalid ? WARN : FAINT, 11))
 		.child(toggle("Relay inputs to relay-mode clients", relay, &toggle_relay));
 	if (g_view == View.WORLD)
@@ -542,16 +511,15 @@ fn gpui::Element render_controls_panel()
 
 fn gpui::Element render_feed(netview::Snapshot* net)
 {
-	gpui::Element box = section("Activity")
+	gpui::Element box = gpui::div().flex().flex_col().gap(3).padding(10).rounded(8).bg(SURFACE)
 		.child(gpui::div().flex().items_center()
-			.child(label("Grants, transfers, introductions, joins", FAINT, 11).flex_1())
+			.child(label("Activity", INK, 12).text_weight(600).flex_1())
 			.child(small_button("Clear", &clear_feed)));
-	if (!net.feed_count) return box.child(label("Nothing yet.", FAINT, 12));
-	for (int age = 0; age < net.feed_count && age < 16; age++)
+	if (!net.feed_count) return box.child(label("Nothing yet.", FAINT, 11));
+	for (int age = 0; age < net.feed_count && age < 10; age++)
 	{
 		netview::Activity* e = net.recent(age);
-		double seconds = (double)(net.at - e.at) / 1_000_000.0;
-		uint color = INK;
+		uint color;
 		switch (e.kind)
 		{
 			case GRANT: color = PEER_LINK;
@@ -560,9 +528,7 @@ fn gpui::Element render_feed(netview::Snapshot* net)
 			case INTRODUCE: color = PENDING_LINK;
 			default: color = MUTED;
 		}
-		box = box.child(gpui::div().flex().gap(8)
-			.child(label(string::tformat("%4.1fs", seconds), FAINT, 11).width(40).flex_none())
-			.child(label(e.describe(), color, 11)));
+		box = box.child(label(e.describe(), color, 11));
 	}
 	return box;
 }
@@ -584,19 +550,19 @@ fn gpui::Element render_header(WorldState* state, netview::Snapshot* net, netvie
 			links++;
 		}
 	}
+	(void)pending;
 	bool spatial = netview::is_spatial(net) || g_spatial;
 	gpui::Element chips = gpui::div().flex().flex_wrap(1).gap(6).items_center()
 		.child(chip(string::tformat("%d players", state.count), INK))
-		.child(chip(string::tformat("%d peer links", links), links ? PEER_LINK : MUTED))
-		.child(chip(string::tformat("%d introductions", pending), pending ? PENDING_LINK : MUTED))
-		.child(chip(string::tformat("%d grants", net.grant_count), net.grant_count ? INK : MUTED))
-		.child(chip(spatial ? "spatial interests" : "global interest", spatial ? ACCENT : MUTED));
+		.child(chip(string::tformat("%d peer links", links), links ? PEER_LINK : MUTED));
+	if (spatial) chips = chips.child(chip("spatial", ACCENT));
 	gpui::Element title = gpui::div().flex().items_center().gap(10).min_width(0)
 		.child(label("LMP Server", INK, 15).text_weight(700).flex_none());
-	if (!layout.narrow) title = title.child(label(string::tformat("%s:%d", g_bind, g_port), FAINT, 12).flex_none());
+	if (layout.one_row_header) title = title.child(label(string::tformat(":%d", g_port), FAINT, 12).flex_none());
 	gpui::Element tabs = gpui::div().flex().gap(6).flex_none()
 		.child(tab("World", g_view == View.WORLD, &show_world))
-		.child(tab("Network", g_view == View.NETWORK, &show_network));
+		.child(tab("Network", g_view == View.NETWORK, &show_network))
+		.child(small_button(g_show_panel ? "Hide details" : "Details", &toggle_panel));
 	gpui::Element header = gpui::div().width_full().height(layout.header).flex_none().bg(SURFACE).padding_x(16).overflow_hidden();
 	if (layout.one_row_header)
 	{
@@ -626,7 +592,8 @@ fn gpui::Element render()
 	float width = VIEW_WIDTH;
 	float height = VIEW_HEIGHT;
 	gpui::viewport_size(&width, &height);
-	netview::Layout layout = netview::layout_for(width, height, g_view == View.NETWORK, HEADER_HEIGHT, PANEL_WIDTH);
+	g_phase = (float)(shared::now_us() % PULSE_PERIOD_US) / (float)PULSE_PERIOD_US;
+	netview::Layout layout = netview::layout_for(width, height, g_view == View.NETWORK, HEADER_HEIGHT, g_show_panel ? PANEL_WIDTH : 0);
 	float size = layout.canvas;
 
 	gpui::Element canvas;
@@ -642,24 +609,24 @@ fn gpui::Element render()
 	if (!layout.narrow) main = main.flex_1().overflow_hidden();
 	if (g_view == View.NETWORK)
 	{
-		gpui::Element bar = gpui::div().flex().flex_col().gap(6).items_center().width(size)
-			.child(gpui::div().flex().gap(8)
-				.child(tab("Connections", g_topology == Topology.CONNECTIONS, &show_connections))
-				.child(tab("Interests", g_topology == Topology.INTERESTS, &show_interests)))
-			.child(label(g_topology == Topology.CONNECTIONS
-				? "Default topology: the server star with the direct peer links on top"
-				: "Interest topology: who publishes where and the directed grants per group", FAINT, 12));
+		gpui::Element bar = gpui::div().flex().gap(8).justify_center().width(size)
+			.child(tab("Connections", g_topology == Topology.CONNECTIONS, &show_connections))
+			.child(tab("Interests", g_topology == Topology.INTERESTS, &show_interests));
 		main = main.child(bar);
 	}
 	main = main.child(canvas).child(gpui::div().width(size).child(render_legend(net)));
 
-	gpui::Element panel = gpui::div().flex().flex_col().gap(10).padding(12)
+	gpui::Element panel = gpui::div().flex().flex_col().gap(8).padding(10)
 		.child(render_inspector(net))
 		.child(render_counters(net))
 		.child(render_controls_panel())
 		.child(render_feed(net));
 	gpui::Element body;
-	if (layout.narrow)
+	if (!g_show_panel)
+	{
+		body = gpui::div().width_full().flex_1().flex().overflow_hidden().child(main.flex_1());
+	}
+	else if (layout.narrow)
 	{
 		// One column: canvas, then the panel, scrolling together.
 		body = gpui::scroll("server-body").width_full().flex_1().scroll_y()

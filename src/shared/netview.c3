@@ -381,15 +381,14 @@ fn String mode_name(char mode)
 	return "server only";
 }
 
-// "global", "list", "cell 12 (2,2)" or the raw id.
+// "global", "list", "cell 12" or the raw id.
 fn String group_name(ulong group)
 {
 	if (group == shared::GLOBAL_GROUP) return "global";
 	if (group == shared::LIST_GROUP) return "list";
 	if (group >= shared::CELL_GROUP_BASE && group < shared::CELL_GROUP_BASE + shared::CELLS)
 	{
-		int cell = (int)(group - shared::CELL_GROUP_BASE);
-		return string::tformat("cell %d (%d,%d)", cell, cell % shared::CELLS_PER_SIDE, cell / shared::CELLS_PER_SIDE);
+		return string::tformat("cell %d", (int)(group - shared::CELL_GROUP_BASE));
 	}
 	return string::tformat("group %d", group);
 }
@@ -400,10 +399,12 @@ fn String Activity.describe(&self)
 	{
 		case JOIN: return string::tformat("P%d joined", self.a);
 		case LEAVE: return string::tformat("P%d left", self.a);
-		case INTRODUCE: return string::tformat("introduced P%d ↔ P%d", self.a, self.b);
-		case GRANT: return string::tformat("grant P%d → P%d in %s", self.a, self.b, group_name(self.group));
-		case END: return string::tformat("grant P%d → P%d ended (%s)", self.a, self.b, group_name(self.group));
-		case TRANSFER: return string::tformat("transfer P%d → P%d: %s → %s", self.a, self.b, group_name(self.from_group), group_name(self.group));
+		case INTRODUCE: return string::tformat("P%d ↔ P%d introduced", self.a, self.b);
+		case GRANT: return string::tformat("P%d → P%d opened in %s", self.a, self.b, group_name(self.group));
+		case END: return string::tformat("P%d → P%d closed", self.a, self.b);
+		case TRANSFER:
+			if (self.from_group == self.group) return string::tformat("P%d → P%d renewed in %s", self.a, self.b, group_name(self.group));
+			return string::tformat("P%d → P%d moved %s → %s", self.a, self.b, group_name(self.from_group), group_name(self.group));
 	}
 }
 
@@ -468,6 +469,29 @@ fn int arrow_head(Point a, Point b, float trim, float size, Point[] out)
 		float side = size * k / 2 * 0.75f;
 		out[n++] = { tip.x - ux * back - uy * side, tip.y - uy * back + ux * side };
 		out[n++] = { tip.x - ux * back + uy * side, tip.y - uy * back - ux * side };
+	}
+	return n;
+}
+
+// `count` evenly spaced pulses travelling a→b: pulse k sits at fraction (phase + k/count) mod 1
+// of the segment between the trims. Advancing `phase` with time moves them toward b, which reads
+// as direction far better than a static arrowhead. Returns how many were written.
+fn int pulses(Point a, Point b, float trim_a, float trim_b, float phase, int count, Point[] out)
+{
+	float dx = b.x - a.x;
+	float dy = b.y - a.y;
+	float length = math::sqrt(dx * dx + dy * dy);
+	float usable = length - trim_a - trim_b;
+	if (usable <= 0 || count <= 0) return 0;
+	float ux = dx / length;
+	float uy = dy / length;
+	int n;
+	for (int k = 0; k < count && n < out.len; k++)
+	{
+		float f = phase + (float)k / (float)count;
+		f -= math::floor(f);
+		float d = trim_a + usable * f;
+		out[n++] = { a.x + ux * d, a.y + uy * d };
 	}
 	return n;
 }
@@ -546,8 +570,8 @@ fn Layout layout_for(float width, float height, bool network, float one_row_head
 	l.narrow = width < NARROW;
 	l.one_row_header = width >= WIDE;
 	l.header = l.one_row_header ? one_row_header : (width < 520 ? 124 : 92);
-	float toolbar = network ? 74 : 0;   // the topology tabs, and their description on its own line
-	float legend = width < 620 ? 70 : 44;
+	float toolbar = network ? 40 : 0;   // the topology tabs
+	float legend = width < 620 ? 44 : 28;
 	float panel = l.narrow ? 0 : panel_width;
 	float across = width - panel - 24;
 	float down = height - l.header - toolbar - legend - 24;

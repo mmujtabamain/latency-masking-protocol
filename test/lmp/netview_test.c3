@@ -97,7 +97,7 @@ fn void capture_logs_joins_grants_transfers_ends_and_leaves() @test
 	assert(snap.recent(1).kind == netview::ActivityKind.JOIN && snap.recent(1).a == 3);
 	netview::Activity* granted = snap.recent(0);
 	assert(granted.kind == netview::ActivityKind.GRANT && granted.a == 1 && granted.b == 2 && granted.group == shared::GLOBAL_GROUP);
-	assert(granted.describe() == "grant P1 → P2 in global");
+	assert(granted.describe() == "P1 → P2 opened in global");
 
 	// The publisher moves to the cell: the server replaces the grant on the same route.
 	assert(core.move_publication(a, shared::MOVEMENT_STREAM, shared::GLOBAL_GROUP, cell, 600_000));
@@ -105,7 +105,9 @@ fn void capture_logs_joins_grants_transfers_ends_and_leaves() @test
 	netview::Activity* moved = snap.recent(0);
 	assert(moved.kind == netview::ActivityKind.TRANSFER && moved.a == 1 && moved.b == 2);
 	assert(moved.from_group == shared::GLOBAL_GROUP && moved.group == cell);
-	assert(moved.describe() == "transfer P1 → P2: global → cell 12 (2,2)");
+	assert(moved.describe() == "P1 → P2 moved global → cell 12");
+	netview::Activity same = { .kind = netview::ActivityKind.TRANSFER, .a = 1, .b = 2, .group = cell, .from_group = cell };
+	assert(same.describe() == "P1 → P2 renewed in cell 12");
 
 	// The recipient leaves: its grant ends and it is gone.
 	core.on_disconnect(1, 1_200_000);
@@ -210,7 +212,7 @@ fn void names_read_as_words() @test
 	assert(netview::mode_name(lmp::MODE_RELAY | lmp::MODE_PEERS) == "relay + peers");
 	assert(netview::group_name(shared::GLOBAL_GROUP) == "global");
 	assert(netview::group_name(shared::LIST_GROUP) == "list");
-	assert(netview::group_name(shared::CELL_GROUP_BASE + 7) == "cell 7 (2,1)");
+	assert(netview::group_name(shared::CELL_GROUP_BASE + 7) == "cell 7");
 	assert(netview::group_color(shared::CELL_GROUP_BASE + 1) != netview::group_color(shared::CELL_GROUP_BASE + 2));
 }
 
@@ -220,12 +222,12 @@ fn void window_layout_follows_the_breakpoints() @test
 {
 	netview::Layout wide = netview::layout_for(1400, 900, false, 52, 320);
 	assert(!wide.narrow && wide.one_row_header && wide.header == 52);
-	// Side by side the square fits both ways: 900 - 52 - 44 - 24 = 780 tall, 1400 - 320 - 24 wide.
-	assert(wide.canvas == 780);
+	// Side by side the square fits both ways: 900 - 52 - 28 - 24 = 796 tall, 1400 - 320 - 24 wide.
+	assert(wide.canvas == 796);
 
 	netview::Layout medium = netview::layout_for(1000, 800, true, 52, 320);
 	assert(!medium.narrow && !medium.one_row_header && medium.header == 92);
-	assert(medium.canvas <= 1000 - 320 - 24 && medium.canvas <= 800 - 92 - 74 - 44 - 24);
+	assert(medium.canvas <= 1000 - 320 - 24 && medium.canvas <= 800 - 92 - 40 - 28 - 24);
 
 	// The server-1x2 preset column: about 640 x 1000. The canvas takes the width, the panel goes below.
 	netview::Layout column = netview::layout_for(640, 1000, true, 52, 320);
@@ -236,6 +238,27 @@ fn void window_layout_follows_the_breakpoints() @test
 	netview::Layout small = netview::layout_for(420, 300, true, 52, 320);
 	assert(small.narrow && small.header == 124);
 	assert(small.canvas >= 160 && small.canvas <= 420 - 24);
+	// With the side panel hidden the canvas takes the full width.
+	netview::Layout wide_open = netview::layout_for(1000, 1400, false, 52, 0);
+	assert(wide_open.canvas == 1000 - 24);
 	// Never below the minimum even when nothing fits.
 	assert(netview::layout_for(100, 100, false, 52, 320).canvas == 160);
+}
+
+fn void pulses_travel_from_publisher_to_recipient() @test
+{
+	netview::Point[8] out;
+	// 100 long, trims 10 and 10: usable 80. Two pulses at phase 0 sit at 10 and 50.
+	assert(netview::pulses({ 0, 0 }, { 100, 0 }, 10, 10, 0, 2, out[..]) == 2);
+	assert(math::abs(out[0].x - 10) < 1e-4 && math::abs(out[1].x - 50) < 1e-4);
+	// A later phase moves both toward b; past the end they wrap to the start.
+	assert(netview::pulses({ 0, 0 }, { 100, 0 }, 10, 10, 0.25f, 2, out[..]) == 2);
+	assert(math::abs(out[0].x - 30) < 1e-4 && math::abs(out[1].x - 70) < 1e-4);
+	assert(netview::pulses({ 0, 0 }, { 100, 0 }, 10, 10, 0.75f, 2, out[..]) == 2);
+	assert(math::abs(out[0].x - 70) < 1e-4 && math::abs(out[1].x - 30) < 1e-4);
+	// Reversed segment, reversed travel.
+	assert(netview::pulses({ 100, 0 }, { 0, 0 }, 10, 10, 0.25f, 1, out[..]) == 1);
+	assert(math::abs(out[0].x - 70) < 1e-4);
+	// Too short to draw.
+	assert(netview::pulses({ 0, 0 }, { 15, 0 }, 10, 10, 0, 3, out[..]) == 0);
 }
