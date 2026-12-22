@@ -209,9 +209,13 @@ public final class LmpBot {
 		});
 	}
 
+	/** Sees a copy of every frame after login (packet id first); used by the speculative server trial. */
+	java.util.function.BiConsumer<Phase, ByteBuf> observer;
+
 	private final class Handler extends SimpleChannelInboundHandler<ByteBuf> {
 		@Override
 		protected void channelRead0(ChannelHandlerContext ctx, ByteBuf frame) {
+			if (observer != null && phase != Phase.LOGIN) observer.accept(phase, Unpooled.copiedBuffer(frame));
 			FriendlyByteBuf in = new FriendlyByteBuf(frame);
 			int id = in.readVarInt();
 			switch (phase) {
@@ -259,11 +263,19 @@ public final class LmpBot {
 			if (compression) ctx.pipeline().addAfter("prepender", "compress", new CompressionEncoder(compressionThreshold));
 			phase = Phase.CONFIGURATION;
 			send(configOut.get("client_information"), out -> ServerboundClientInformationPacket.STREAM_CODEC.encode(out,
-				new ServerboundClientInformationPacket(ClientInformation.createDefault())));
+				new ServerboundClientInformationPacket(information())));
 		} else if ("login_disconnect".equals(packet)) {
 			closeReason = "login refused";
 			ctx.close();
 		}
+	}
+
+	int viewDistance;
+
+	private ClientInformation information() {
+		ClientInformation d = ClientInformation.createDefault();
+		return viewDistance == 0 ? d : new ClientInformation(d.language(), viewDistance, d.chatVisibility(), d.chatColors(), d.modelCustomisation(),
+			d.mainHand(), d.textFilteringEnabled(), d.allowsListing(), d.particleStatus());
 	}
 
 	private void configuration(String packet, FriendlyByteBuf in) {

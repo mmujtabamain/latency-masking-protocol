@@ -104,6 +104,18 @@ tasks.register("botCheck", JavaExec) {
 	doFirst { file("run/bot").mkdirs() }
 }
 
+// The speculative server trial (tools-speculative-trial.sh): a full Minecraft server inside the bot's
+// JVM, filled only from what a client receives, compared event by event with the real server.
+tasks.register("speculativeTrial", JavaExec) {
+	group = "verification"
+	description = "Compares a client-side speculative server with the running real one"
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = "com.mmujtabamain.lmpnetplay.bot.SpeculativeTrial"
+	systemProperty "lmp.view", project.findProperty("view") ?: "6"
+	workingDir = file("run/bot")
+	doFirst { file("run/bot").mkdirs() }
+}
+
 processResources {
 	def version = project.version
 	inputs.property "version", version
