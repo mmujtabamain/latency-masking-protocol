@@ -473,6 +473,26 @@ fn int arrow_head(Point a, Point b, float trim, float size, Point[] out)
 	return n;
 }
 
+// An arrow `size` across, centred on (cx, cy) and pointing along (dx, dy) at any angle, as five
+// points for one stroked path: tail, tip, one barb, back to the tip, the other barb. Drawn instead
+// of a font arrow, which can only show eight directions. False when (dx, dy) has no direction.
+fn bool pointer(float dx, float dy, float cx, float cy, float size, Point[5]* out)
+{
+	float length = math::sqrt(dx * dx + dy * dy);
+	if (length < 1e-6f) return false;
+	float ux = dx / length;
+	float uy = dy / length;
+	float half = size / 2;
+	float barb = size * 0.38f;
+	Point tip = { cx + ux * half, cy + uy * half };
+	(*out)[0] = { cx - ux * half, cy - uy * half };
+	(*out)[1] = tip;
+	(*out)[2] = { tip.x - ux * barb - uy * barb, tip.y - uy * barb + ux * barb };
+	(*out)[3] = tip;
+	(*out)[4] = { tip.x - ux * barb + uy * barb, tip.y - uy * barb - ux * barb };
+	return true;
+}
+
 // The part of a→b left after cutting `trim_a` and `trim_b` off its ends (so a line stops at the
 // edge of the node discs). False when nothing is left.
 fn bool trim(Point a, Point b, float trim_a, float trim_b, Point* from, Point* to)
@@ -489,8 +509,8 @@ fn bool trim(Point a, Point b, float trim_a, float trim_b, Point* from, Point* t
 }
 
 // A route drawn as a row of chevrons (›››) pointing from a to b, between the trims: each chevron
-// is three points (one arm, the tip, the other arm), `spacing` apart along the line, `size` deep
-// and as wide. Returns how many chevrons were written (3 points each).
+// is three points (one arm, the tip, the other arm), `spacing` apart along the line from the
+// publisher's end, `size` deep and as wide. Returns how many chevrons were written (3 points each).
 fn int chevrons(Point a, Point b, float trim_a, float trim_b, float spacing, float size, Point[] out)
 {
 	Point from;
@@ -503,8 +523,9 @@ fn int chevrons(Point a, Point b, float trim_a, float trim_b, float spacing, flo
 	float ux = dx / length;
 	float uy = dy / length;
 	int count = (int)((length - size) / spacing) + 1;
-	// Centre the row so both ends are equally clear of the discs.
-	float start = size + (length - size - (float)(count - 1) * spacing) / 2;
+	// Pinned to the publisher's end: as the route grows or shrinks each chevron keeps its place and
+	// only the last one comes or goes at the recipient's end (re-centring made the whole row jump).
+	float start = size;
 	int n;
 	for (int k = 0; k < count && (usz)(n + 3) <= out.len; k++)
 	{

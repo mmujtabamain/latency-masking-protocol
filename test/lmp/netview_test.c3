@@ -281,3 +281,34 @@ fn void trimmed_segments_stop_at_the_discs() @test
 	assert(!netview::trim({ 0, 0 }, { 25, 0 }, 10, 20, &from, &to));
 }
 
+
+fn void pointer_turns_to_any_angle() @test
+{
+	netview::Point[5] p;
+	assert(netview::pointer(1, 0, 10, 10, 12, &p));
+	assert(math::abs(p[0].x - 4) < 1e-4 && math::abs(p[1].x - 16) < 1e-4, "tail behind, tip ahead");
+	assert(p[1].x == p[3].x && p[1].y == p[3].y);
+	assert(p[2].x < p[1].x && p[4].x < p[1].x && math::abs(p[2].y + p[4].y - 20) < 1e-4, "barbs behind the tip, mirrored");
+	// 30 degrees: the shaft follows the exact angle, not the nearest of eight.
+	float angle = (float)math::PI / 6;
+	assert(netview::pointer(math::cos(angle), math::sin(angle), 0, 0, 12, &p));
+	assert(math::abs(math::atan2(p[1].y - p[0].y, p[1].x - p[0].x) - angle) < 1e-4);
+	// A small turn moves the tip a little, not a jump of 45 degrees.
+	netview::Point[5] q;
+	assert(netview::pointer(math::cos(angle + 0.02f), math::sin(angle + 0.02f), 0, 0, 12, &q));
+	assert(math::abs(q[1].x - p[1].x) < 0.2f && math::abs(q[1].y - p[1].y) < 0.2f);
+	assert(!netview::pointer(0, 0, 0, 0, 12, &p));
+}
+
+fn void chevrons_keep_their_place_as_a_route_changes_length() @test
+{
+	netview::Point[90] near;
+	netview::Point[90] far;
+	int n = netview::chevrons({ 0, 0 }, { 100, 0 }, 10, 10, 8, 4, near[..]);
+	int m = netview::chevrons({ 0, 0 }, { 103, 0 }, 10, 10, 8, 4, far[..]);
+	assert(m >= n);
+	// The recipient moved 3 px: every chevron already drawn stays exactly where it was.
+	for (int k = 0; k < n * 3; k++) assert(math::abs(near[k].x - far[k].x) < 1e-4 && math::abs(near[k].y - far[k].y) < 1e-4);
+	// The first tip sits one chevron in from the publisher's trim, whatever the length.
+	assert(math::abs(near[1].x - 14) < 1e-4);
+}

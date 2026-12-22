@@ -184,25 +184,40 @@ fn void add_line(gpui::Element* ink, netview::Point a, netview::Point b, uint co
 	*ink = ink.child(gpui::path().stroke(color, width).move_to(from.x, from.y).line_to(to.x, to.y));
 }
 
-const float CHEVRON_SPACING = 7;
+const float CHEVRON_SPACING = 9;
+const float CHEVRON_SIZE = 3.5f;
+const float CHEVRON_THICKNESS = 2;
 
-// A directed route: a row of static chevrons (›››) pointing at the recipient, one stroked path.
-// Nothing on it animates: the server does not see the direct traffic, so the route only shows that
-// the publisher may send to the recipient, and which way.
+// A directed route: a row of static filled chevrons pointing at the recipient, one filled path.
+// Each chevron is a band: its back edge (arm, tip, arm) and the same edge moved forward. Nothing on
+// it animates: the server does not see the direct traffic, so a route only says the publisher may
+// send to the recipient, and which way.
 fn void add_flow(gpui::Element* canvas, gpui::Element* ink, netview::Point a, netview::Point b, uint color, float trim,
 	float offset = 0, bool bright = true)
 {
 	(void)canvas;
 	if (offset != 0) netview::offset_pair(&a, &b, offset);
 	netview::Point[3 * 160] points;
-	int n = netview::chevrons(a, b, trim, trim, CHEVRON_SPACING, 3, points[..]);
+	int n = netview::chevrons(a, b, trim, trim, CHEVRON_SPACING, CHEVRON_SIZE, points[..]);
 	if (!n) return;
-	gpui::Element row = gpui::path().stroke((color & 0xFFFFFF00) | (bright ? 0xE6 : 0x40), bright ? 1.6f : 1.2f);
+	float dx = b.x - a.x;
+	float dy = b.y - a.y;
+	float length = math::sqrt(dx * dx + dy * dy);
+	float fx = dx / length * CHEVRON_THICKNESS;
+	float fy = dy / length * CHEVRON_THICKNESS;
+	gpui::Element row = gpui::path().fill((color & 0xFFFFFF00) | (bright ? 0xF0 : 0x48));
 	for (int k = 0; k < n; k++)
 	{
-		row = row.move_to(points[k * 3].x, points[k * 3].y)
-			.line_to(points[k * 3 + 1].x, points[k * 3 + 1].y)
-			.line_to(points[k * 3 + 2].x, points[k * 3 + 2].y);
+		netview::Point arm = points[k * 3];
+		netview::Point tip = points[k * 3 + 1];
+		netview::Point other = points[k * 3 + 2];
+		row = row.move_to(arm.x, arm.y)
+			.line_to(arm.x + fx, arm.y + fy)
+			.line_to(tip.x + fx, tip.y + fy)
+			.line_to(other.x + fx, other.y + fy)
+			.line_to(other.x, other.y)
+			.line_to(tip.x, tip.y)
+			.close_path();
 	}
 	*ink = ink.child(row);
 }

@@ -2,6 +2,7 @@ module client;
 
 import gpui;
 import shared;
+import netview;
 import enet;
 import game;
 import std::core::mem;
@@ -401,14 +402,18 @@ fn gpui::Element render_form(UiState state, String error)
 			.child(status));
 }
 
-fn String marker_direction(float x, float y)
+const float MARKER_ARROW = 12;
+
+// The direction to an off-screen player as a drawn arrow at the exact angle (a font arrow can only
+// show eight directions, and jumps between them as players move).
+fn gpui::Element marker_arrow(float dx, float dy)
 {
-	float horizontal = math::abs(x);
-	float vertical = math::abs(y);
-	if (vertical < horizontal * 0.414) return x < 0 ? "←" : "→";
-	if (horizontal < vertical * 0.414) return y < 0 ? "↑" : "↓";
-	if (y < 0) return x < 0 ? "↖" : "↗";
-	return x < 0 ? "↙" : "↘";
+	gpui::Element ink = gpui::drawing().size(MARKER_ARROW, MARKER_ARROW).flex_none();
+	netview::Point[5] p;
+	if (!netview::pointer(dx, dy, MARKER_ARROW / 2, MARKER_ARROW / 2, MARKER_ARROW - 2, &p)) return ink;
+	gpui::Element arrow = gpui::path().stroke(0xFFFFFFFF, 1.6f).move_to(p[0].x, p[0].y);
+	for (int k = 1; k < 5; k++) arrow = arrow.line_to(p[k].x, p[k].y);
+	return ink.child(arrow);
 }
 
 fn bool marker_overlaps(MarkerPosition point, MarkerPosition[] placed)
@@ -548,8 +553,9 @@ fn gpui::Element render_world(WorldState* world, Position camera, Position[] pos
 		view = view.child(gpui::div().absolute()
 			.left(center_x + point.x - MARKER_WIDTH / 2).top(center_y + point.y - MARKER_HEIGHT / 2)
 			.size(MARKER_WIDTH, MARKER_HEIGHT).rounded(5).bg(shared::FIELD_BACKGROUND)
-			.border(1).border_color(g_show_paths ? path_color(paths[i]) : box.color).center()
-			.child(gpui::textf("%s %d", marker_direction(dx, dy), box.id).text_size(11).text_color(0xFFFFFFFF)));
+			.border(1).border_color(g_show_paths ? path_color(paths[i]) : box.color).center().gap(5)
+			.child(marker_arrow(dx, dy))
+			.child(gpui::textf("%d", box.id).text_size(11).text_color(0xFFFFFFFF)));
 	}
 
 	return view.child(shared::player_square(self, center_x, center_y, shared::BOX_SIZE, true))
