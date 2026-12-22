@@ -3,6 +3,7 @@ package com.mmujtabamain.lmpnetplay.client;
 import com.mmujtabamain.lmpnetplay.action.Action;
 import com.mmujtabamain.lmpnetplay.speculative.Actor;
 import com.mmujtabamain.lmpnetplay.speculative.BlockBox;
+import com.mmujtabamain.lmpnetplay.speculative.Carried;
 import com.mmujtabamain.lmpnetplay.speculative.Events;
 import com.mmujtabamain.lmpnetplay.speculative.SpeculativeServer;
 import java.util.ArrayList;
@@ -99,6 +100,13 @@ final class SelfTest {
 		// Applies every hook of this mod to the real client's classes now: a wrong one throws here.
 		org.spongepowered.asm.mixin.MixinEnvironment.getCurrentEnvironment().audit();
 		check("every hook fits the real client", true);
+		var use = new ServerboundUseItemOnPacket(InteractionHand.OFF_HAND, on(FLOOR, Direction.EAST), 77);
+		byte[] carried = Carried.encode(use);
+		check("a carried packet arrives as it was sent", Carried.decode(carried) instanceof ServerboundUseItemOnPacket u && u.sequence() == 77 &&
+			u.hand() == InteractionHand.OFF_HAND && u.hitResult().getBlockPos().equals(FLOOR) && carried.length <= com.mmujtabamain.lmpnetplay.lmp.LmpServer.MAX_OPERATION);
+		check("anything else from a peer is ignored", Carried.decode(new byte[0]) == null && Carried.decode(new byte[] {9}) == null &&
+			Carried.decode(new byte[] {1, 0}) == null && Carried.decode(java.util.Arrays.copyOf(carried, carried.length - 1)) == null &&
+			Carried.encode(new ServerboundPlayerActionPacket(ServerboundPlayerActionPacket.Action.DROP_ALL_ITEMS, FLOOR, Direction.UP, 1)) == null);
 		long t = System.nanoTime();
 		server = SpeculativeServer.start();
 		System.out.printf("  hidden server started in %.1f s%n", (System.nanoTime() - t) / 1e9);
