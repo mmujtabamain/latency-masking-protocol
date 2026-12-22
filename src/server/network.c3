@@ -81,6 +81,7 @@ bool g_spatial;
 netview::Snapshot g_net_live;
 netview::Snapshot g_net;
 long g_last_capture;
+long g_input_batches;           // movement input batches received (window counter)
 const long CAPTURE_INTERVAL = 100 * lmp::MS;
 bool g_clear_feed;              // GUI request, handled on the ENet thread
 
@@ -107,7 +108,7 @@ fn void capture_network(enet::Host* host, long now)
 		mem::@atomic_store(g_clear_feed, false);
 		g_net_live.clear_feed();
 	}
-	g_net_live.capture(g_core, seeds[:count], now);
+	g_net_live.capture(g_core, seeds[:count], now, g_input_batches);
 	g_map_mutex.lock()!!;
 	g_net = g_net_live;
 	g_map_mutex.unlock();
@@ -218,6 +219,7 @@ fn void handle_event(enet::Host* host, int kind, enet::Event* event, Clock now)
 						host.drop(event.slot);
 						return;
 					}
+					g_input_batches++;
 					if (mem::@atomic_load(g_relay_enabled)) relay_inputs(event.slot, bytes);
 				case lmp::CHANNEL_CONTROL:
 				case lmp::CHANNEL_EVENTS:

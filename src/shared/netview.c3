@@ -101,6 +101,7 @@ struct Activity
 
 struct Rates
 {
+	double inputs;          // movement input batches the server received, per second, smoothed
 	double submissions;     // per second, smoothed
 	double relayed;
 	double grants;
@@ -120,6 +121,7 @@ struct Snapshot
 	Group[MAX_GROUPS] groups;
 	int group_count;
 	lmp::ServerMetrics metrics;
+	long inputs;            // movement input batches received so far (the app's counter)
 	Rates rates;
 	Activity[FEED] feed;    // ring, newest at feed[(feed_head - 1) % FEED]
 	int feed_head;
@@ -187,7 +189,7 @@ fn double smooth(double previous, double delta, double seconds, bool first)
 
 // Replaces the topology with the core's current state and appends what changed since the last
 // capture to the activity feed. `seeds` gives each connected player's position by ENet slot.
-fn void Snapshot.capture(&self, lmp::ServerCore* core, Seed[] seeds, long now)
+fn void Snapshot.capture(&self, lmp::ServerCore* core, Seed[] seeds, long now, long inputs = 0)
 {
 	Snapshot previous_topology;
 	// Keep only what the diff needs from the last capture (the copy is small and bounded).
@@ -198,6 +200,7 @@ fn void Snapshot.capture(&self, lmp::ServerCore* core, Seed[] seeds, long now)
 	bool first = !self.captured;
 	double seconds = first ? 0 : (double)(now - self.at) / 1_000_000.0;
 	lmp::ServerMetrics before = self.metrics;
+	long inputs_before = self.inputs;
 
 	self.node_count = 0;
 	self.grant_count = 0;
@@ -352,8 +355,10 @@ fn void Snapshot.capture(&self, lmp::ServerCore* core, Seed[] seeds, long now)
 	}
 
 	self.metrics = core.metrics;
+	self.inputs = inputs;
 	if (!first)
 	{
+		self.rates.inputs = smooth(self.rates.inputs, (double)(inputs - inputs_before), seconds, false);
 		self.rates.submissions = smooth(self.rates.submissions, (double)(self.metrics.submissions - before.submissions), seconds, false);
 		self.rates.relayed = smooth(self.rates.relayed, (double)(self.metrics.relayed - before.relayed), seconds, false);
 		self.rates.grants = smooth(self.rates.grants, (double)(self.metrics.grants - before.grants), seconds, false);
@@ -494,7 +499,8 @@ fn Point interest_position(Snapshot* snap, int node, float size)
 		int cell = (int)(group - shared::CELL_GROUP_BASE);
 		float tile = size / shared::CELLS_PER_SIDE;
 		float cx = ((float)(cell % shared::CELLS_PER_SIDE) + 0.5f) * tile;
-		float cy = ((float)(cell / shared::CELLS_PER_SIDE) + 0.5f) * tile;
+		// A little below the tile's middle, clear of the tile's own label.
+		float cy = ((float)(cell / shared::CELLS_PER_SIDE) + 0.58f) * tile;
 		int count;
 		int index;
 		for (int i = 0; i < snap.node_count; i++)
@@ -503,7 +509,7 @@ fn Point interest_position(Snapshot* snap, int node, float size)
 			if (i == node) index = count;
 			count++;
 		}
-		return count == 1 ? (Point){ cx, cy } : ring(count, index, cx, cy, tile * 0.28f);
+		return count == 1 ? (Point){ cx, cy } : ring(count, index, cx, cy, tile * 0.24f);
 	}
 	return ring(snap.node_count, node, size / 2, size / 2, size * 0.36f);
 }
@@ -540,7 +546,7 @@ fn Layout layout_for(float width, float height, bool network, float one_row_head
 	l.narrow = width < NARROW;
 	l.one_row_header = width >= WIDE;
 	l.header = l.one_row_header ? one_row_header : (width < 520 ? 124 : 92);
-	float toolbar = network ? (width < 620 ? 76 : 40) : 0;
+	float toolbar = network ? 74 : 0;   // the topology tabs, and their description on its own line
 	float legend = width < 620 ? 70 : 44;
 	float panel = l.narrow ? 0 : panel_width;
 	float across = width - panel - 24;

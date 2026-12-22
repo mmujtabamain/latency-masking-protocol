@@ -108,6 +108,21 @@ fn void submit_live_loss(String value) { live_loss_changed(value); apply_live_im
 
 // ---- Small parts ------------------------------------------------------------------------------
 
+fn gpui::Element toggle(String text, bool on, ClickCallback on_click)
+{
+	return gpui::checkbox(text, on).text_size(12).text_color(0xD4D4D8FF)
+		.hover_bg(0x27272AFF).hover_text_color(0xFAFAFAFF)
+		.active_bg(0x3F3F46FF).active_text_color(0xFFFFFFFF)
+		.on_click(on_click);
+}
+
+fn gpui::Element small_button(String text, ClickCallback on_click, bool primary = false)
+{
+	return gpui::button(text).flex_none().padding_x(10).height(26).rounded(6).text_size(12)
+		.bg(primary ? 0xE4E4E7FF : SURFACE_2).text_color(primary ? 0x18181BFF : MUTED)
+		.hover_bg(primary ? 0xF4F4F5FF : 0x2E2E35FF).on_click(on_click);
+}
+
 fn gpui::Element label(String text, uint color = MUTED, float size = 12)
 {
 	return gpui::text(text).text_size(size).text_color(color);
@@ -121,7 +136,7 @@ fn gpui::Element chip(String text, uint color = MUTED)
 
 fn gpui::Element tab(String text, bool active, ClickCallback on_click)
 {
-	return gpui::button(text).flex_none().padding_x(14).height(30).rounded(6)
+	return gpui::button(text).flex_none().padding_x(14).height(30).rounded(6).text_size(13)
 		.bg(active ? ACCENT : SURFACE_2).text_color(active ? 0x0B0B0DFF : 0xD4D4D8FF)
 		.hover_bg(active ? ACCENT : 0x2E2E35FF).on_click(on_click);
 }
@@ -408,7 +423,7 @@ fn gpui::Element render_interests(netview::Snapshot* net, float size)
 	for (int i = 0; i < net.node_count; i++)
 	{
 		netview::Node* n = &net.nodes[i];
-		String caption = spatial ? netview::group_name(n.publication) : string::tformat("%d subs", n.subscription_count);
+		String caption = string::tformat("%d sub · %d↑ %d↓", n.subscription_count, n.grants_out, n.grants_in);
 		canvas = canvas.child(node_disc(n, at[i], radius, n.player == g_selected, caption));
 	}
 	return canvas;
@@ -454,8 +469,7 @@ fn gpui::Element render_inspector(netview::Snapshot* net)
 			.child(gpui::div().size(14, 14).rounded(4).bg(n.color))
 			.child(label(string::tformat("P%d", n.player), INK, 14).text_weight(600))
 			.child(gpui::div().flex_1())
-			.child(gpui::button("Clear").padding_x(8).height(22).rounded(5).bg(SURFACE_2).text_color(MUTED)
-				.on_click(&clear_selection)))
+			.child(small_button("Clear", &clear_selection)))
 		.child(row("Mode", netview::mode_name(n.mode)))
 		.child(row("Server RTT", ms_text(n.rtt_us)))
 		.child(row("Position", string::tformat("%.0f, %.0f", n.x, n.y)))
@@ -484,7 +498,8 @@ fn gpui::Element render_counters(netview::Snapshot* net)
 {
 	lmp::ServerMetrics* m = &net.metrics;
 	return section("LMP activity")
-		.child(row("Submissions", string::tformat("%.0f/s  (%d)", net.rates.submissions, m.submissions)))
+		.child(row("Movement inputs", string::tformat("%.0f/s  (%d)", net.rates.inputs, net.inputs)))
+		.child(row("List submissions", string::tformat("%.0f/s  (%d)", net.rates.submissions, m.submissions)))
 		.child(row("Relayed previews", string::tformat("%.0f/s  (%d)", net.rates.relayed, m.relayed)))
 		.child(row("Active grants", string::tformat("%d", net.grant_count)))
 		.child(row("Grants issued", string::tformat("%d  (%.1f/s)", m.grants, net.rates.grants)))
@@ -500,29 +515,27 @@ fn gpui::Element render_controls_panel()
 	gpui::Element box = section("Controls")
 		.child(label("Processing delay (ms before each input is simulated)", MUTED, 12))
 		.child(gpui::div().flex().items_center().gap(8)
-			.child(gpui::input("processing-delay").width(64).value(g_processing_delay.value())
+			.child(gpui::input("processing-delay").width(72).height(30).text_size(13).value(g_processing_delay.value())
 				.on_change(&processing_delay_changed).on_submit(&submit_processing_delay))
-			.child(gpui::button("Apply").padding_x(10).height(28).rounded(6).bg(0xE4E4E7FF).text_color(0x18181BFF)
-				.hover_bg(0xF4F4F5FF).on_click(&apply_processing_delay)))
+			.child(small_button("Apply", &apply_processing_delay, true)))
 		.child(label(g_processing_delay.invalid ? string::tformat("Enter 0 to %d ms.", shared::MAX_DELAY_MS)
 			: string::tformat("Active: %d ms", applied), g_processing_delay.invalid ? WARN : FAINT, 11))
 		.child(label("Server send delay (ms) and loss (%)", MUTED, 12))
 		.child(gpui::div().flex().items_center().gap(8)
-			.child(gpui::input("live-delay").width(52).value(g_live_delay.value())
+			.child(gpui::input("live-delay").width(64).height(30).text_size(13).value(g_live_delay.value())
 				.on_change(&live_delay_changed).on_submit(&submit_live_delay))
-			.child(gpui::input("live-loss").width(44).value(g_live_loss.value())
+			.child(gpui::input("live-loss").width(56).height(30).text_size(13).value(g_live_loss.value())
 				.on_change(&live_loss_changed).on_submit(&submit_live_loss))
-			.child(gpui::button("Set").padding_x(10).height(28).rounded(6).bg(0xE4E4E7FF).text_color(0x18181BFF)
-				.hover_bg(0xF4F4F5FF).on_click(&apply_live_impairment_clicked)))
+			.child(small_button("Set", &apply_live_impairment_clicked, true)))
 		.child(label(g_live_invalid ? "Delay 0 or more, loss 0 to 100." :
 			string::tformat("Active: %d ms, %d%% loss on every datagram the server sends (slows the server path, not peer links)",
 				mem::@atomic_load(g_live_delay_ms), mem::@atomic_load(g_live_loss_percent)), g_live_invalid ? WARN : FAINT, 11))
-		.child(gpui::checkbox("Relay inputs to relay-mode clients", relay).on_click(&toggle_relay));
+		.child(toggle("Relay inputs to relay-mode clients", relay, &toggle_relay));
 	if (g_view == View.WORLD)
 	{
-		box = box.child(gpui::checkbox("Show interest cells", g_show_cells).on_click(&toggle_cells))
-			.child(gpui::checkbox("Show grant arrows", g_show_grants).on_click(&toggle_grants))
-			.child(gpui::checkbox("Show movement trails", g_show_trails).on_click(&toggle_trails));
+		box = box.child(toggle("Show interest cells", g_show_cells, &toggle_cells))
+			.child(toggle("Show grant arrows", g_show_grants, &toggle_grants))
+			.child(toggle("Show movement trails", g_show_trails, &toggle_trails));
 	}
 	return box;
 }
@@ -532,7 +545,7 @@ fn gpui::Element render_feed(netview::Snapshot* net)
 	gpui::Element box = section("Activity")
 		.child(gpui::div().flex().items_center()
 			.child(label("Grants, transfers, introductions, joins", FAINT, 11).flex_1())
-			.child(gpui::button("Clear").padding_x(8).height(22).rounded(5).bg(SURFACE_2).text_color(MUTED).on_click(&clear_feed)));
+			.child(small_button("Clear", &clear_feed)));
 	if (!net.feed_count) return box.child(label("Nothing yet.", FAINT, 12));
 	for (int age = 0; age < net.feed_count && age < 16; age++)
 	{
@@ -629,9 +642,10 @@ fn gpui::Element render()
 	if (!layout.narrow) main = main.flex_1().overflow_hidden();
 	if (g_view == View.NETWORK)
 	{
-		gpui::Element bar = gpui::div().flex().flex_wrap(1).gap(8).items_center().justify_center().width(size)
-			.child(tab("Connections", g_topology == Topology.CONNECTIONS, &show_connections))
-			.child(tab("Interests", g_topology == Topology.INTERESTS, &show_interests))
+		gpui::Element bar = gpui::div().flex().flex_col().gap(6).items_center().width(size)
+			.child(gpui::div().flex().gap(8)
+				.child(tab("Connections", g_topology == Topology.CONNECTIONS, &show_connections))
+				.child(tab("Interests", g_topology == Topology.INTERESTS, &show_interests)))
 			.child(label(g_topology == Topology.CONNECTIONS
 				? "Default topology: the server star with the direct peer links on top"
 				: "Interest topology: who publishes where and the directed grants per group", FAINT, 12));

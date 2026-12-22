@@ -103,7 +103,7 @@ fn int network_thread(void* argument)
 			for (int i = 0; i < world.count; i++)
 			{
 				g_display[i] = g_remote.display(&world.boxes[i], &g_remote_motion, session.movement(), now, at);
-				g_paths[i] = g_remote.path(session.core, world.boxes[i].id, at);
+				g_paths[i] = g_remote.path(session.core, world.boxes[i].id, at, g_mode);
 			}
 			g_stats = game::stats(session, &g_remote);
 		}

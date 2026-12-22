@@ -142,9 +142,10 @@ fn void rates_are_smoothed_per_second() @test
 	netview::Snapshot snap;
 	snap.capture(core, {}, 0);
 	core.metrics.submissions += 60;
-	snap.capture(core, {}, 500_000);
-	// First interval: 60 in 0.5 s smoothed from 0 with weight 0.3 is 36/s.
+	snap.capture(core, {}, 500_000, 30);
+	// First interval: 60 in 0.5 s smoothed from 0 with weight 0.3 is 36/s; 30 inputs make 18/s.
 	assert(math::abs(snap.rates.submissions - 36.0) < 1e-9);
+	assert(math::abs(snap.rates.inputs - 18.0) < 1e-9 && snap.inputs == 30);
 	snap.capture(core, {}, 1_000_000);
 	assert(snap.rates.submissions < 36.0);
 }
@@ -184,9 +185,10 @@ fn void layouts_place_nodes_on_rings_and_in_cells() @test
 	snap.nodes[1].publication = shared::CELL_GROUP_BASE + 24;
 	snap.nodes[2].publication = shared::CELL_GROUP_BASE + 24;
 	assert(netview::is_spatial(&snap));
-	// Alone in cell 0: the tile's centre. Cell 24 is the bottom-right tile of 5x5 in a 500 square.
+	// Alone in cell 0: the tile's centre, a little low to clear its label. Cell 24 is the
+	// bottom-right tile of 5x5 in a 500 square.
 	netview::Point p0 = netview::interest_position(&snap, 0, 500);
-	assert(p0.x == 50 && p0.y == 50);
+	assert(p0.x == 50 && math::abs(p0.y - 58) < 1e-3);
 	netview::Point p1 = netview::interest_position(&snap, 1, 500);
 	netview::Point p2 = netview::interest_position(&snap, 2, 500);
 	assert(p1.x > 400 && p1.y > 400 && p2.x > 400 && p2.y > 400);
@@ -223,7 +225,7 @@ fn void window_layout_follows_the_breakpoints() @test
 
 	netview::Layout medium = netview::layout_for(1000, 800, true, 52, 320);
 	assert(!medium.narrow && !medium.one_row_header && medium.header == 92);
-	assert(medium.canvas <= 1000 - 320 - 24 && medium.canvas <= 800 - 92 - 40 - 44 - 24);
+	assert(medium.canvas <= 1000 - 320 - 24 && medium.canvas <= 800 - 92 - 74 - 44 - 24);
 
 	// The server-1x2 preset column: about 640 x 1000. The canvas takes the width, the panel goes below.
 	netview::Layout column = netview::layout_for(640, 1000, true, 52, 320);

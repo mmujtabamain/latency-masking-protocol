@@ -83,18 +83,21 @@ fn void update_path_tells_direct_relay_and_server_apart() @test
 	assert(view.path(core, 5, now) == UpdatePath.SERVER, "no preview yet");
 
 	r.last_preview = now - 10_000;
-	assert(view.path(core, 5, now) == UpdatePath.RELAY, "previews on no direct route come from the relay");
+	assert(view.path(core, 5, now, Mode.RELAY) == UpdatePath.RELAY, "relay mode only gets relayed previews");
+	// Peer modes get previews only on direct routes, even right after a transfer replaced the grant.
+	assert(view.path(core, 5, now, Mode.ADAPTIVE) == UpdatePath.DIRECT);
+	assert(view.path(core, 5, now, Mode.MESH) == UpdatePath.DIRECT);
 
 	core.grants[0] = { .used = true, .id = 3, .publisher = 41, .subscriber = 9, .last_preview = now - 20_000 };
-	assert(view.path(core, 5, now) == UpdatePath.DIRECT);
-	assert(view.path(null, 5, now) == UpdatePath.RELAY);
+	assert(view.path(core, 5, now, Mode.RELAY) == UpdatePath.DIRECT, "a live grant is direct in any mode");
+	assert(view.path(null, 5, now, Mode.RELAY) == UpdatePath.RELAY);
 
 	// A grant to someone else, or one that went quiet, is not this player's direct route.
 	core.grants[0].subscriber = 8;
-	assert(view.path(core, 5, now) == UpdatePath.RELAY);
+	assert(view.path(core, 5, now, Mode.RELAY) == UpdatePath.RELAY);
 	core.grants[0].subscriber = 9;
 	core.grants[0].last_preview = now - game::ROUTE_IDLE_US;
-	assert(view.path(core, 5, now) == UpdatePath.RELAY);
+	assert(view.path(core, 5, now, Mode.RELAY) == UpdatePath.RELAY);
 
 	// Once previews stop altogether the player is back on snapshots.
 	r.last_preview = now - game::ROUTE_IDLE_US;

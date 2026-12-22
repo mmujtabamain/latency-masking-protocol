@@ -156,7 +156,10 @@ fn String UpdatePath.label(self)
 	}
 }
 
-fn UpdatePath RemoteView.path(&self, lmp::ClientCore* core, int id, long now)
+// Relay mode receives previews only from the server relay and the peer modes only on direct
+// routes, so a recent preview's path follows from the mode. A grant from that publisher that
+// carried a preview recently also counts as direct (in any mode).
+fn UpdatePath RemoteView.path(&self, lmp::ClientCore* core, int id, long now, Mode mode = Mode.ADAPTIVE)
 {
 	Remote* r = self.find(id, false);
 	if (!r || !r.session || !r.last_preview || now - r.last_preview >= ROUTE_IDLE_US) return UpdatePath.SERVER;
@@ -168,7 +171,7 @@ fn UpdatePath RemoteView.path(&self, lmp::ClientCore* core, int id, long now)
 				now - g.last_preview < ROUTE_IDLE_US) return UpdatePath.DIRECT;
 		}
 	}
-	return UpdatePath.RELAY;
+	return mode == Mode.RELAY || mode == Mode.SERVER ? UpdatePath.RELAY : UpdatePath.DIRECT;
 }
 
 // Marks that a preview for this session arrived (route is active).

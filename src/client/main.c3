@@ -28,7 +28,7 @@ const int VIEW_WIDTH    = 900;
 const int VIEW_HEIGHT   = 600;
 const int MARKER_WIDTH  = 64;
 const int MARKER_HEIGHT = 24;
-const int CONTROL_PANEL_INSET = 124;
+const int CONTROL_PANEL_INSET = 144;
 
 struct MarkerPosition
 {
@@ -137,7 +137,7 @@ fn bool set_world(WorldState* world, uint attempt, Session* session)
 	for (int i = 0; i < world.count; i++)
 	{
 		g_display[i] = g_remote.display(&world.boxes[i], &g_remote_motion, session.movement(), clock::now(), now_us);
-		g_paths[i] = g_remote.path(session.core, world.boxes[i].id, now_us);
+		g_paths[i] = g_remote.path(session.core, world.boxes[i].id, now_us, g_mode);
 	}
 	g_client.world = *world;
 	g_client.state = UiState.CONNECTED;
@@ -466,12 +466,17 @@ fn void toggle_paths()
 
 fn gpui::Element render_paths_toggle()
 {
-	gpui::Element row = gpui::div().flex().items_center().gap(10)
-		.child(gpui::checkbox("Show update paths", g_show_paths).on_click(&toggle_paths));
-	if (!g_show_paths) return row;
-	return row.child(path_swatch(PATH_DIRECT, "direct peer"))
-		.child(path_swatch(PATH_RELAY, "server relay"))
-		.child(path_swatch(PATH_SERVER, "snapshots only"));
+	gpui::Element toggle = gpui::checkbox("Show update paths", g_show_paths)
+		.text_size(12).text_color(0xD4D4D8FF)
+		.hover_bg(0x27272AFF).hover_text_color(0xFAFAFAFF)
+		.active_bg(0x3F3F46FF).active_text_color(0xFFFFFFFF)
+		.on_click(&toggle_paths);
+	if (!g_show_paths) return toggle;
+	return gpui::div().flex().flex_col().gap(4).child(toggle)
+		.child(gpui::div().flex().flex_wrap(1).gap(10).padding_left(28)
+			.child(path_swatch(PATH_DIRECT, "direct peer"))
+			.child(path_swatch(PATH_RELAY, "server relay"))
+			.child(path_swatch(PATH_SERVER, "snapshots only")));
 }
 
 fn gpui::Element path_swatch(uint color, String text)
