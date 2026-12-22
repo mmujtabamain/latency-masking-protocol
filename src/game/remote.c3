@@ -136,6 +136,41 @@ fn Position Remote.offset_value(&self, long now)
 	return { self.offset.x * k, self.offset.y * k };
 }
 
+// Which path a remote player's displayed motion comes from now: a direct peer route (a grant
+// from that publisher that carried a preview recently), server-relayed previews (previews arrive
+// but on no direct route), or only the server's snapshots (interpolation).
+enum UpdatePath : char
+{
+	SERVER,
+	RELAY,
+	DIRECT,
+}
+
+fn String UpdatePath.label(self)
+{
+	switch (self)
+	{
+		case SERVER: return "server";
+		case RELAY: return "relay";
+		case DIRECT: return "direct";
+	}
+}
+
+fn UpdatePath RemoteView.path(&self, lmp::ClientCore* core, int id, long now)
+{
+	Remote* r = self.find(id, false);
+	if (!r || !r.session || !r.last_preview || now - r.last_preview >= ROUTE_IDLE_US) return UpdatePath.SERVER;
+	if (core)
+	{
+		foreach (&g : core.grants)
+		{
+			if (g.used && g.publisher == r.session && g.subscriber == core.session && g.last_preview &&
+				now - g.last_preview < ROUTE_IDLE_US) return UpdatePath.DIRECT;
+		}
+	}
+	return UpdatePath.RELAY;
+}
+
 // Marks that a preview for this session arrived (route is active).
 fn void RemoteView.on_preview(&self, lmp::ClientCore* core, ulong session, long now)
 {

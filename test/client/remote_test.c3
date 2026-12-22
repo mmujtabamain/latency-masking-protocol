@@ -66,3 +66,38 @@ fn void display_smooths_corrections_and_falls_back_without_a_route() @test
 	shown = view.display(&world.boxes[1], &history, &rx, start, 400_000);
 	assert(view.metrics.fallbacks == 1);
 }
+
+// The client's "update paths": direct when a grant from that publisher carried a preview
+// recently, relay when previews arrive on no direct route, server when only snapshots move it.
+fn void update_path_tells_direct_relay_and_server_apart() @test
+{
+	RemoteView view;
+	lmp::ClientCore* core = mem::new(lmp::ClientCore);
+	defer mem::free(core);
+	core.session = 9;
+	long now = 10_000_000;
+
+	assert(view.path(core, 5, now) == UpdatePath.SERVER, "unknown player: snapshots only");
+	Remote* r = view.find(5, true);
+	r.session = 41;
+	assert(view.path(core, 5, now) == UpdatePath.SERVER, "no preview yet");
+
+	r.last_preview = now - 10_000;
+	assert(view.path(core, 5, now) == UpdatePath.RELAY, "previews on no direct route come from the relay");
+
+	core.grants[0] = { .used = true, .id = 3, .publisher = 41, .subscriber = 9, .last_preview = now - 20_000 };
+	assert(view.path(core, 5, now) == UpdatePath.DIRECT);
+	assert(view.path(null, 5, now) == UpdatePath.RELAY);
+
+	// A grant to someone else, or one that went quiet, is not this player's direct route.
+	core.grants[0].subscriber = 8;
+	assert(view.path(core, 5, now) == UpdatePath.RELAY);
+	core.grants[0].subscriber = 9;
+	core.grants[0].last_preview = now - game::ROUTE_IDLE_US;
+	assert(view.path(core, 5, now) == UpdatePath.RELAY);
+
+	// Once previews stop altogether the player is back on snapshots.
+	r.last_preview = now - game::ROUTE_IDLE_US;
+	assert(view.path(core, 5, now) == UpdatePath.SERVER);
+	assert(UpdatePath.DIRECT.label() == "direct" && UpdatePath.RELAY.label() == "relay" && UpdatePath.SERVER.label() == "server");
+}

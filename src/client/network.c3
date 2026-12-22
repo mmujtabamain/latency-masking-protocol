@@ -17,6 +17,7 @@ bool g_network_running;
 Mode g_mode = Mode.SERVER;
 RemoteView g_remote;
 Position[shared::MAX_CLIENTS] g_display;
+UpdatePath[shared::MAX_CLIENTS] g_paths;   // where each remote player's motion comes from now
 game::SessionStats g_stats;
 
 fn void on_protocol_event(void* context, lmp::Event* e)
@@ -100,6 +101,7 @@ fn int network_thread(void* argument)
 			for (int i = 0; i < world.count; i++)
 			{
 				g_display[i] = g_remote.display(&world.boxes[i], &g_remote_motion, session.movement(), now, at);
+				g_paths[i] = g_remote.path(session.core, world.boxes[i].id, at);
 			}
 			g_stats = game::stats(session, &g_remote);
 		}

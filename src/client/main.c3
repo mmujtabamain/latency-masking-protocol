@@ -28,7 +28,7 @@ const int VIEW_WIDTH    = 900;
 const int VIEW_HEIGHT   = 600;
 const int MARKER_WIDTH  = 64;
 const int MARKER_HEIGHT = 24;
-const int CONTROL_PANEL_INSET = 96;
+const int CONTROL_PANEL_INSET = 124;
 
 struct MarkerPosition
 {
@@ -59,6 +59,7 @@ bool g_stop;
 bool g_focus_pending;
 bool g_show_server_positions;
 bool g_show_diagnostics;
+bool g_show_paths = true;
 UiState g_last_ui_state;
 int g_sending_delay_ms;
 DelayField g_sending_delay = { .draft[0] = '0', .length = 1 };
@@ -136,6 +137,7 @@ fn bool set_world(WorldState* world, uint attempt, Session* session)
 	for (int i = 0; i < world.count; i++)
 	{
 		g_display[i] = g_remote.display(&world.boxes[i], &g_remote_motion, session.movement(), clock::now(), now_us);
+		g_paths[i] = g_remote.path(session.core, world.boxes[i].id, now_us);
 	}
 	g_client.world = *world;
 	g_client.state = UiState.CONNECTED;
@@ -441,7 +443,54 @@ fn MarkerPosition marker_position(float dx, float dy, float half_width, float ha
 	return projected;
 }
 
-fn gpui::Element render_world(WorldState* world, Position camera, Position[] positions)
+const uint PATH_DIRECT = 0x34D399FF;
+const uint PATH_RELAY = 0x60A5FAFF;
+const uint PATH_SERVER = 0xA1A1AAFF;
+
+fn uint path_color(UpdatePath path)
+{
+	switch (path)
+	{
+		case DIRECT: return PATH_DIRECT;
+		case RELAY: return PATH_RELAY;
+		case SERVER: return PATH_SERVER;
+	}
+}
+
+fn void toggle_paths()
+{
+	g_show_paths = !g_show_paths;
+	focus_world();
+	(void)gpui::notify();
+}
+
+fn gpui::Element render_paths_toggle()
+{
+	gpui::Element row = gpui::div().flex().items_center().gap(10)
+		.child(gpui::checkbox("Show update paths", g_show_paths).on_click(&toggle_paths));
+	if (!g_show_paths) return row;
+	return row.child(path_swatch(PATH_DIRECT, "direct peer"))
+		.child(path_swatch(PATH_RELAY, "server relay"))
+		.child(path_swatch(PATH_SERVER, "snapshots only"));
+}
+
+fn gpui::Element path_swatch(uint color, String text)
+{
+	return gpui::div().flex().items_center().gap(4)
+		.child(gpui::div().size(9, 9).rounded(5).bg(color))
+		.child(gpui::text(text).text_size(11).text_color(0xA1A1AAFF));
+}
+
+// The path badge under a remote player: which route its displayed motion comes from now.
+fn gpui::Element path_badge(UpdatePath path, float x, float y)
+{
+	uint color = path_color(path);
+	return gpui::div().absolute().left(x - 30).top(y + shared::BOX_SIZE / 2 + 3).width(60).flex().justify_center()
+		.child(gpui::div().padding_x(6).height(16).rounded(8).bg(0x18181BE6).border(1).border_color(color).flex().items_center()
+			.child(gpui::text(path.label()).text_size(10).text_color(color)));
+}
+
+fn gpui::Element render_world(WorldState* world, Position camera, Position[] positions, UpdatePath[] paths)
 {
 	gpui::Element view = gpui::div().size_full().relative().overflow_hidden().focus_target("world").focus_tab_stop(true)
 		.on_key_down(&key_down)
@@ -481,6 +530,7 @@ fn gpui::Element render_world(WorldState* world, Position camera, Position[] pos
 		if (math::abs(dx) < center_x + half_box && math::abs(dy) < center_y + half_box)
 		{
 			view = view.child(shared::player_square(box, center_x + dx, center_y + dy, shared::BOX_SIZE, false));
+			if (g_show_paths) view = view.child(path_badge(paths[i], center_x + dx, center_y + dy));
 			continue;
 		}
 
@@ -489,15 +539,25 @@ fn gpui::Element render_world(WorldState* world, Position camera, Position[] pos
 		view = view.child(gpui::div().absolute()
 			.left(center_x + point.x - MARKER_WIDTH / 2).top(center_y + point.y - MARKER_HEIGHT / 2)
 			.size(MARKER_WIDTH, MARKER_HEIGHT).rounded(5).bg(shared::FIELD_BACKGROUND)
-			.border(1).border_color(box.color).center()
+			.border(1).border_color(g_show_paths ? path_color(paths[i]) : box.color).center()
 			.child(gpui::textf("%s %d", marker_direction(dx, dy), box.id).text_size(11).text_color(0xFFFFFFFF)));
 	}
 
 	return view.child(shared::player_square(self, center_x, center_y, shared::BOX_SIZE, true))
 		.child(gpui::div().absolute().left(12).top(10).padding_x(8).padding_y(4).rounded(5).bg(shared::FIELD_BACKGROUND)
-			.child(gpui::textf("Client %d  ·  %d connected  ·  WASD / arrows", self.id, world.count)
+			.child(gpui::textf("Client %d  ·  %d connected  ·  WASD / arrows%s", self.id, world.count,
+				g_show_paths ? path_summary(world, paths) : "")
 				.text_size(12).text_color(0xD4D4D8FF)))
 		.child(gpui::div().absolute().left(0).right(0).top(0).bottom(CONTROL_PANEL_INSET).on_mouse_down(&focus_world));
+}
+
+fn String path_summary(WorldState* world, UpdatePath[] paths)
+{
+	BoxState* self = game::local_box(world);
+	int[3] counts;
+	for (int i = 0; i < world.count; i++) if (!self || world.boxes[i].id != self.id) counts[paths[i].ordinal]++;
+	return string::tformat("  ·  %d direct, %d relay, %d server", counts[UpdatePath.DIRECT.ordinal],
+		counts[UpdatePath.RELAY.ordinal], counts[UpdatePath.SERVER.ordinal]);
 }
 
 fn gpui::Element render()
@@ -508,7 +568,12 @@ fn gpui::Element render()
 	Clock now = clock::now();
 	Position camera = g_prediction.position;
 	Position[shared::MAX_CLIENTS] positions;
-	for (int i = 0; i < world.count; i++) positions[i] = g_display[i];
+	UpdatePath[shared::MAX_CLIENTS] paths;
+	for (int i = 0; i < world.count; i++)
+	{
+		positions[i] = g_display[i];
+		paths[i] = g_paths[i];
+	}
 	game::SessionStats stats = g_stats;
 	char[256] error_buffer;
 	int error_length = g_client.error_length;
@@ -529,11 +594,12 @@ fn gpui::Element render()
 	if (state == UiState.CONNECTED)
 	{
 		gpui::Element view = gpui::div().size_full().relative().overflow_hidden()
-			.child(render_world(&world, camera, positions[:world.count]))
+			.child(render_world(&world, camera, positions[:world.count], paths[:world.count]))
 			.child(gpui::div().absolute().left(12).bottom(8).padding_x(10).padding_y(6).rounded(6)
 				.bg(0x18181BFF).flex().flex_col().gap(6)
 				.child(render_sending_delay())
 				.child(render_server_positions_toggle())
+				.child(render_paths_toggle())
 				.child(render_diagnostics_toggle()));
 		if (g_show_diagnostics) view = view.child(render_diagnostics(&stats));
 		return view;
