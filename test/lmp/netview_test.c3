@@ -236,7 +236,17 @@ fn void window_layout_follows_the_breakpoints() @test
 
 	// A short, narrow window still gets a usable canvas no wider than the window.
 	netview::Layout small = netview::layout_for(420, 300, true, 52, 320);
-	assert(small.narrow && small.header == 124);
+	assert(small.narrow && small.compact && small.header == 124);
+	for (int i = 0; i < 2; i++)
+	{
+		float width = i == 0 ? 838 : 556;
+		netview::Layout visible = netview::layout_for(width, 916, true, 52, 280);
+		netview::Layout hidden = netview::layout_for(width, 916, true, 52, 0);
+		assert(visible.narrow && !visible.compact);
+		assert(visible.canvas == hidden.canvas && visible.canvas <= width - 24);
+	}
+	assert(netview::layout_for(519, 600, false, 52, 0).compact);
+	assert(!netview::layout_for(520, 600, false, 52, 0).compact);
 	assert(small.canvas >= 160 && small.canvas <= 420 - 24);
 	// With the side panel hidden the canvas takes the full width.
 	netview::Layout wide_open = netview::layout_for(1000, 1400, false, 52, 0);

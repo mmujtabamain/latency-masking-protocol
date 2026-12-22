@@ -582,6 +582,7 @@ const float NARROW = 860;
 struct Layout
 {
 	bool narrow;
+	bool compact;
 	bool one_row_header;
 	float header;
 	float canvas;
@@ -592,7 +593,8 @@ fn Layout layout_for(float width, float height, bool network, float one_row_head
 	Layout l;
 	l.narrow = width < NARROW;
 	l.one_row_header = width >= WIDE;
-	l.header = l.one_row_header ? one_row_header : (width < 520 ? 124 : 92);
+	l.compact = width < 520;
+	l.header = l.one_row_header ? one_row_header : (l.compact ? 124 : 92);
 	float toolbar = network ? 40 : 0;   // the topology tabs
 	float legend = width < 620 ? 44 : 28;
 	float panel = l.narrow ? 0 : panel_width;
