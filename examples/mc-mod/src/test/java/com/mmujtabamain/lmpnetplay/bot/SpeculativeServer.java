@@ -129,6 +129,7 @@ final class SpeculativeServer extends MinecraftServer {
 		getGameRules().set(GameRules.SPAWN_MOBS, false, this);
 		getGameRules().set(GameRules.RANDOM_TICK_SPEED, 0, this);
 		getGameRules().set(GameRules.ADVANCE_TIME, false, this);
+		getGameRules().set(GameRules.NATURAL_HEALTH_REGENERATION, false, this);
 		getGameRules().set(GameRules.ADVANCE_WEATHER, false, this);
 		getPlayerList().setViewDistance(view);
 		ready = true;

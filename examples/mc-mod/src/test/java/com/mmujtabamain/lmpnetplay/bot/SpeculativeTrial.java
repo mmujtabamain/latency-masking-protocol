@@ -141,7 +141,7 @@ public final class SpeculativeTrial {
 		bx = 200;
 		by = -60;
 		bz = 200;
-		command("gamerule spawn_mobs false", "gamerule random_tick_speed 0", "gamerule advance_time false", "gamerule advance_weather false",
+		command("gamerule spawn_mobs false", "gamerule random_tick_speed 0", "gamerule advance_time false", "gamerule natural_health_regeneration false", "gamerule advance_weather false",
 			"tp Alice 200.5 -60 200.5 0 0", "tp Bob 204.5 -60 200.5 0 0");
 		ticks(40);
 		command("effect clear Alice", "effect give Bob instant_health 1 10 true", "kill @e[type=!player]", "fill 190 -60 190 214 -45 214 air", "fill 190 -61 190 214 -61 214 grass_block",
