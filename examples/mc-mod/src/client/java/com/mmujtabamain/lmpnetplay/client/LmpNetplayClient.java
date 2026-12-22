@@ -16,6 +16,7 @@ public class LmpNetplayClient implements ClientModInitializer
     public void onInitializeClient()
     {
         LmpNetplay.LOGGER.info("LMP Netplay client initializing");
+        if (Boolean.getBoolean("lmp.selftest")) SelfTest.run(); // tools-client-check.sh: never returns
         ClientSide.config = ConfigApiJava.registerAndLoadConfig(ClientConfig::new, RegisterType.CLIENT);
         ClientSide.init();
         Overlay.init();

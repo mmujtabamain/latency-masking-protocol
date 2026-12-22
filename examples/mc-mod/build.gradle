@@ -38,6 +38,7 @@ loom {
 		// -PlmpTrace logs every operation's path (Trace.java) in any of these runs.
 		configureEach {
 			if (project.hasProperty("lmpTrace")) vmArg "-Dlmp.trace=true"
+			if (project.hasProperty("lmpSelfTest")) vmArg "-Dlmp.selftest=true"
 		}
 		// Two offline clients for local LMP checks: ./gradlew runClientAlice / runClientBob
 		// (each in its own run directory) against ./gradlew runServer.

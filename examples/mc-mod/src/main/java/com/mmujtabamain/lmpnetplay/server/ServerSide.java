@@ -14,6 +14,7 @@ import com.mmujtabamain.lmpnetplay.lmp.LmpConfig;
 import com.mmujtabamain.lmpnetplay.lmp.LmpServer;
 import com.mmujtabamain.lmpnetplay.net.ActionSequencePayload;
 import com.mmujtabamain.lmpnetplay.net.LmpPayload;
+import com.mmujtabamain.lmpnetplay.speculative.SpeculativeServer;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.HashMap;
@@ -96,12 +97,12 @@ public final class ServerSide {
 			if (core != null) core.disconnect(id);
 		});
 		EntityTrackingEvents.START_TRACKING.register((entity, viewer) -> {
-			if (!(entity instanceof ServerPlayer publisher) || publisher == viewer) return;
+			if (!(entity instanceof ServerPlayer publisher) || publisher == viewer || SpeculativeServer.owns(entity)) return;
 			tracking.add(pair(publisher.getId(), viewer.getId()));
 			if (core != null) core.interest(publisher.getId(), viewer.getId(), true, now());
 		});
 		EntityTrackingEvents.STOP_TRACKING.register((entity, viewer) -> {
-			if (!(entity instanceof ServerPlayer publisher) || publisher == viewer) return;
+			if (!(entity instanceof ServerPlayer publisher) || publisher == viewer || SpeculativeServer.owns(entity)) return;
 			tracking.remove(pair(publisher.getId(), viewer.getId()));
 			if (core != null) core.interest(publisher.getId(), viewer.getId(), false, now());
 		});
@@ -148,6 +149,7 @@ public final class ServerSide {
 
 	/** Vanilla is sending this player's state to its viewers now (ServerEntityMixin). */
 	public static void broadcast(ServerPlayer player) {
+		if (SpeculativeServer.owns(player)) return;
 		coverage.broadcast(player.getId());
 		Trace.log("server-broadcast", "state", player.getId(), 0);
 	}
