@@ -82,37 +82,35 @@ transfers existing routes to the new group in one control message.
   30 s leases renewed every 10 s, 30 s cooldown doubling to 5 minutes.
 - The client's **Show peer diagnostics** checkbox shows routes, RTTs, matched lead, pending
   previews, corrections, expiries and fallbacks. Unknown measurements read "unknown".
-- The client's **Show update paths** checkbox (on by default) badges each remote player with where
-  its displayed motion comes from right now: **direct** (a grant from that player carried a
-  preview in the last 250 ms), **relay** (previews arrive, but on no direct route: the server
-  relay) or **server** (snapshots and interpolation only). The status line counts each.
+- The client's bottom bar has **Random motion** (the player walks itself around the world, turning
+  away from walls; held keys still steer; `client --random-motion` turns it on at launch) and
+  **Debug**, which unfolds the sending delay, server positions, update paths and peer diagnostics.
+  With **Show update paths** on (the default), each remote player carries a small dot: green
+  **direct** (a preview arrived on a direct route in the last 250 ms), blue **relay** (previews
+  arrive, but not on a direct route) or grey **server** (snapshots and interpolation only).
 
 ## The server window
 
-`./run.sh server` opens a window with a header (players, peer links, introductions, grants,
-interest mode) and two views:
+`./run.sh server` opens a window with a slim header (players, peer links, spatial when on), the
+World and Network tabs and a **Details** toggle for the side panel. Every directed route is a
+faint track with small comets running from publisher to recipient, coloured by interest group.
 
-- **World**: the map with the 5×5 interest cells, movement trails, an arrow per active grant
-  (publisher → recipient, coloured by group) and the players. Click a player to select it: its
-  3×3 interest neighbourhood is shaded and its grants stay bright while the rest dim.
+- **World**: the map with the 5×5 interest cells, short movement trails, the routes and the
+  players. Click a player to select it: its 3×3 interest neighbourhood is shaded and its routes
+  stay bright while the rest dim.
 - **Network**, with two topologies:
-  - **Connections** (the default topology): every client on the server star, labelled with the
-    RTT it reports, plus the direct peer links on top. A link is solid with an arrow for each
-    direction that holds a grant; an introduction with no grant yet is amber and sparse.
-  - **Interests**: who publishes where. In spatial mode each cell group is a tile with its
-    publisher and subscriber counts and the players sit in their publication cell; otherwise
-    every player hangs off the global hub. Arrows are the directed grants, coloured by group,
-    and a selected player's subscriptions are outlined.
+  - **Connections** (the default topology): every client on the server star plus the direct peer
+    routes on top; an introduction with no grant yet is amber.
+  - **Interests**: in spatial mode each cell group is a tile and the players sit in their
+    publication cell; otherwise every player hangs off the global hub. A selected player's
+    subscriptions are outlined.
 
-The side panel has the selected player (mode, server RTT, publication group, subscriptions,
-routes in and out), live counters (submissions and relayed previews per second, active and
-issued grants, revocations, transfers, rejections), controls and an activity feed of grants,
-transfers, ended grants, introductions, joins and leaves. The controls set the processing delay,
-a live delay and loss on every datagram the server sends (it slows the server path only, so
-direct routes become worth more and adaptive clients admit them), switch the server relay on or
-off, and toggle the world overlays. The window draws from a copy the ENet thread captures every
-100 ms (`src/shared/netview.c3`); the server never sees peer RTTs or preview traffic, so the
-window shows only what it knows.
+The side panel shows the selected player (mode, server RTT, publication group, routes in and out),
+input rate and route counts, the folded **Controls** (processing delay, a live delay and loss on
+every datagram the server sends, the server relay, overlay toggles) and a short activity feed of
+routes opened, moved between cells, closed, and introductions. The window draws from a copy the
+ENet thread captures every 100 ms (`src/shared/netview.c3`); the server never sees peer RTTs or
+preview traffic, so the window shows only what it knows.
 
 Trusted LAN or one machine only: introductions correlate handshakes, they do not authenticate
 hostile peers, and there is no NAT traversal or relaying through peers.
