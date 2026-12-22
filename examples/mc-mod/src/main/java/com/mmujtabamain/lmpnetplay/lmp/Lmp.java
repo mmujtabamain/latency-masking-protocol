@@ -29,6 +29,10 @@ public final class Lmp {
 
 	public static final int MODE_RELAY = 1;
 	public static final int MODE_PEERS = 2;
+	/** Direct-preview profile (spec 9.7): routes to this subscriber need no measured saving, no caps. */
+	public static final int MODE_MESH = 4;
+	/** Direct-preview profile: routes need no measured saving; caps still apply. */
+	public static final int MODE_RANDOM = 8;
 
 	/** SUBSCRIPTION status. */
 	public static final int SUB_OK = 0;

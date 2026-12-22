@@ -26,6 +26,10 @@ class FlowTest {
 		long serverRtt = 40_000;
 
 		LmpClient join(int conn) {
+			return join(conn, Lmp.MODE_PEERS);
+		}
+
+		LmpClient join(int conn, int mode) {
 			int port = 30000 + conn;
 			LmpClient[] self = new LmpClient[1];
 			LmpClient c = new LmpClient(config, new LmpClient.Host() {
@@ -50,9 +54,11 @@ class FlowTest {
 				}
 
 				public void hangup(int link) {
-					links.remove(link);
+					// Like a closed TCP link: the other side hears of it.
+					int[] other = links.remove(link);
+					if (other != null && links.remove(other[1]) != null) clients.get(other[0]).peerClosed(other[1], now);
 				}
-			}, true);
+			}, mode);
 			self[0] = c;
 			clients.put(conn, c);
 			server.connect(conn, conn, 0x7F000001, 40000 + conn);
@@ -255,5 +261,130 @@ class FlowTest {
 		assertTrue(w.server.grants().isEmpty());
 		assertTrue(ab[1].grants().isEmpty());
 		assertNull(ab[1].playerOf(ab[0].session));
+	}
+
+	// ---------------------------------------------------------------------------------------
+	// Modes and live settings (the mod's /config and Mod Menu settings).
+
+	static byte[] element(int v) {
+		byte[] e = new byte[40];
+		e[0] = (byte) v;
+		return e;
+	}
+
+	@Test
+	void relayModeGetsActionsFromTheServerWithoutARoute() {
+		World w = new World();
+		w.server.serverWait = 50_000;
+		LmpClient a = w.join(1), b = w.join(2, Lmp.MODE_RELAY);
+		w.run(500_000);
+		w.server.interest(1, 2, true, w.now);
+		w.run(1_000_000);
+		assertTrue(w.server.grants().isEmpty(), "a relay-mode client gets no direct route");
+		assertTrue(b.links().isEmpty());
+		w.server.relay(1, 5, element(9));
+		w.pump();
+		LmpClient.Publisher p = b.publisher(a.session);
+		assertArrayEquals(element(9), p.latest(w.now, Lmp.SEC));
+		assertEquals(1, b.metrics.relayedReceived);
+		assertTrue(b.relayed(a.session, w.now, 500_000));
+		w.server.coverage(1, 5);
+		w.pump();
+		assertNull(p.latest(w.now, Lmp.SEC), "coverage settles relayed actions like previews");
+	}
+
+	@Test
+	void relayGoesOnlyToRelayModeSubscribersAndStopsWhenSwitchedOff() {
+		World w = new World();
+		LmpClient a = w.join(1), b = w.join(2, Lmp.MODE_PEERS), c = w.join(3, Lmp.MODE_RELAY), d = w.join(4, Lmp.MODE_RELAY);
+		w.run(500_000);
+		w.server.interest(1, 2, true, w.now);
+		w.server.interest(1, 3, true, w.now);
+		w.run(1_000_000);
+		w.server.relay(1, 1, element(1));
+		w.pump();
+		assertEquals(0, b.metrics.relayedReceived, "adaptive clients get no relay");
+		assertEquals(1, c.metrics.relayedReceived);
+		assertEquals(0, d.metrics.relayedReceived, "not interested: nothing relayed");
+		w.server.relay = false;
+		w.server.relay(1, 2, element(2));
+		w.pump();
+		assertEquals(1, c.metrics.relayedReceived, "server relay off");
+	}
+
+	@Test
+	void meshAndRandomGrantRoutesThatAdaptiveRefuses() {
+		for (int mode : new int[] {Lmp.MODE_PEERS | Lmp.MODE_MESH, Lmp.MODE_PEERS | Lmp.MODE_RANDOM}) {
+			World w = new World();
+			w.serverRtt = 1_000;
+			w.server.serverWait = 0;
+			LmpClient a = w.join(1), b = w.join(2, mode);
+			w.run(500_000);
+			w.server.interest(1, 2, true, w.now);
+			w.run(1_000_000);
+			assertEquals(1, w.server.grants().size(), "mode " + mode + ": route without a measured saving");
+			assertEquals(1, b.grants().size());
+		}
+	}
+
+	@Test
+	void randomKeepsTheCapsMeshIgnoresThem() {
+		for (boolean mesh : new boolean[] {false, true}) {
+			World w = new World();
+			w.config.incomingCap = 1;
+			int mode = Lmp.MODE_PEERS | (mesh ? Lmp.MODE_MESH : Lmp.MODE_RANDOM);
+			LmpClient s = w.join(1, mode), p1 = w.join(2), p2 = w.join(3);
+			w.run(500_000);
+			w.server.interest(2, 1, true, w.now);
+			w.server.interest(3, 1, true, w.now);
+			w.run(3_000_000);
+			assertEquals(mesh ? 2 : 1, s.grants().size(), mesh ? "mesh: every reachable peer" : "random: within the incoming cap");
+		}
+	}
+
+	@Test
+	void switchingToServerModeLiveClosesLinksAndRevokesRoutes() {
+		World w = new World();
+		LmpClient[] ab = w.pairWithRoute();
+		assertFalse(w.server.grants().isEmpty());
+		ab[1].setMode(0, 30002);
+		w.run(200_000);
+		assertTrue(w.server.grants().isEmpty(), "the server revokes on the later HELLO");
+		assertTrue(ab[1].grants().isEmpty());
+		assertTrue(ab[1].links().isEmpty(), "links hung up");
+		assertTrue(ab[0].grants().isEmpty(), "the publisher hears of it too");
+		ab[1].setMode(Lmp.MODE_PEERS, 30002);
+		w.run(1_500_000);
+		assertEquals(1, w.server.grants().size(), "back to adaptive: the route forms again");
+	}
+
+	@Test
+	void pausingTheServerRevokesRoutesAndHoldsNewOnes() {
+		World w = new World();
+		LmpClient[] ab = w.pairWithRoute();
+		w.server.paused = true;
+		w.run(200_000);
+		assertTrue(w.server.grants().isEmpty());
+		assertTrue(ab[1].grants().isEmpty());
+		w.server.relay(1, 1, element(1));
+		w.run(1_000_000);
+		assertTrue(w.server.grants().isEmpty(), "no new routes while LMP is off");
+		w.server.paused = false;
+		w.run(1_500_000);
+		assertEquals(1, w.server.grants().size(), "LMP on again: the route comes back");
+	}
+
+	@Test
+	void capsChangedOnTheServerApplyToNewRoutesAtOnce() {
+		World w = new World();
+		w.config.incomingCap = 0;
+		LmpClient a = w.join(1), b = w.join(2);
+		w.run(500_000);
+		w.server.interest(1, 2, true, w.now);
+		w.run(1_000_000);
+		assertTrue(w.server.grants().isEmpty(), "incoming cap 0");
+		w.config.incomingCap = 4;
+		w.run(1_500_000);
+		assertEquals(1, w.server.grants().size(), "raised live: the pair is reconsidered");
 	}
 }

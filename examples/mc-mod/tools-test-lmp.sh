@@ -10,7 +10,18 @@ mkdir -p "$cache"
 out=$here/build/lmp-test
 rm -rf "$out" && mkdir -p "$out"
 cd "$here"
-javac -d "$out" -cp "$cache/junit.jar:$cache/gson.jar" \
-    src/main/java/com/mmujtabamain/lmpnetplay/lmp/*.java src/test/java/com/mmujtabamain/lmpnetplay/lmp/*.java
-java -jar "$cache/junit.jar" execute -cp "$out:$cache/gson.jar" --select-package com.mmujtabamain.lmpnetplay.lmp \
-    --disable-banner --details=tree "$@"
+# The config and delay-stage tests need Fzzy Config, Kotlin and Netty from Gradle's cache
+# (./gradlew compileJava fetches them once).
+jar() { find "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2" -name "$1" -not -name "*sources*" 2>/dev/null | head -1; }
+libs=""
+for j in "fzzy-config-*.jar" "kotlin-stdlib-2*.jar" "netty-transport-4*.jar" "netty-common-4*.jar" "netty-buffer-4*.jar" "netty-resolver-4*.jar"; do
+    f=$(jar "$j"); [ -n "$f" ] || { echo "missing $j: run ./gradlew compileJava once" >&2; exit 2; }
+    libs="$libs:$f"
+done
+javac -d "$out" -cp "$cache/junit.jar:$cache/gson.jar$libs" \
+    src/main/java/com/mmujtabamain/lmpnetplay/lmp/*.java src/test/java/com/mmujtabamain/lmpnetplay/lmp/*.java \
+    src/main/java/com/mmujtabamain/lmpnetplay/config/Settings.java src/test/java/com/mmujtabamain/lmpnetplay/config/*.java \
+    src/main/java/com/mmujtabamain/lmpnetplay/net/DelayHandler.java src/test/java/com/mmujtabamain/lmpnetplay/net/*.java
+java -jar "$cache/junit.jar" execute -cp "$out:$cache/gson.jar$libs" \
+    --select-package com.mmujtabamain.lmpnetplay.lmp --select-package com.mmujtabamain.lmpnetplay.config \
+    --select-package com.mmujtabamain.lmpnetplay.net --disable-banner --details=tree "$@"

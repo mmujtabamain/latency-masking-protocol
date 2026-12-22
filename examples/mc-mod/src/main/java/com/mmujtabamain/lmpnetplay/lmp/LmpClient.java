@@ -100,6 +100,7 @@ public final class LmpClient {
 		public long coverage;
 		public long newest;
 		public long newestArrived;
+		public long lastRelayed;   // when the server last relayed one of its actions (relay mode)
 		final long[] sequences = new long[RING];
 		final byte[][] elements = new byte[RING][];
 		final long[] arrived = new long[RING];
@@ -134,13 +135,16 @@ public final class LmpClient {
 		public long probeSuccesses;
 		public long probeFailures;
 		public long coverageReceived;
+		public long relayedReceived;
 		public long leadSum;      // summed (coverage arrival - preview arrival), microseconds
 		public long leadCount;
 	}
 
 	private final Host host;
 	public final LmpConfig config;
-	public final boolean peers;
+	private boolean peers;
+	private int mode;              // HELLO mode bits (spec 4.1, 9.7)
+	private int peerPort;
 	public long session;
 	public int player;
 	public long serverWait;
@@ -161,14 +165,56 @@ public final class LmpClient {
 	public final Metrics metrics = new Metrics();
 
 	public LmpClient(LmpConfig config, Host host, boolean peers) {
+		this(config, host, peers ? Lmp.MODE_PEERS : 0);
+	}
+
+	/** {@code mode}: HELLO mode bits; direct links only with MODE_PEERS. */
+	public LmpClient(LmpConfig config, Host host, int mode) {
 		this.config = config;
 		this.host = host;
-		this.peers = peers;
+		this.mode = mode;
+		this.peers = (mode & Lmp.MODE_PEERS) != 0;
 	}
 
 	/** Introduces this client on the upstream connection. */
 	public void hello(int peerPort) {
-		send(new Msg(MsgType.HELLO, peers ? Lmp.MODE_PEERS : 0, peers ? peerPort : 0, config.packedCaps()));
+		this.peerPort = peerPort;
+		int bits = peers && peerPort != 0 ? mode : mode & ~(Lmp.MODE_PEERS | Lmp.MODE_MESH | Lmp.MODE_RANDOM);
+		send(new Msg(MsgType.HELLO, bits, peers ? peerPort : 0, config.packedCaps()));
+	}
+
+	public int mode() {
+		return mode;
+	}
+
+	public boolean peers() {
+		return peers;
+	}
+
+	/**
+	 * Changes the mode while connected (a later HELLO, spec 6). Without MODE_PEERS every link is
+	 * hung up and every grant and stored preview dropped at once, so remote players fall back to
+	 * the server; relay previews stop when MODE_RELAY goes. Also re-sends the caps after a change.
+	 */
+	public void setMode(int bits, int port) {
+		if ((bits & Lmp.MODE_PEERS) == 0) {
+			grants.clear();
+			intros.clear();
+			for (Link l : links()) {
+				links.remove(l.id);
+				host.hangup(l.id);
+			}
+		}
+		if ((bits & (Lmp.MODE_PEERS | Lmp.MODE_RELAY)) == 0 || (bits & Lmp.MODE_PEERS) != (mode & Lmp.MODE_PEERS)) publishers.clear();
+		mode = bits;
+		if (port != 0) peerPort = port;
+		peers = (bits & Lmp.MODE_PEERS) != 0 && peerPort != 0;
+		if (welcomed()) hello(peerPort);
+	}
+
+	/** All publishers this client holds previews of (direct or relayed). */
+	public java.util.Collection<Publisher> publishers() {
+		return publishers.values();
 	}
 
 	public boolean welcomed() {
@@ -194,6 +240,12 @@ public final class LmpClient {
 
 	public Publisher publisher(long session) {
 		return publishers.get(session);
+	}
+
+	/** True when the server relayed an action of {@code publisher} within {@code window}. */
+	public boolean relayed(long publisher, long now, long window) {
+		Publisher p = publishers.get(publisher);
+		return p != null && p.lastRelayed != 0 && now - p.lastRelayed <= window;
 	}
 
 	/** True when a direct route delivered a preview of {@code publisher} within {@code window}. */
@@ -263,6 +315,7 @@ public final class LmpClient {
 				}
 			}
 			case COVERAGE -> coverage(m.f[1], m.f[2], now);
+			case RELAY -> relayed(m, now);
 			default -> metrics.peerInvalid++;
 		}
 	}
@@ -457,9 +510,13 @@ public final class LmpClient {
 			return;
 		}
 		g.lastPreview = now;
+		store(publisher, m.f[3], element, m.payload, now);
+	}
+
+	/** Stores a COVERED batch of {@code publisher} once per sequence (spec 7.2). */
+	private Publisher store(long publisher, long newest, int element, byte[] payload, long now) {
 		Publisher p = publishers.computeIfAbsent(publisher, Publisher::new);
-		int count = m.payload.length / element;
-		long newest = m.f[3];
+		int count = payload.length / element;
 		for (int k = 0; k < count; k++) {
 			long seq = newest - (count - 1 - k);
 			if (seq <= 0) continue;
@@ -473,7 +530,7 @@ public final class LmpClient {
 				continue;
 			}
 			p.sequences[slot] = seq;
-			p.elements[slot] = Arrays.copyOfRange(m.payload, k * element, (k + 1) * element);
+			p.elements[slot] = Arrays.copyOfRange(payload, k * element, (k + 1) * element);
 			p.arrived[slot] = now;
 			if (seq > p.newest) {
 				p.newest = seq;
@@ -481,6 +538,20 @@ public final class LmpClient {
 			}
 			metrics.previewsReceived++;
 		}
+		return p;
+	}
+
+	/** A preview the server relayed (relay mode): no grant, it came on the upstream path. */
+	private void relayed(Msg m, long now) {
+		int element = m.flags & 0x7F;
+		long publisher = m.f[0];
+		if ((m.flags & Lmp.FLAG_COVERED) == 0 || element == 0 || m.payload.length % element != 0 || publisher == session ||
+			m.f[1] != LmpServer.MOVEMENT_STREAM) {
+			metrics.peerInvalid++;
+			return;
+		}
+		store(publisher, m.f[2], element, m.payload, now).lastRelayed = now;
+		metrics.relayedReceived++;
 	}
 
 	private void startProbe(Link l, long now) {

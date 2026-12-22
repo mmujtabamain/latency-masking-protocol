@@ -33,7 +33,7 @@ public final class LmpServer {
 		public final int port;
 		public int mode;
 		public int peerPort;
-		public int outgoingCap = 4;
+		public int outgoingCap = 4;   // as the client asked in HELLO; the server's own cap also applies
 		public int incomingCap = 4;
 		public long rtt;       // client-reported RTT to the server, microseconds
 		public boolean hello;
@@ -97,6 +97,7 @@ public final class LmpServer {
 		public long revocations;
 		public long declined;
 		public long coverage;
+		public long relayed;
 	}
 
 	private final Sink sink;
@@ -112,6 +113,8 @@ public final class LmpServer {
 	/** Unordered session pairs with a measured direct path (key: lower id, higher id). */
 	private final Map<String, Pair> measured = new HashMap<>();
 	public final Metrics metrics = new Metrics();
+	/** LMP switched off on this server: no introductions or grants, existing grants revoked. */
+	public boolean paused;
 	public long serverWait;       // mean wait between receiving an action and other clients seeing it
 	public long processingDelay;
 
@@ -197,14 +200,22 @@ public final class LmpServer {
 	}
 
 	private void hello(Session s, Msg m) {
-		if (s.hello) return;
 		s.mode = (int) m.f[0];
 		s.peerPort = (int) m.f[1];
 		long caps = m.f[2];
 		int out = (int) (caps >> 16 & 0xFF), in = (int) (caps >> 8 & 0xFF), physical = (int) (caps & 0xFF);
 		if (out > 0 && in > 0 && physical > 0) {
-			s.outgoingCap = Math.min(out, config.outgoingCap);
-			s.incomingCap = Math.min(in, config.incomingCap);
+			s.outgoingCap = out;
+			s.incomingCap = in;
+		}
+		if (s.hello) {
+			// A later HELLO changes the mode, peer port and caps (spec 6): settings changed live.
+			if (!s.peers()) {
+				for (Grant g : grants()) if (g.publisher == s || g.subscriber == s) revoke(g, Lmp.REVOKE_RELEASED);
+				pairs.values().removeIf(p -> p.a == s || p.b == s);
+				measured.values().removeIf(p -> p.a == s || p.b == s);
+			}
+			return;
 		}
 		s.hello = true;
 		send(s, new Msg(MsgType.WELCOME, s.id, s.player & 0xFFFF_FFFFL, s.ipv4 & 0xFFFF_FFFFL, s.port));
@@ -253,6 +264,7 @@ public final class LmpServer {
 
 	/** Introduce the pair if it has no measured path yet; grant if the path is measured and pays. */
 	private void consider(Session p, Session s, long now) {
+		if (paused) return;
 		if (!p.peers() || !s.peers()) return;
 		Pair known = measured.get(key(p, s));
 		if (known != null) {
@@ -297,12 +309,17 @@ public final class LmpServer {
 	}
 
 	private void maybeGrant(Session p, Session s, long rtt, long now) {
+		if (paused) return;
 		for (Grant g : grants.values()) if (g.publisher == p && g.subscriber == s) return;
 		Long subGen = s.subscribed.get(p.id);
-		if (subGen == null || saving(p, s, rtt) < config.enterSaving) return;
+		if (subGen == null) return;
+		// The subscriber's mode picks the rule: adaptive needs a measured saving; random takes any
+		// reachable peer within caps; mesh takes every reachable peer.
+		boolean mesh = (s.mode & Lmp.MODE_MESH) != 0, random = (s.mode & Lmp.MODE_RANDOM) != 0;
+		if (!mesh && !random && saving(p, s, rtt) < config.enterSaving) return;
 		long out = grants.values().stream().filter(g -> g.publisher == p).count();
 		long in = grants.values().stream().filter(g -> g.subscriber == s).count();
-		if (out >= p.outgoingCap || in >= s.incomingCap) {
+		if (!mesh && (out >= Math.min(p.outgoingCap, config.outgoingCap) || in >= Math.min(s.incomingCap, config.incomingCap))) {
 			metrics.declined++;
 			return;
 		}
@@ -339,11 +356,36 @@ public final class LmpServer {
 		}
 	}
 
+	/** Whether the server forwards actions to relay-mode subscribers (the server window's relay switch). */
+	public boolean relay = true;
+
+	/**
+	 * Relay mode (spec 7.2, server-relayed previews): forwards a publisher's action element to
+	 * every interested subscriber that asked for relay in HELLO, as soon as it arrives. Carries
+	 * no authority: the subscriber settles it by COVERAGE like a direct preview.
+	 */
+	public void relay(int publisherConn, long sequence, byte[] element) {
+		Session p = byConn.get(publisherConn);
+		if (!relay || paused || p == null || !p.hello || sequence == 0 || element.length == 0 || element.length > 127) return;
+		Msg m = new Msg(MsgType.RELAY, p.id, MOVEMENT_STREAM, sequence).flags(Lmp.FLAG_COVERED | element.length).payload(element);
+		for (Session s : byId.values()) {
+			if (s != p && (s.mode & Lmp.MODE_RELAY) != 0 && s.subscribed.containsKey(p.id)) {
+				send(s, m);
+				metrics.relayed++;
+			}
+		}
+	}
+
 	public void advertiseTiming() {
 		for (Session s : byId.values()) send(s, new Msg(MsgType.SERVER_TIMING, MOVEMENT_STREAM, serverWait, processingDelay));
 	}
 
 	public void service(long now) {
+		if (paused) {
+			for (Grant g : grants()) revoke(g, Lmp.REVOKE_RELEASED);
+			pairs.clear();
+			return;
+		}
 		for (Grant g : grants()) if (g.leaseUntil <= now) revoke(g, Lmp.REVOKE_LEASE);
 		pairs.values().removeIf(p -> p.expires <= now);
 		Iterator<Pair> it = measured.values().iterator();

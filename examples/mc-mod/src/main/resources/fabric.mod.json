@@ -21,9 +21,6 @@
     ],
     "client": [
       "com.mmujtabamain.lmpnetplay.client.LmpNetplayClient"
-    ],
-    "modmenu": [
-      "com.mmujtabamain.lmpnetplay.client.config.ModMenuIntegration"
     ]
   },
   "mixins": [
@@ -38,7 +35,8 @@
     "minecraft": "26.4.1",
     "java": ">=25",
     "fabric-api": "*",
-    "cloth-config": ">=26.4.173"
+    "fzzy_config": ">=0.7.7",
+    "fabric-language-kotlin": ">=1.13.11"
   },
   "suggests": {
     "modmenu": "*"

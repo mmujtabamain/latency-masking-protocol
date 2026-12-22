@@ -46,6 +46,27 @@ public final class LmpBotCheck {
 		failures += check(alice.lmp.metrics.unauthorized == 0 && bob.lmp.metrics.unauthorized == 0, "no unauthorized previews");
 		int vanilla = alice.vanillaUpdates.values().stream().mapToInt(Integer::intValue).sum();
 		failures += check(vanilla > 0, "vanilla entity updates still arrive alongside (" + vanilla + ")");
+		// Phase 1b: Alice switches to relay mode live (as /config client mode relay does): her
+		// routes go, the server relays Bob's actions to her instead; then back to adaptive.
+		alice.lmp.setMode(Lmp.MODE_RELAY, alice.peerPort);
+		long relayedBefore = alice.lmp.metrics.relayedReceived;
+		boolean relayOk = false;
+		for (int t = 0; t < 200 && !relayOk; t++, ticks++) {
+			tick(alice, bob, ticks, false);
+			relayOk = alice.lmp.grants().isEmpty() && alice.lmp.links().isEmpty() && bob.lmp.grants().isEmpty() &&
+				alice.lmp.metrics.relayedReceived - relayedBefore > 20 && near(alice, bob);
+		}
+		report(ticks, alice, bob);
+		failures += check(relayOk, "live switch to relay: routes and links close, Bob's actions arrive relayed (" +
+			(alice.lmp.metrics.relayedReceived - relayedBefore) + ")");
+		alice.lmp.setMode(Lmp.MODE_PEERS, alice.peerPort);
+		boolean back = false;
+		for (int t = 0; t < 600 && !back; t++, ticks++) {
+			tick(alice, bob, ticks, false);
+			back = alice.lmp.grants().size() >= 2 && bob.lmp.grants().size() >= 2;
+		}
+		report(ticks, alice, bob);
+		failures += check(back, "live switch back to adaptive: routes form again");
 		// Phase 2: Bob walks 220 blocks away; tracking stops and the routes go.
 		boolean revoked = false;
 		for (int t = 0; t < 600; t++) {

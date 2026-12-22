@@ -88,6 +88,11 @@ public final class LmpBot {
 	}
 
 	LmpBot(String name) {
+		this(name, Lmp.MODE_PEERS);
+	}
+
+	/** {@code mode}: the HELLO mode bits of the mod's client modes (config.Mode). */
+	LmpBot(String name, int mode) {
 		this.name = name;
 		this.peers = new PeerNet(new PeerNet.Events() {
 			public void connected(int link, long pair, int ipv4, int port) {
@@ -119,7 +124,7 @@ public final class LmpBot {
 			public void hangup(int link) {
 				peers.hangup(link);
 			}
-		}, port != 0);
+		}, port != 0 ? mode : mode & ~Lmp.MODE_PEERS);
 		this.peerPort = port;
 	}
 
@@ -345,8 +350,12 @@ public final class LmpBot {
 		if (!lmp.welcomed()) return;
 		long s = lmp.nextSequence();
 		seq = s;
-		sendPayload("lmp-netplay:seq", out -> out.writeVarLong(s));
-		lmp.publish(s, new Action(x, y, z, yRot, 0f, yRot, Action.ON_GROUND, 0).encode(), now);
+		byte[] element = new Action(x, y, z, yRot, 0f, yRot, Action.ON_GROUND, 0).encode();
+		sendPayload("lmp-netplay:seq", out -> {
+			out.writeVarLong(s);
+			out.writeByteArray(element);
+		});
+		lmp.publish(s, element, now);
 	}
 
 	void close() {

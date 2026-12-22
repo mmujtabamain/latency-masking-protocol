@@ -2,7 +2,11 @@ package com.mmujtabamain.lmpnetplay.client;
 
 import com.mmujtabamain.lmpnetplay.LmpNetplay;
 import com.mmujtabamain.lmpnetplay.action.Action;
-import com.mmujtabamain.lmpnetplay.client.config.ModConfig;
+import com.mmujtabamain.lmpnetplay.config.ClientConfig;
+import com.mmujtabamain.lmpnetplay.config.Mode;
+import com.mmujtabamain.lmpnetplay.mixin.ConnectionAccessor;
+import com.mmujtabamain.lmpnetplay.net.DelayHandler;
+import io.netty.channel.Channel;
 import com.mmujtabamain.lmpnetplay.lmp.Lmp;
 import com.mmujtabamain.lmpnetplay.lmp.LmpClient;
 import com.mmujtabamain.lmpnetplay.lmp.LmpConfig;
@@ -34,7 +38,14 @@ public final class ClientSide {
 	/** A preview counts as "direct" in the overlay when one arrived this recently. */
 	static final long DIRECT_WINDOW = 500 * Lmp.MS;
 
+	/** This client's settings (Fzzy Config), registered by {@link LmpNetplayClient}. */
+	public static ClientConfig config = new ClientConfig();
+
 	static LmpClient core;
+	private static final LmpConfig lmpConfig = new LmpConfig();
+	private static Mode appliedMode;
+	private static long appliedCaps;
+	private static int peerPort;
 	static PeerNet net;
 	static int swings;
 	private static final Map<Long, Integer> shownSwings = new HashMap<>();
@@ -58,8 +69,8 @@ public final class ClientSide {
 
 	private static void start(Minecraft mc) {
 		stop();
-		ModConfig config = ModConfig.get();
-		if (!config.enabled || !ClientPlayNetworking.canSend(LmpPayload.TYPE)) return; // vanilla server, or LMP off
+		installDelay(mc);
+		if (!ClientPlayNetworking.canSend(LmpPayload.TYPE)) return; // a server without the mod
 		net = new PeerNet(new PeerNet.Events() {
 			public void connected(int link, long pair, int ipv4, int port) {
 				mc.execute(() -> {
@@ -81,8 +92,14 @@ public final class ClientSide {
 				});
 			}
 		});
+		net.sendDelay = new DelayHandler.Direction(() -> config.simulatedSendDelayMs, () -> config.simulatedSendJitterMs);
 		int port = net.listen(config.peerPort);
-		core = new LmpClient(new LmpConfig(), new LmpClient.Host() {
+		peerPort = port;
+		config.applyTo(lmpConfig);
+		appliedMode = config.mode;
+		appliedCaps = lmpConfig.packedCaps();
+		// Always started, even in SERVER mode, so the mode can change without rejoining.
+		core = new LmpClient(lmpConfig, new LmpClient.Host() {
 			public void sendUpstream(int channel, byte[] record) {
 				ClientPlayNetworking.send(new LmpPayload(channel, record));
 			}
@@ -98,10 +115,10 @@ public final class ClientSide {
 			public void hangup(int link) {
 				if (net != null) net.hangup(link);
 			}
-		}, port != 0);
+		}, config.mode.bits);
 		core.hello(port);
 		sequence = 0;
-		LmpNetplay.LOGGER.info("LMP client started (peer port {})", port);
+		LmpNetplay.LOGGER.info("LMP client started (mode {}, peer port {})", config.mode, port);
 	}
 
 	private static void stop() {
@@ -115,6 +132,7 @@ public final class ClientSide {
 		LmpClient c = core;
 		LocalPlayer self = mc.player;
 		if (c == null || self == null || mc.getConnection() == null) return;
+		applySettings(c);
 		long now = now();
 		PlayerInfo info = mc.getConnection().getPlayerInfo(self.getUUID());
 		if (info != null && info.getLatency() > 0) c.rtt = info.getLatency() * Lmp.MS;
@@ -123,16 +141,17 @@ public final class ClientSide {
 		// The vanilla movement packet of this tick is already queued; name its sequence after it.
 		long seq = c.nextSequence();
 		sequence = seq;
-		ClientPlayNetworking.send(new ActionSequencePayload(seq));
 		int flags = (self.onGround() ? Action.ON_GROUND : 0) | (self.isShiftKeyDown() ? Action.SNEAKING : 0) |
 			(self.isSprinting() ? Action.SPRINTING : 0) | (self.isSwimming() ? Action.SWIMMING : 0) |
 			(self.isFallFlying() ? Action.FALL_FLYING : 0);
 		Action a = new Action(self.getX(), self.getY(), self.getZ(), self.getYRot(), self.getXRot(), self.getYHeadRot(), flags,
 			swings & 0xFF);
-		c.publish(seq, a.encode(), now);
+		byte[] element = a.encode();
+		ClientPlayNetworking.send(new ActionSequencePayload(seq, element));
+		c.publish(seq, element, now);
 		applyAll(mc);
-		if (now >= nextLog) {
-			nextLog = now + 10 * Lmp.SEC;
+		if (config.logIntervalSeconds > 0 && now >= nextLog) {
+			nextLog = now + config.logIntervalSeconds * Lmp.SEC;
 			LmpNetplay.LOGGER.info("LMP stats: {}", stats(mc));
 		}
 	}
@@ -142,15 +161,43 @@ public final class ClientSide {
 		LmpClient c = core;
 		if (c == null || mc.level == null) return;
 		long now = now();
-		for (LmpClient.Grant g : c.grants()) {
-			if (g.subscriber != c.session) continue;
-			LmpClient.Publisher p = c.publisher(g.publisher);
-			Integer id = c.playerOf(g.publisher);
-			if (p == null || id == null) continue;
+		if (appliedMode == Mode.SERVER) return;
+		for (LmpClient.Publisher p : c.publishers()) {
+			Integer id = c.playerOf(p.session);
+			if (id == null) continue;
 			Action a = Action.decode(p.latest(now, c.config.expiry));
 			Entity e = mc.level.getEntity(id);
 			if (a == null || !(e instanceof RemotePlayer rp)) continue;
-			apply(rp, g.publisher, a);
+			apply(rp, p.session, a);
+		}
+	}
+
+	/**
+	 * Applies the settings every tick, so the menu, {@code /config client} or a file change takes
+	 * effect at once: protocol timers and caps, and the mode (a later HELLO, spec 6).
+	 */
+	private static void applySettings(LmpClient c) {
+		config.applyTo(lmpConfig);
+		long caps = lmpConfig.packedCaps();
+		if (config.mode != appliedMode || caps != appliedCaps) {
+			if (config.mode != appliedMode) LmpNetplay.LOGGER.info("LMP mode {} -> {}", appliedMode, config.mode);
+			appliedMode = config.mode;
+			appliedCaps = caps;
+			c.setMode(config.mode.bits, peerPort);
+			if (config.mode == Mode.SERVER) shownSwings.clear();
+		}
+	}
+
+	/** The network simulation stage at the head of the game connection: holds everything sent. */
+	private static void installDelay(Minecraft mc) {
+		try {
+			if (mc.getConnection() == null) return;
+			Channel ch = ((ConnectionAccessor) mc.getConnection().getConnection()).lmpNetplay$channel();
+			if (ch == null || ch.pipeline().get(DelayHandler.NAME) != null) return;
+			ch.pipeline().addFirst(DelayHandler.NAME, new DelayHandler(null,
+				new DelayHandler.Direction(() -> config.simulatedSendDelayMs, () -> config.simulatedSendJitterMs)));
+		} catch (RuntimeException e) {
+			LmpNetplay.LOGGER.warn("LMP: could not install the simulated send delay: {}", e.toString());
 		}
 	}
 
@@ -178,13 +225,17 @@ public final class ClientSide {
 		}
 		long now = now();
 		long lead = c.metrics.leadCount == 0 ? 0 : c.metrics.leadSum / c.metrics.leadCount / Lmp.MS;
-		lines.add("LMP: " + c.grants().size() + " routes, " + c.links().size() + " links, previews lead vanilla by " + lead + " ms");
-		if (mc.level == null) return lines;
+		String sim = config.simulatedSendDelayMs + config.simulatedSendJitterMs > 0
+			? ", send delay " + config.simulatedSendDelayMs + (config.simulatedSendJitterMs > 0 ? "\u00b1" + config.simulatedSendJitterMs : "") + " ms" : "";
+		lines.add("LMP " + appliedMode.name().toLowerCase() + ": " + c.grants().size() + " routes, " + c.links().size() +
+			" links, previews lead vanilla by " + lead + " ms" + sim);
+		if (mc.level == null || !config.showUpdatePaths) return lines;
 		for (var player : mc.level.players()) {
 			if (player == mc.player) continue;
 			Long session = c.sessionOf(player.getId());
 			boolean direct = session != null && c.direct(session, now, DIRECT_WINDOW);
-			lines.add((direct ? "\u25cf direct  " : "\u25cb server  ") + player.getName().getString());
+			boolean relayed = !direct && session != null && c.relayed(session, now, DIRECT_WINDOW);
+			lines.add((direct ? "\u25cf direct  " : relayed ? "\u25d0 relay  " : "\u25cb server  ") + player.getName().getString());
 		}
 		return lines;
 	}

@@ -44,6 +44,9 @@ public final class PeerNet {
 	private Channel listener;
 	private int port;
 
+	/** Network simulation on every direct link: what this client sends is held this long (null: none). */
+	public DelayHandler.Direction sendDelay;
+
 	public PeerNet(Events events) {
 		this.events = events;
 	}
@@ -104,6 +107,7 @@ public final class PeerNet {
 	}
 
 	private void pipeline(Channel ch, int link, long pair, boolean dialer) {
+		if (sendDelay != null) ch.pipeline().addLast(DelayHandler.NAME, new DelayHandler(null, sendDelay));
 		ch.pipeline()
 			.addLast("splitter", new Varint21FrameDecoder(null))
 			.addLast("prepender", new Varint21LengthFieldPrepender())

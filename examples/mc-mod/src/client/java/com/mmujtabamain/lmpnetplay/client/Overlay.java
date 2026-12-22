@@ -1,7 +1,6 @@
 package com.mmujtabamain.lmpnetplay.client;
 
 import com.mmujtabamain.lmpnetplay.LmpNetplay;
-import com.mmujtabamain.lmpnetplay.client.config.ModConfig;
 import java.util.List;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
@@ -14,11 +13,12 @@ public final class Overlay {
 	public static void init() {
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(LmpNetplay.MOD_ID, "overlay"), graphics -> {
 			Minecraft mc = Minecraft.getInstance();
-			if (!ModConfig.get().showOverlay) return;
+			if (!ClientSide.config.showOverlay) return;
 			List<String> lines = ClientSide.overlayLines(mc);
 			int y = 4;
 			for (String line : lines) {
-				int color = line.startsWith("\u25cf") ? 0xFF34D399 : line.startsWith("\u25cb") ? 0xFFA1A1AA : 0xFFFFFFFF;
+				int color = line.startsWith("\u25cf") ? 0xFF34D399 : line.startsWith("\u25d0") ? 0xFF60A5FA :
+					line.startsWith("\u25cb") ? 0xFFA1A1AA : 0xFFFFFFFF;
 				graphics.text(mc.font, line, 4, y, color, true);
 				y += 10;
 			}

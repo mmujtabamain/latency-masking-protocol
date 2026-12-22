@@ -2,7 +2,11 @@ package com.mmujtabamain.lmpnetplay;
 
 import com.mmujtabamain.lmpnetplay.net.ActionSequencePayload;
 import com.mmujtabamain.lmpnetplay.net.LmpPayload;
+import com.mmujtabamain.lmpnetplay.config.ConfigCommand;
+import com.mmujtabamain.lmpnetplay.config.ServerConfig;
 import com.mmujtabamain.lmpnetplay.server.ServerSide;
+import me.fzzyhmstrs.fzzy_config.api.ConfigApiJava;
+import me.fzzyhmstrs.fzzy_config.api.RegisterType;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import org.slf4j.Logger;
@@ -21,6 +25,8 @@ public final class LmpNetplay implements ModInitializer
         PayloadTypeRegistry.serverboundPlay().register(LmpPayload.TYPE, LmpPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(LmpPayload.TYPE, LmpPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ActionSequencePayload.TYPE, ActionSequencePayload.CODEC);
+        ServerSide.config = ConfigApiJava.registerAndLoadConfig(ServerConfig::new, RegisterType.BOTH);
         ServerSide.init();
+        ConfigCommand.registerServer();
     }
 }

@@ -1,9 +1,9 @@
 package com.mmujtabamain.lmpnetplay.client;
 
 import com.mmujtabamain.lmpnetplay.LmpNetplay;
-import com.mmujtabamain.lmpnetplay.client.config.ModConfig;
-import me.shedaniel.autoconfig.AutoConfig;
-import me.shedaniel.autoconfig.serializer.Toml4jConfigSerializer;
+import com.mmujtabamain.lmpnetplay.config.ClientConfig;
+import me.fzzyhmstrs.fzzy_config.api.ConfigApiJava;
+import me.fzzyhmstrs.fzzy_config.api.RegisterType;
 import net.fabricmc.api.ClientModInitializer;
 
 public class LmpNetplayClient implements ClientModInitializer
@@ -12,8 +12,9 @@ public class LmpNetplayClient implements ClientModInitializer
     public void onInitializeClient()
     {
         LmpNetplay.LOGGER.info("LMP Netplay client initializing");
-        AutoConfig.register(ModConfig.class, Toml4jConfigSerializer::new);
+        ClientSide.config = ConfigApiJava.registerAndLoadConfig(ClientConfig::new, RegisterType.CLIENT);
         ClientSide.init();
         Overlay.init();
+        ClientConfigCommand.register();
     }
 }
