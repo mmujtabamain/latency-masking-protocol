@@ -262,3 +262,14 @@ fn void pulses_travel_from_publisher_to_recipient() @test
 	// Too short to draw.
 	assert(netview::pulses({ 0, 0 }, { 15, 0 }, 10, 10, 0, 3, out[..]) == 0);
 }
+
+fn void trimmed_segments_stop_at_the_discs() @test
+{
+	netview::Point from;
+	netview::Point to;
+	assert(netview::trim({ 0, 0 }, { 100, 0 }, 10, 20, &from, &to));
+	assert(from.x == 10 && from.y == 0 && to.x == 80 && to.y == 0);
+	assert(netview::trim({ 0, 0 }, { 0, -50 }, 5, 5, &from, &to));
+	assert(from.y == -5 && to.y == -45);
+	assert(!netview::trim({ 0, 0 }, { 25, 0 }, 10, 20, &from, &to));
+}

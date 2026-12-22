@@ -473,6 +473,21 @@ fn int arrow_head(Point a, Point b, float trim, float size, Point[] out)
 	return n;
 }
 
+// The part of a→b left after cutting `trim_a` and `trim_b` off its ends (so a line stops at the
+// edge of the node discs). False when nothing is left.
+fn bool trim(Point a, Point b, float trim_a, float trim_b, Point* from, Point* to)
+{
+	float dx = b.x - a.x;
+	float dy = b.y - a.y;
+	float length = math::sqrt(dx * dx + dy * dy);
+	if (length <= trim_a + trim_b) return false;
+	float ux = dx / length;
+	float uy = dy / length;
+	*from = { a.x + ux * trim_a, a.y + uy * trim_a };
+	*to = { b.x - ux * trim_b, b.y - uy * trim_b };
+	return true;
+}
+
 // `count` evenly spaced pulses travelling a→b: pulse k sits at fraction (phase + k/count) mod 1
 // of the segment between the trims. Advancing `phase` with time moves them toward b, which reads
 // as direction far better than a static arrowhead. Returns how many were written.

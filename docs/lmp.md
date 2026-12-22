@@ -93,7 +93,7 @@ transfers existing routes to the new group in one control message.
 
 `./run.sh server` opens a window with a slim header (players, peer links, spatial when on), the
 World and Network tabs and a **Details** toggle for the side panel. Every directed route is a
-faint track with small comets running from publisher to recipient, coloured by interest group.
+solid line with small comets running along it from publisher to recipient, coloured by interest group (native GPUI paths: `gpui::drawing()` and `gpui::path()` in `bindings/gpui/components/drawing.c3`).
 
 - **World**: the map with the 5×5 interest cells, short movement trails, the routes and the
   players. Click a player to select it: its 3×3 interest neighbourhood is shaded and its routes

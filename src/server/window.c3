@@ -169,45 +169,44 @@ fn gpui::Element swatch(uint color, String text)
 
 fn String ms_text(long us) => us > 0 ? string::tformat("%.1f ms", (double)us / 1000.0) : "unknown";
 
-// ---- Dotted geometry --------------------------------------------------------------------------
+// ---- Lines ------------------------------------------------------------------------------------
+// Solid lines are native paths in one drawing layer per canvas (`ink`), added under the nodes.
 
-fn gpui::Element add_dots(gpui::Element parent, netview::Point a, netview::Point b, float spacing, float dot,
-	uint color, float trim_a = 0, float trim_b = 0)
+fn gpui::Element new_ink(float size)
 {
-	netview::Point[256] points;
-	int n = netview::dots(a, b, spacing, trim_a, trim_b, points[..]);
-	for (int i = 0; i < n; i++)
-	{
-		parent = parent.child(gpui::div().absolute().left(points[i].x - dot / 2).top(points[i].y - dot / 2)
-			.size(dot, dot).rounded(dot / 2).bg(color));
-	}
-	return parent;
+	return gpui::drawing().absolute().left(0).top(0).size(size, size);
 }
 
-// A directed link: a faint track plus bright pulses travelling from a to b (the direction).
-fn gpui::Element add_flow(gpui::Element parent, netview::Point a, netview::Point b, uint color, float trim,
+fn void add_line(gpui::Element* ink, netview::Point a, netview::Point b, uint color, float width,
+	float trim_a = 0, float trim_b = 0)
+{
+	netview::Point from;
+	netview::Point to;
+	if (!netview::trim(a, b, trim_a, trim_b, &from, &to)) return;
+	*ink = ink.child(gpui::path().stroke(color, width).move_to(from.x, from.y).line_to(to.x, to.y));
+}
+
+// A directed route: a solid line, plus comets running from a to b along it (the direction).
+fn void add_flow(gpui::Element* canvas, gpui::Element* ink, netview::Point a, netview::Point b, uint color, float trim,
 	float offset = 0, bool bright = true)
 {
 	if (offset != 0) netview::offset_pair(&a, &b, offset);
-	uint track = (color & 0xFFFFFF00) | (bright ? 0x70 : 0x22);
-	parent = add_dots(parent, a, b, 5, 1.5f, track, trim, trim);
-	if (!bright) return parent;
-	// Each pulse is a small comet: a bright head with a fading tail behind it, so the direction
-	// reads even in a still frame.
-	const float[3] SIZE = { 6, 4, 2.5f };
+	add_line(ink, a, b, (color & 0xFFFFFF00) | (bright ? 0xB0 : 0x30), bright ? 2 : 1.5f, trim, trim);
+	if (!bright) return;
+	// Each comet: a bright head with a fading tail behind it, so the direction reads in a still too.
+	const float[3] SIZE = { 7, 5, 3 };
 	const uint[3] ALPHA = { 0xFF, 0xAA, 0x66 };
 	for (int part = 2; part >= 0; part--)
 	{
-		netview::Point[3] beads;
-		int n = netview::pulses(a, b, trim, trim + 3, g_phase - 0.03f * part, 3, beads[..]);
+		netview::Point[2] beads;
+		int n = netview::pulses(a, b, trim, trim + 3, g_phase - 0.03f * part, 2, beads[..]);
 		float size = SIZE[part];
 		for (int i = 0; i < n; i++)
 		{
-			parent = parent.child(gpui::div().absolute().left(beads[i].x - size / 2).top(beads[i].y - size / 2)
+			*canvas = canvas.child(gpui::div().absolute().left(beads[i].x - size / 2).top(beads[i].y - size / 2)
 				.size(size, size).rounded(size / 2).bg((color & 0xFFFFFF00) | ALPHA[part]));
 		}
 	}
-	return parent;
 }
 
 fn gpui::Element node_disc(netview::Node* n, netview::Point at, float radius, bool selected)
@@ -286,19 +285,22 @@ fn gpui::Element render_world_view(WorldState* state, netview::Snapshot* net, fl
 			map = map.child(tile_box);
 		}
 	}
+	gpui::Element ink = new_ink(size);
+	map = map.child(ink);
 	if (g_show_trails)
 	{
 		foreach (&t : g_trails)
 		{
 			if (!t.id || t.count < 2) continue;
-			uint color = shared::box_color(t.id) & 0xFFFFFF00;
-			for (int k = 0; k < t.count; k++)
+			uint color = (shared::box_color(t.id) & 0xFFFFFF00) | 0x55;
+			netview::Point first = t.points[(t.head - 1 + TRAIL) % TRAIL];
+			gpui::Element trail = gpui::path().stroke(color, 2).move_to(first.x * scale, first.y * scale);
+			for (int k = 1; k < t.count; k++)
 			{
 				netview::Point p = t.points[(t.head - 1 - k + TRAIL * 2) % TRAIL];
-				float alpha = 110.0f * (1.0f - (float)k / TRAIL);
-				map = map.child(gpui::div().absolute().left(p.x * scale - 1.5f).top(p.y * scale - 1.5f).size(3, 3).rounded(2)
-					.bg(color | (uint)alpha));
+				trail = trail.line_to(p.x * scale, p.y * scale);
 			}
+			ink = ink.child(trail);
 		}
 	}
 	if (g_show_grants)
@@ -309,7 +311,7 @@ fn gpui::Element render_world_view(WorldState* state, netview::Snapshot* net, fl
 			netview::Node* from = &net.nodes[g.from];
 			netview::Node* to = &net.nodes[g.to];
 			bool focus = !g_selected || from.player == g_selected || to.player == g_selected;
-			map = add_flow(map, { from.x * scale, from.y * scale }, { to.x * scale, to.y * scale }, netview::group_color(g.group),
+			add_flow(&map, &ink, { from.x * scale, from.y * scale }, { to.x * scale, to.y * scale }, netview::group_color(g.group),
 				shared::BOX_SIZE * scale * 0.75f, 3, focus);
 		}
 	}
@@ -333,9 +335,11 @@ fn gpui::Element render_connections(netview::Snapshot* net, float size)
 	float ring_radius = size * 0.38f;
 	netview::Point[netview::MAX_NODES] at;
 	for (int i = 0; i < net.node_count; i++) at[i] = netview::ring(net.node_count, i, centre.x, centre.y, ring_radius);
+	gpui::Element ink = new_ink(size);
+	canvas = canvas.child(ink);
 
 	// The server star: every client's upstream connection (its RTT is in the player panel).
-	for (int i = 0; i < net.node_count; i++) canvas = add_dots(canvas, centre, at[i], 10, 1.5f, STAR_LINK, 24, radius + 3);
+	for (int i = 0; i < net.node_count; i++) add_line(&ink, centre, at[i], STAR_LINK, 1, 24, radius + 2);
 	// Direct peer links: one physical connection; an arrow per direction that holds a grant.
 	for (int i = 0; i < net.link_count; i++)
 	{
@@ -343,11 +347,11 @@ fn gpui::Element render_connections(netview::Snapshot* net, float size)
 		bool focus = !g_selected || net.nodes[l.a].player == g_selected || net.nodes[l.b].player == g_selected;
 		if (l.pending)
 		{
-			canvas = add_dots(canvas, at[l.a], at[l.b], 12, 2.5f, focus ? PENDING_LINK : 0xFBBF2440, radius + 4, radius + 4);
+			add_line(&ink, at[l.a], at[l.b], focus ? 0xFBBF24B0 : 0xFBBF2440, 1.5f, radius + 3, radius + 3);
 			continue;
 		}
-		if (l.a_to_b) canvas = add_flow(canvas, at[l.a], at[l.b], PEER_LINK, radius + 3, l.b_to_a ? 3 : 0, focus);
-		if (l.b_to_a) canvas = add_flow(canvas, at[l.b], at[l.a], PEER_LINK, radius + 3, l.a_to_b ? 3 : 0, focus);
+		if (l.a_to_b) add_flow(&canvas, &ink, at[l.a], at[l.b], PEER_LINK, radius + 3, l.b_to_a ? 3 : 0, focus);
+		if (l.b_to_a) add_flow(&canvas, &ink, at[l.b], at[l.a], PEER_LINK, radius + 3, l.a_to_b ? 3 : 0, focus);
 	}
 	canvas = canvas.child(gpui::div().absolute().left(centre.x - 24).top(centre.y - 14).size(48, 28).rounded(6)
 		.bg(0x27272AFF).border(1).border_color(0x52525BFF).center()
@@ -392,11 +396,13 @@ fn gpui::Element render_interests(netview::Snapshot* net, float size)
 			canvas = canvas.child(tile_box);
 		}
 	}
-	else
+	gpui::Element ink = new_ink(size);
+	canvas = canvas.child(ink);
+	if (!spatial)
 	{
 		// One movement group for everyone: a hub, with a spoke for each member.
 		netview::Point hub = { size / 2, size / 2 };
-		for (int i = 0; i < net.node_count; i++) canvas = add_dots(canvas, hub, at[i], 10, 1.5f, 0x60A5FA40, 32, radius + 3);
+		for (int i = 0; i < net.node_count; i++) add_line(&ink, hub, at[i], 0x60A5FA40, 1, 30, radius + 2);
 		canvas = canvas.child(gpui::div().absolute().left(hub.x - 30).top(hub.y - 14).size(60, 28).rounded(14)
 			.bg(0x1E3A5FFF).border(1).border_color(ACCENT).center()
 			.child(label("global", INK, 11)));
@@ -405,7 +411,7 @@ fn gpui::Element render_interests(netview::Snapshot* net, float size)
 	{
 		netview::Grant* g = &net.grants[i];
 		bool focus = !g_selected || net.nodes[g.from].player == g_selected || net.nodes[g.to].player == g_selected;
-		canvas = add_flow(canvas, at[g.from], at[g.to], netview::group_color(g.group), radius + 3, 3, focus);
+		add_flow(&canvas, &ink, at[g.from], at[g.to], netview::group_color(g.group), radius + 3, 3, focus);
 	}
 	for (int i = 0; i < net.node_count; i++) canvas = canvas.child(node_disc(&net.nodes[i], at[i], radius, net.nodes[i].player == g_selected));
 	return canvas;
