@@ -173,8 +173,8 @@ public final class ClientLmp
             LmpClientSession created = new LmpClientSession(LmpConfig.defaults(),
                 NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, environment, clock, upstream,
                 () -> PeerLinkManagerTransport.create(
-                    () -> ClientSettingsHolder.get().receivingDelayMs,
-                    () -> ClientSettingsHolder.get().sendingDelayMs));
+                    () -> ClientSettingsHolder.get().peerReceivingDelayMs,
+                    () -> ClientSettingsHolder.get().peerSendingDelayMs));
             session = created;
             long now = LmpTime.monotonicMicros();
             boolean startEnabled = ClientSettingsHolder.get().lmp;

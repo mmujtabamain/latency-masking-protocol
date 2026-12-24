@@ -112,7 +112,10 @@ public final class Setting
 
     public List<String> suggestions()
     {
-        if (kind == Kind.BOOLEAN) return List.of("true", "false");
-        return List.of(Integer.toString(min), Integer.toString(max));
+        if (kind == Kind.BOOLEAN) return List.of("true", "false", "on", "off");
+        return List.of(0, 50, 100, 250, 500, 1000, 2000).stream()
+            .filter(value -> value >= min && value <= max)
+            .map(String::valueOf)
+            .toList();
     }
 }

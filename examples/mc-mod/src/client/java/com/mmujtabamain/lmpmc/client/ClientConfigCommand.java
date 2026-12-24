@@ -6,6 +6,7 @@ import com.mmujtabamain.lmpmc.config.ServerSettings;
 import com.mmujtabamain.lmpmc.config.Setting;
 import com.mmujtabamain.lmpmc.config.Settings;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import java.util.Locale;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
@@ -15,9 +16,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 
 /**
- * {@code /config client [setting] [value]} changes this client's settings at once and saves them
- * to config/lmp-mc/client.json. {@code /config server ...} is completed locally and forwarded to
- * the server, which enforces the operator permission check.
+ * {@code /lmp-config client [setting] [value]} changes this client's settings at once and saves
+ * them to config/lmp-mc/client.json. {@code /lmp-config server ...} is completed locally and
+ * forwarded to the server, which enforces the operator permission check.
  */
 public final class ClientConfigCommand
 {
@@ -40,69 +41,109 @@ public final class ClientConfigCommand
                     }
                     return 1;
                 });
-            for (Setting setting : Settings.of(ClientSettingsHolder.get()))
-            {
-                client.then(ClientCommands.literal(setting.name())
+            client.then(ClientCommands.argument("setting", StringArgument.word())
+                .suggests((command, builder) ->
+                {
+                    String remaining = builder.getRemainingLowerCase();
+                    for (Setting setting : Settings.of(ClientSettingsHolder.get()))
+                    {
+                        String name = setting.name();
+                        if (name.toLowerCase(Locale.ROOT).startsWith(remaining))
+                        {
+                            builder.suggest(name);
+                        }
+                    }
+                    return builder.buildFuture();
+                })
+                .executes(command ->
+                {
+                    FabricClientCommandSource source = command.getSource();
+                    String name = StringArgument.getString(command, "setting");
+                    ClientSettings settings = ClientSettingsHolder.get();
+                    Setting live = Settings.find(settings, name);
+                    if (live == null)
+                    {
+                        source.sendError(Component.literal("unknown setting " + name));
+                        return 0;
+                    }
+                    source.sendFeedback(Component.literal(live.name() + " = " + live.get()
+                        + "  (" + live.range() + ")"));
+                    return 1;
+                })
+                .then(ClientCommands.argument("value", StringArgument.word())
+                    .suggests((command, builder) ->
+                    {
+                        String name = StringArgument.getString(command, "setting");
+                        Setting live = Settings.find(ClientSettingsHolder.get(), name);
+                        if (live == null) return builder.buildFuture();
+                        String remaining = builder.getRemainingLowerCase();
+                        for (String value : live.suggestions())
+                        {
+                            if (value.startsWith(remaining)) builder.suggest(value);
+                        }
+                        return builder.buildFuture();
+                    })
                     .executes(command ->
                     {
                         FabricClientCommandSource source = command.getSource();
+                        String name = StringArgument.getString(command, "setting");
                         ClientSettings settings = ClientSettingsHolder.get();
-                        Setting live = Settings.find(settings, setting.name());
-                        source.sendFeedback(Component.literal(live.name() + " = " + live.get()
-                            + "  (" + live.range() + ")"));
+                        Setting live = Settings.find(settings, name);
+                        if (live == null)
+                        {
+                            source.sendError(Component.literal("unknown setting " + name));
+                            return 0;
+                        }
+                        String error = Settings.set(settings, live,
+                            StringArgument.getString(command, "value"));
+                        if (error != null)
+                        {
+                            source.sendError(Component.literal(error));
+                            return 0;
+                        }
+                        ClientSettingsHolder.save();
+                        String now = live.get();
+                        LmpMc.LOGGER.info("LMP MC: set client {} = {}", live.name(), now);
+                        ClientLmp.onSettingsChanged();
+                        source.sendFeedback(Component.literal(
+                            "client " + live.name() + " = " + now));
                         return 1;
-                    })
-                    .then(ClientCommands.argument("value", StringArgument.word())
-                        .suggests((command, builder) ->
-                        {
-                            String remaining = builder.getRemainingLowerCase();
-                            for (String value : setting.suggestions())
-                            {
-                                if (value.startsWith(remaining)) builder.suggest(value);
-                            }
-                            return builder.buildFuture();
-                        })
-                        .executes(command ->
-                        {
-                            FabricClientCommandSource source = command.getSource();
-                            ClientSettings settings = ClientSettingsHolder.get();
-                            Setting live = Settings.find(settings, setting.name());
-                            String error = Settings.set(settings, live,
-                                StringArgument.getString(command, "value"));
-                            if (error != null)
-                            {
-                                source.sendError(Component.literal(error));
-                                return 0;
-                            }
-                            ClientSettingsHolder.save();
-                            String now = live.get();
-                            LmpMc.LOGGER.info("LMP MC: set client {} = {}", live.name(), now);
-                            ClientLmp.onSettingsChanged();
-                            source.sendFeedback(Component.literal(
-                                "client " + live.name() + " = " + now));
-                            return 1;
-                        })));
-            }
+                    })));
             LiteralArgumentBuilder<FabricClientCommandSource> server =
-                ClientCommands.literal("server").executes(command -> forward("config server"));
-            for (Setting setting : Settings.of(new ServerSettings()))
-            {
-                server.then(ClientCommands.literal(setting.name())
-                    .executes(command -> forward("config server " + setting.name()))
-                    .then(ClientCommands.argument("value", StringArgument.word())
-                        .suggests((command, builder) ->
+                ClientCommands.literal("server").executes(command -> forward("lmp-config server"));
+            server.then(ClientCommands.argument("setting", StringArgument.word())
+                .suggests((command, builder) ->
+                {
+                    String remaining = builder.getRemainingLowerCase();
+                    for (Setting setting : Settings.of(new ServerSettings()))
+                    {
+                        String name = setting.name();
+                        if (name.toLowerCase(Locale.ROOT).startsWith(remaining))
                         {
-                            String remaining = builder.getRemainingLowerCase();
-                            for (String value : setting.suggestions())
-                            {
-                                if (value.startsWith(remaining)) builder.suggest(value);
-                            }
-                            return builder.buildFuture();
-                        })
-                        .executes(command -> forward("config server " + setting.name() + " "
-                            + StringArgument.getString(command, "value")))));
-            }
-            dispatcher.register(ClientCommands.literal("config").then(client).then(server));
+                            builder.suggest(name);
+                        }
+                    }
+                    return builder.buildFuture();
+                })
+                .executes(command -> forward("lmp-config server "
+                    + StringArgument.getString(command, "setting")))
+                .then(ClientCommands.argument("value", StringArgument.word())
+                    .suggests((command, builder) ->
+                    {
+                        String name = StringArgument.getString(command, "setting");
+                        Setting live = Settings.find(new ServerSettings(), name);
+                        if (live == null) return builder.buildFuture();
+                        String remaining = builder.getRemainingLowerCase();
+                        for (String value : live.suggestions())
+                        {
+                            if (value.startsWith(remaining)) builder.suggest(value);
+                        }
+                        return builder.buildFuture();
+                    })
+                    .executes(command -> forward("lmp-config server "
+                        + StringArgument.getString(command, "setting") + " "
+                        + StringArgument.getString(command, "value")))));
+            dispatcher.register(ClientCommands.literal("lmp-config").then(client).then(server));
         });
     }
 

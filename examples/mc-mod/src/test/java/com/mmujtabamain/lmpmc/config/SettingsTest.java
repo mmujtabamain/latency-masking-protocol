@@ -26,14 +26,23 @@ class SettingsTest
         assertFalse(settings.showServerHitboxes);
         assertEquals(0, settings.sendingDelayMs);
         assertEquals(0, settings.receivingDelayMs);
-        assertEquals(List.of("lmp", "showServerHitboxes", "sendingDelayMs", "receivingDelayMs"),
+        assertEquals(0, settings.peerSendingDelayMs);
+        assertEquals(0, settings.peerReceivingDelayMs);
+        assertEquals(List.of("lmp", "showServerHitboxes", "sendingDelayMs", "receivingDelayMs",
+            "peerSendingDelayMs", "peerReceivingDelayMs"),
             Settings.of(settings).stream().map(Setting::name).toList());
         assertEquals("true|false", Settings.find(settings, "lmp").range());
         assertEquals("true|false", Settings.find(settings, "showServerHitboxes").range());
         assertEquals("0..2000", Settings.find(settings, "sendingDelayMs").range());
         assertEquals("0..2000", Settings.find(settings, "receivingDelayMs").range());
-        assertEquals(List.of("0", "2000"),
+        assertEquals("0..2000", Settings.find(settings, "peerSendingDelayMs").range());
+        assertEquals("0..2000", Settings.find(settings, "peerReceivingDelayMs").range());
+        assertEquals(List.of("true", "false", "on", "off"),
+            Settings.find(settings, "lmp").suggestions());
+        assertEquals(List.of("0", "50", "100", "250", "500", "1000", "2000"),
             Settings.find(settings, "sendingDelayMs").suggestions());
+        assertEquals(List.of("0", "50", "100", "250", "500", "1000", "2000"),
+            Settings.find(settings, "peerSendingDelayMs").suggestions());
     }
 
     @Test
@@ -55,7 +64,9 @@ class SettingsTest
             "lmp = true  (true|false)",
             "showServerHitboxes = false  (true|false)",
             "sendingDelayMs = 0  (0..2000)",
-            "receivingDelayMs = 0  (0..2000)"), Settings.describe(settings));
+            "receivingDelayMs = 0  (0..2000)",
+            "peerSendingDelayMs = 0  (0..2000)",
+            "peerReceivingDelayMs = 0  (0..2000)"), Settings.describe(settings));
         assertEquals(List.of("processingDelayMs = 0  (0..2000)"),
             Settings.describe(new ServerSettings()));
     }
@@ -81,10 +92,14 @@ class SettingsTest
         assertNull(Settings.set(client, "SHOWSERVERHITBOXES", "on"));
         assertNull(Settings.set(client, "SENDINGDELAYMS", "250"));
         assertNull(Settings.set(client, "receivingDelayMs", "2000"));
+        assertNull(Settings.set(client, "PEERSENDINGDELAYMS", "300"));
+        assertNull(Settings.set(client, "peerReceivingDelayMs", "2000"));
         assertFalse(client.lmp);
         assertTrue(client.showServerHitboxes);
         assertEquals(250, client.sendingDelayMs);
         assertEquals(2000, client.receivingDelayMs);
+        assertEquals(300, client.peerSendingDelayMs);
+        assertEquals(2000, client.peerReceivingDelayMs);
 
         ServerSettings server = new ServerSettings();
         assertNull(Settings.set(server, "processingDelayMs", "750"));
@@ -101,10 +116,16 @@ class SettingsTest
             Settings.set(client, Settings.find(client, "sendingDelayMs"), "-1"));
         assertEquals("sendingDelayMs takes a whole number, 0..2000",
             Settings.set(client, Settings.find(client, "sendingDelayMs"), "fast"));
+        assertEquals("peerSendingDelayMs must be within 0..2000",
+            Settings.set(client, Settings.find(client, "peerSendingDelayMs"), "2001"));
+        assertEquals("peerReceivingDelayMs takes a whole number, 0..2000",
+            Settings.set(client, Settings.find(client, "peerReceivingDelayMs"), "fast"));
         assertEquals("lmp takes true or false (on/off)",
             Settings.set(client, Settings.find(client, "lmp"), "maybe"));
         assertEquals("unknown setting nope", Settings.set(client, "nope", "1"));
         assertEquals(0, client.sendingDelayMs);
+        assertEquals(0, client.peerSendingDelayMs);
+        assertEquals(0, client.peerReceivingDelayMs);
         assertTrue(client.lmp);
         assertNull(Settings.find(client, "nonexistent"));
 
@@ -127,12 +148,16 @@ class SettingsTest
         client.setShowServerHitboxes(true);
         client.setSendingDelayMs(125);
         client.setReceivingDelayMs(850);
+        client.setPeerSendingDelayMs(325);
+        client.setPeerReceivingDelayMs(675);
         assertTrue(SettingsStore.saveClient(clientFile, client));
         ClientSettings loadedClient = SettingsStore.loadClient(clientFile);
         assertFalse(loadedClient.lmp);
         assertTrue(loadedClient.showServerHitboxes);
         assertEquals(125, loadedClient.sendingDelayMs);
         assertEquals(850, loadedClient.receivingDelayMs);
+        assertEquals(325, loadedClient.peerSendingDelayMs);
+        assertEquals(675, loadedClient.peerReceivingDelayMs);
 
         ServerSettings server = new ServerSettings();
         server.setProcessingDelayMs(400);
@@ -150,6 +175,8 @@ class SettingsTest
         assertFalse(missing.showServerHitboxes);
         assertEquals(0, missing.sendingDelayMs);
         assertEquals(0, missing.receivingDelayMs);
+        assertEquals(0, missing.peerSendingDelayMs);
+        assertEquals(0, missing.peerReceivingDelayMs);
 
         Files.createDirectories(clientFile.getParent());
         Files.writeString(clientFile, "{ not valid json", StandardCharsets.UTF_8);
@@ -159,13 +186,16 @@ class SettingsTest
 
         Files.writeString(clientFile,
             "{\"lmp\":\"off\",\"showServerHitboxes\":\"yes\",\"sendingDelayMs\":99999,"
-                + "\"receivingDelayMs\":-50,\"exampleToggle\":true}",
+                + "\"receivingDelayMs\":-50,\"peerSendingDelayMs\":99999,"
+                + "\"peerReceivingDelayMs\":-50,\"exampleToggle\":true}",
             StandardCharsets.UTF_8);
         ClientSettings clamped = SettingsStore.loadClient(clientFile);
         assertFalse(clamped.lmp);
         assertFalse(clamped.showServerHitboxes, "invalid bool falls back to default");
         assertEquals(2000, clamped.sendingDelayMs);
         assertEquals(0, clamped.receivingDelayMs);
+        assertEquals(2000, clamped.peerSendingDelayMs);
+        assertEquals(0, clamped.peerReceivingDelayMs);
         assertNull(Settings.find(clamped, "exampleToggle"));
 
         Path serverFile = ConfigPaths.serverFile(tempDir);
@@ -175,6 +205,47 @@ class SettingsTest
         assertEquals(2000, clampedServer.processingDelayMs);
         Files.writeString(serverFile, "[]", StandardCharsets.UTF_8);
         assertEquals(0, SettingsStore.loadServer(serverFile).processingDelayMs);
+    }
+
+    @Test
+    void legacyClientFileWithoutPeerDelaysUsesZeroPeerDefaults() throws Exception
+    {
+        Path clientFile = ConfigPaths.clientFile(tempDir);
+        Files.createDirectories(clientFile.getParent());
+        Files.writeString(clientFile,
+            "{\"lmp\":false,\"showServerHitboxes\":true,\"sendingDelayMs\":250,"
+                + "\"receivingDelayMs\":500}",
+            StandardCharsets.UTF_8);
+        ClientSettings legacy = SettingsStore.loadClient(clientFile);
+        assertFalse(legacy.lmp);
+        assertTrue(legacy.showServerHitboxes);
+        assertEquals(250, legacy.sendingDelayMs);
+        assertEquals(500, legacy.receivingDelayMs);
+        assertEquals(0, legacy.peerSendingDelayMs);
+        assertEquals(0, legacy.peerReceivingDelayMs);
+        assertTrue(SettingsStore.saveClient(clientFile, legacy));
+        String saved = Files.readString(clientFile, StandardCharsets.UTF_8);
+        assertTrue(saved.contains("\"peerSendingDelayMs\": 0"));
+        assertTrue(saved.contains("\"peerReceivingDelayMs\": 0"));
+    }
+
+    @Test
+    void settersClampAndResetRestoresAllDefaults()
+    {
+        ClientSettings client = new ClientSettings();
+        client.setSendingDelayMs(500);
+        client.setReceivingDelayMs(600);
+        client.setPeerSendingDelayMs(-25);
+        client.setPeerReceivingDelayMs(5000);
+        assertEquals(0, client.peerSendingDelayMs);
+        assertEquals(2000, client.peerReceivingDelayMs);
+        client.resetDefaults();
+        assertEquals(0, client.sendingDelayMs);
+        assertEquals(0, client.receivingDelayMs);
+        assertEquals(0, client.peerSendingDelayMs);
+        assertEquals(0, client.peerReceivingDelayMs);
+        assertTrue(client.lmp);
+        assertFalse(client.showServerHitboxes);
     }
 
     @Test

@@ -16,7 +16,7 @@ public final class Settings
         return List.copyOf(model.settings());
     }
 
-    /** Every setting as "name = value  (range)", for /config with no setting named. */
+    /** Every setting as "name = value  (range)", for /lmp-config with no setting named. */
     public static List<String> describe(SettingsModel model)
     {
         List<String> out = new ArrayList<>();

@@ -47,6 +47,8 @@ persisted atomically as JSON under the Minecraft config directory:
 | Client | `showServerHitboxes` | bool | `false` | `true|false` |
 | Client | `sendingDelayMs` | int | `0` | `0..2000` |
 | Client | `receivingDelayMs` | int | `0` | `0..2000` |
+| Client | `peerSendingDelayMs` | int | `0` | `0..2000` |
+| Client | `peerReceivingDelayMs` | int | `0` | `0..2000` |
 | Server | `processingDelayMs` | int | `0` | `0..2000` |
 
 Missing files use defaults; malformed JSON falls back to defaults; out-of-range integers are
@@ -57,21 +59,25 @@ dependency.
 ### Cloth Config / Mod Menu
 
 When Cloth Config (`cloth-config`) is loaded, Mod Menu opens the LMP MC screen built by
-`ModConfig` with all four client options, labels and tooltips from `en_us.json`. Saving the
+`ModConfig` with all six client options, labels and tooltips from `en_us.json`. Saving the
 screen applies each value to the live model immediately, writes `client.json`, and updates
-runtime state without rejoining. Bare clients without Cloth Config still use the command below.
+runtime state without rejoining. Existing `client.json` files without the peer delay keys load
+zero for both peer delays. Bare clients without Cloth Config still use the command below.
 
-### `/config` commands
+### `/lmp-config` commands
 
-- `/config client [setting] [value]` works on the client with tab completion even without
-  Cloth Config. Values accept `true/false/on/off/1/0` for booleans and `0..2000` for delays;
-  invalid values are refused with a message and do not change the setting. Changes apply live
-  and save immediately.
-- `/config server [setting] [value]` is completed locally by the client and forwarded as a
-  server command; the server also registers the command for console/direct use. It requires
-  gamemaster/op permission on the server side, supports the console, validates/clamps the
-  same `0..2000` range, saves `server.json` immediately, and applies timing live. Client-typed
-  commands cannot bypass the server-side permission check.
+- `/lmp-config client [setting] [value]` works on the client with tab completion even without
+  Cloth Config. Setting names are suggested after `client`; after a boolean setting the value
+  suggestions are `true/false/on/off`, and after a delay setting they are presets within
+  `0..2000` (`0`, `50`, `100`, `250`, `500`, `1000`, `2000`). Values accept
+  `true/false/on/off/1/0` for booleans and `0..2000` for delays; invalid values are refused with
+  a message and do not change the setting. Changes apply live and save immediately.
+- `/lmp-config server [setting] [value]` is completed locally by the client (setting names plus
+  the same value suggestions) and forwarded as an `lmp-config server ...` server command; the
+  server also registers `/lmp-config` for console/direct use with server-side suggestions. It
+  requires gamemaster/op permission on the server side, supports the console, validates/clamps
+  the same `0..2000` range, saves `server.json` immediately, and applies timing live.
+  Client-typed commands cannot bypass the server-side permission check.
 
 ## Simulated delays
 
@@ -82,12 +88,14 @@ never reorders messages behind earlier ones; negative supplier values clamp to z
 the handler cancels scheduled releases and releases held buffers.
 
 - **Client game connection:** installed once at the head of the play `Connection` pipeline on
-  join, with live `receivingDelayMs` inbound and `sendingDelayMs` outbound. It stays installed
-  while `lmp=false`; delays simulate the connection independently of the LMP preview toggle.
-  Null/in-memory/duplicate installs are ignored.
-- **Peer links:** `PeerLinkManager` installs the same delay stage first in each direct peer-link
-  pipeline using the same live client setting suppliers. The default constructor keeps the
-  existing no-delay behavior for tests.
+  join, with live `receivingDelayMs` inbound and `sendingDelayMs` outbound. These two settings
+  apply only to the game/server connection. It stays installed while `lmp=false`; delays
+  simulate the connection independently of the LMP preview toggle. Null/in-memory/duplicate
+  installs are ignored.
+- **Direct peer links:** `PeerLinkManager` installs the same delay stage first in each direct
+  peer-link pipeline, with live `peerReceivingDelayMs` inbound and `peerSendingDelayMs` outbound
+  from the client settings. Peer delays are separate from the game/server connection delays.
+  The default constructor keeps the existing no-delay behavior for tests.
 - **Server:** an inbound `DelayHandler` using live `processingDelayMs` is installed at the head
   of every player connection on join, independent of native availability; null/in-memory/
   duplicate installs are ignored. `LmpServerSession.applyTiming` sets server wait to `50000`
@@ -190,8 +198,8 @@ Automated tests do not launch Minecraft or accept the Minecraft EULA. These item
 in-game pass:
 
 1. Cloth Config / Mod Menu screen appearance (requires installing optional Cloth Config +
-   Mod Menu on the client) and immediate apply/save of all four client fields, plus `/config`
-   tab completion with and without Cloth Config.
+   Mod Menu on the client) and immediate apply/save of all six client fields, plus
+   `/lmp-config` tab completion (setting names and values) with and without Cloth Config.
 2. Visual cyan server-hitbox boxes at the authoritative server pose while preview display
    moves ahead, during vehicle movement, and with `lmp=false`.
 3. A two-client LAN/loopback playtest against a modded Fabric server with `buildNative` staged:
@@ -204,9 +212,10 @@ in-game pass:
 6. Live `lmp` toggling without rejoin (off restores previews/links and server grants; on
    re-grants without rejoining), repeated toggles, and toggles during respawn/world change/
    disconnect.
-7. Simulated delay changes live on game connections and peer links (`sendingDelayMs`,
-   `receivingDelayMs`, server `processingDelayMs` + advertised timing), including shrinking to
-   zero and disconnect cleanup.
+7. Simulated delay changes live with separate controls for the game/server connection
+   (`sendingDelayMs`, `receivingDelayMs`) and direct peer links (`peerSendingDelayMs`,
+   `peerReceivingDelayMs`), plus server `processingDelayMs` + advertised timing, including
+   shrinking to zero and disconnect cleanup.
 8. Disconnect/respawn/world-change/link-loss cleanup across repeated joins without leaked links or
    native handles; LMP disabled or native absent behaves like vanilla.
 

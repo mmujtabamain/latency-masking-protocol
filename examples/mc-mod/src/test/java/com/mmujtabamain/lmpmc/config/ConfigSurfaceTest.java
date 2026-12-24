@@ -23,7 +23,8 @@ class ConfigSurfaceTest
     @Test
     void onlyTheAgreedSettingsExist()
     {
-        assertEquals(List.of("lmp", "showServerHitboxes", "sendingDelayMs", "receivingDelayMs"),
+        assertEquals(List.of("lmp", "showServerHitboxes", "sendingDelayMs", "receivingDelayMs",
+            "peerSendingDelayMs", "peerReceivingDelayMs"),
             Settings.of(new ClientSettings()).stream().map(Setting::name).toList());
         assertEquals(List.of("processingDelayMs"),
             Settings.of(new ServerSettings()).stream().map(Setting::name).toList());
@@ -36,7 +37,7 @@ class ConfigSurfaceTest
             "src/client/java/com/mmujtabamain/lmpmc/client/config/ModConfig.java");
         assertFalse(modConfig.contains("exampleToggle"));
         for (String name : List.of("lmp", "showServerHitboxes", "sendingDelayMs",
-            "receivingDelayMs"))
+            "receivingDelayMs", "peerSendingDelayMs", "peerReceivingDelayMs"))
         {
             assertTrue(modConfig.contains("public boolean " + name)
                 || modConfig.contains("public int " + name), name + " missing from ModConfig");
@@ -47,12 +48,32 @@ class ConfigSurfaceTest
         JsonObject lang = JsonParser.parseString(json).getAsJsonObject();
         TreeSet<String> expected = new TreeSet<>(List.of("text.autoconfig.lmp-mc.title"));
         for (String name : List.of("lmp", "showServerHitboxes", "sendingDelayMs",
-            "receivingDelayMs"))
+            "receivingDelayMs", "peerSendingDelayMs", "peerReceivingDelayMs"))
         {
             expected.add("text.autoconfig.lmp-mc.option." + name);
             expected.add("text.autoconfig.lmp-mc.option." + name + ".@Tooltip");
         }
         assertEquals(expected, new TreeSet<>(lang.keySet()));
+    }
+
+    @Test
+    void configCommandsUseLmpConfigRootAndDocumentGameAndPeerDelays() throws Exception
+    {
+        String clientCommand = source(
+            "src/client/java/com/mmujtabamain/lmpmc/client/ClientConfigCommand.java");
+        String serverCommand = source(
+            "src/main/java/com/mmujtabamain/lmpmc/server/ConfigCommand.java");
+        assertTrue(clientCommand.contains("ClientCommands.literal(\"lmp-config\")"));
+        assertTrue(serverCommand.contains("Commands.literal(\"lmp-config\")"));
+        assertFalse(clientCommand.contains("\"/config\""));
+        assertFalse(serverCommand.contains("\"/config\""));
+
+        String readme = source("README.md");
+        assertTrue(readme.contains("/lmp-config client [setting] [value]"));
+        assertTrue(readme.contains("/lmp-config server [setting] [value]"));
+        assertTrue(readme.contains("peerSendingDelayMs"));
+        assertTrue(readme.contains("peerReceivingDelayMs"));
+        assertFalse(readme.contains("`/config"));
     }
 
     @Test
