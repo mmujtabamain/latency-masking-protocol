@@ -16,6 +16,9 @@ public class LmpMcClient implements ClientModInitializer
         // Cloth Config (AutoConfig). Its screen is exposed through Mod Menu — see ModMenuIntegration.
         AutoConfig.register(ModConfig.class, Toml4jConfigSerializer::new);
 
+        // Read-only client outgoing capture seam; native core intake drains on the client thread.
+        ClientCapture.init();
+
         // TODO: register your events, HUD renderers, mixins, particles, etc. here.
     }
 }
