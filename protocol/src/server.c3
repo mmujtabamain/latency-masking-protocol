@@ -678,7 +678,15 @@ fn void ServerCore.send_baseline(&self, int slot, StreamRec* s)
 fn ulong ServerCore.grant(&self, int publisher, int subscriber, ulong group, long now)
 {
 	if (publisher == subscriber) return 0;
-	if (self.config.direct_preview && self.paused) return 0;
+	if (self.config.direct_preview)
+	{
+		if (self.paused) return 0;
+		for (int i = 0; i < MAX_GRANTS; i++)
+		{
+			GrantRec* g = &self.grants[i];
+			if (g.used && g.publisher == publisher && g.subscriber == subscriber && g.group == group) return g.id;
+		}
+	}
 	ulong pub_gen = self.index.generation(publisher, group, ROLE_PUBLISH);
 	ulong sub_gen = self.index.generation(subscriber, group, ROLE_SUBSCRIBE);
 	if (!pub_gen || !sub_gen) return 0;
@@ -813,7 +821,7 @@ fn void ServerCore.introduce(&self, int slot, int partner, ulong group, long now
 	if (partner < 0 || partner == slot) return;
 	if (self.config.direct_preview)
 	{
-		self.introduce_direct(slot, partner, group, now);
+		(void)self.introduce_direct(slot, partner, group, now);
 		return;
 	}
 	SessionRec* a = &self.sessions[slot];

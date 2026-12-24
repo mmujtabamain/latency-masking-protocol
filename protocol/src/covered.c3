@@ -9,7 +9,7 @@ import std::core::mem;
 // replay the contiguous run on top of its latest checkpoint.
 
 const int COVERED_RING = 256;
-const int COVERED_ELEMENT = 16;
+const int COVERED_ELEMENT = 127;
 
 struct CoveredOp
 {
@@ -47,6 +47,11 @@ struct CoveredMetrics
 	long expired;
 	long suspended;
 	long refused;
+	long lead_sum;
+	long lead_count;
+	long[COVERED_RING] lead_samples;
+	long[COVERED_RING] lead_at;
+	int lead_next;
 }
 
 struct CoveredRx
@@ -205,6 +210,20 @@ fn ulong CoveredRx.coverage(&self, ulong session)
 {
 	CoveredPublisher* p = self.publisher(session, false);
 	return p ? p.coverage : 0;
+}
+
+fn long CoveredRx.recent_lead(&self, long now)
+{
+	long sum;
+	int count;
+	int n = self.metrics.lead_count < COVERED_RING ? (int)self.metrics.lead_count : COVERED_RING;
+	for (int i = 0; i < n; i++)
+	{
+		if (now - self.metrics.lead_at[i] >= SEC) continue;
+		sum += self.metrics.lead_samples[i];
+		count++;
+	}
+	return count ? sum / count : -1;
 }
 
 fn long CoveredRx.last_relayed(&self, ulong session)

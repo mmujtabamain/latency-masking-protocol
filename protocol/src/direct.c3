@@ -443,20 +443,20 @@ fn void ServerCore.direct_interest(&self, int pub, int sub, bool on, long now)
 	}
 }
 
-fn void ServerCore.introduce_direct(&self, int slot, int partner, ulong group, long now)
+fn ulong ServerCore.introduce_direct(&self, int slot, int partner, ulong group, long now)
 {
 	if (partner < 0 || partner == slot || self.paused || !self.sessions[slot].used || !self.sessions[partner].used ||
-		!self.sessions[slot].hello || !self.sessions[partner].hello) return;
-	if (!self.direct_peers(slot) || !self.direct_peers(partner)) return;
-	if (!self.index.generation(slot, group, ROLE_PUBLISH) || !self.index.generation(partner, group, ROLE_SUBSCRIBE)) return;
+		!self.sessions[slot].hello || !self.sessions[partner].hello) return 0;
+	if (!self.direct_peers(slot) || !self.direct_peers(partner)) return 0;
+	if (!self.index.generation(slot, group, ROLE_PUBLISH) || !self.index.generation(partner, group, ROLE_SUBSCRIBE)) return 0;
 	foreach (&i : self.introductions)
 	{
-		if (i.used && ((i.a == slot && i.b == partner) || (i.a == partner && i.b == slot))) return;
+		if (i.used && ((i.a == slot && i.b == partner) || (i.a == partner && i.b == slot))) return 0;
 	}
 	if (self.probes[slot] >= self.config.probe_budget || self.probes[partner] >= self.config.probe_budget)
 	{
 		self.metrics.declined++;
-		return;
+		return 0;
 	}
 	Introduction* free_slot = null;
 	foreach (&i : self.introductions)
@@ -467,7 +467,7 @@ fn void ServerCore.introduce_direct(&self, int slot, int partner, ulong group, l
 			break;
 		}
 	}
-	if (!free_slot) return;
+	if (!free_slot) return 0;
 	SessionRec* a = &self.sessions[slot];
 	SessionRec* b = &self.sessions[partner];
 	*free_slot = { .used = true, .pair = (self.run << 32) | ++self.next_pair, .a = slot, .b = partner,
@@ -480,6 +480,7 @@ fn void ServerCore.introduce_direct(&self, int slot, int partner, ulong group, l
 	self.send(slot, &to_a);
 	self.send(partner, &to_b);
 	self.metrics.introductions++;
+	return free_slot.pair;
 }
 
 fn void ServerCore.direct_probe_done(&self, int slot, Msg* m, long now)
@@ -1143,6 +1144,46 @@ fn ulong ClientCore.direct_submit(&self, char[] payload, long now)
 		self.metrics.previews_sent++;
 	}
 	return sequence;
+}
+
+fn int ClientCore.direct_publish_covered(&self, ulong stream, ulong newest, char[] element, long now)
+{
+	if (!element.len || element.len > COVERED_ELEMENT || !newest) return 0;
+	int size = (int)element.len;
+	if (self.recent_count && self.recent_element != size) self.recent_count = 0;
+	self.recent_element = size;
+	if (self.recent_count == 3)
+	{
+		self.recent[0:2 * size] = self.recent[size:2 * size];
+		self.recent_count = 2;
+	}
+	self.recent[self.recent_count * size:size] = element[..];
+	self.recent_count++;
+	ulong group = self.publication_group(stream);
+	if (!group) return 0;
+	char[MAX_PAYLOAD] batch;
+	int total;
+	for (int i = 0; i < self.recent_count; i++)
+	{
+		batch[total:size] = self.recent[i * size:size];
+		total += size;
+	}
+	Msg preview = msg(MsgType.PREVIEW, 0, self.session, stream, newest);
+	preview.flags = (char)(0x80 | size);
+	preview.payload = batch[:total];
+	int sent;
+	foreach (&g : self.grants)
+	{
+		if (!g.used || g.publisher != self.session || g.group != group) continue;
+		Link* l = self.link_to(g.subscriber);
+		if (!l) continue;
+		preview.f[0] = g.id;
+		if (!self.send(l.conn, &preview)) continue;
+		l.last_used = now;
+		self.metrics.previews_sent++;
+		sent++;
+	}
+	return sent;
 }
 
 fn void ClientCore.direct_service(&self, long now)

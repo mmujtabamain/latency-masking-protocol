@@ -164,6 +164,9 @@ struct ClientCore
 	DirectOperations ops;
 	bool operations_offered;
 	ulong operation_sequence;
+	int recent_element;
+	int recent_count;
+	char[3 * COVERED_ELEMENT] recent;
 }
 
 fn void ClientCore.init(&self, Config config, char mode, ushort peer_port, ClientApp app)
