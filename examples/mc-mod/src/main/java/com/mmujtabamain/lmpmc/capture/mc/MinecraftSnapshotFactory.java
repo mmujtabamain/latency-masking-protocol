@@ -2,16 +2,25 @@ package com.mmujtabamain.lmpmc.capture.mc;
 
 import com.mmujtabamain.lmpmc.capture.BlockUpdate;
 import com.mmujtabamain.lmpmc.capture.BlockUpdateBatch;
+import com.mmujtabamain.lmpmc.capture.EntityIdBatch;
+import com.mmujtabamain.lmpmc.capture.EquipmentUpdate;
+import com.mmujtabamain.lmpmc.capture.EquipmentUpdateBatch;
 import com.mmujtabamain.lmpmc.capture.OwnedBytes;
+import com.mmujtabamain.lmpmc.capture.OwnedStrings;
 import com.mmujtabamain.lmpmc.capture.PacketSnapshot;
 import com.mmujtabamain.lmpmc.capture.PlayerIdentity;
+import com.mmujtabamain.lmpmc.capture.PlayerInfoBatch;
+import com.mmujtabamain.lmpmc.capture.PlayerInfoEntry;
 import com.mmujtabamain.lmpmc.capture.WireFlow;
 import com.mmujtabamain.lmpmc.lmp.LmpPayload;
+import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
+import com.mojang.datafixers.util.Pair;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
@@ -23,17 +32,34 @@ import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundAnimatePacket;
 import net.minecraft.network.protocol.game.ClientboundBlockChangedAckPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockDestructionPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockEventPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket;
 import net.minecraft.network.protocol.game.ClientboundExplodePacket;
 import net.minecraft.network.protocol.game.ClientboundLevelEventPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
+import net.minecraft.network.protocol.game.ClientboundMoveEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundMoveVehiclePacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerRotationPacket;
+import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
+import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
+import net.minecraft.network.protocol.game.ClientboundRotateHeadPacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
+import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
+import net.minecraft.network.protocol.game.CommonPlayerSpawnInfo;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundAttackPacket;
 import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
@@ -47,11 +73,22 @@ import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
 import net.minecraft.network.protocol.game.ServerboundPunchPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
+import net.minecraft.network.protocol.game.VecDelta;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.PositionMoveRotation;
+import net.minecraft.world.entity.PositionPath;
+import net.minecraft.world.entity.Relative;
 import net.minecraft.world.entity.player.Input;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -65,6 +102,8 @@ public final class MinecraftSnapshotFactory
 {
     /** Upper bound for copied custom payload bytes; larger payloads are truncated and flagged. */
     public static final int MAX_CUSTOM_PAYLOAD_BYTES = 8192;
+    /** Upper bound for copied raw move-entity delta bytes; larger deltas are flagged. */
+    public static final int MAX_MOVE_DELTA_BYTES = 4096;
 
     private MinecraftSnapshotFactory() { }
 
@@ -92,6 +131,11 @@ public final class MinecraftSnapshotFactory
             return new PacketSnapshot.MoveVehicle(playerIdentity, connectionId, sequence, flow, typeId,
                 position.x, position.y, position.z,
                 move.movingTo().yRot(), move.movingTo().xRot(), move.onGround());
+        }
+        if (packet instanceof ServerboundSetCarriedItemPacket carried)
+        {
+            return new PacketSnapshot.SetCarriedItem(playerIdentity, connectionId, sequence, flow,
+                typeId, carried.getSlot());
         }
         if (packet instanceof ServerboundPlayerInputPacket input)
         {
@@ -182,6 +226,181 @@ public final class MinecraftSnapshotFactory
         {
             return new PacketSnapshot.BlockUpdate(playerIdentity, connectionId, sequence, flow,
                 typeId, update.getPos().asLong(), Block.getId(update.getBlockState()));
+        }
+        if (packet instanceof ClientboundEntityPositionSyncPacket sync)
+        {
+            PositionPath path = sync.position();
+            Vec3 end = path != null ? path.endPosition() : Vec3.ZERO;
+            int stepCount = path instanceof PositionPath.Stepped stepped ? stepped.steps().size() : 0;
+            String pathType = path != null ? path.type().name() : "";
+            return new PacketSnapshot.EntityPositionSync(playerIdentity, connectionId, sequence, flow,
+                typeId, sync.id(), end.x, end.y, end.z, sync.yRot(), sync.xRot(), sync.yHeadRot(),
+                sync.onGround(), stepCount, pathType);
+        }
+        if (packet instanceof ClientboundMoveEntityPacket move)
+        {
+            VecDelta delta = move.getPositionDelta();
+            int entityId = PacketFieldAccessor.readInt(move, ClientboundMoveEntityPacket.class,
+                "entityId", -1);
+            DeltaBytes encoded = encodeDelta(delta);
+            return new PacketSnapshot.MoveEntity(playerIdentity, connectionId, sequence, flow,
+                typeId, entityId, delta != null ? delta.stepCount() : 0,
+                delta != null && delta.hasDeltaX(), delta != null && delta.hasDeltaZ(),
+                encoded.bytes(), encoded.truncated(), move.getYRot(), move.getXRot(),
+                move.isOnGround(), move.hasPosition(), move.hasRotation());
+        }
+        if (packet instanceof ClientboundTeleportEntityPacket teleport)
+        {
+            PositionMoveRotation change = teleport.change();
+            Vec3 pos = change.position();
+            Vec3 delta = change.deltaMovement();
+            return new PacketSnapshot.TeleportEntity(playerIdentity, connectionId, sequence, flow,
+                typeId, teleport.id(), pos.x, pos.y, pos.z, delta.x, delta.y, delta.z,
+                change.yRot(), change.xRot(), Relative.pack(teleport.relatives()),
+                teleport.onGround());
+        }
+        if (packet instanceof ClientboundRotateHeadPacket head)
+        {
+            int entityId = PacketFieldAccessor.readInt(head, ClientboundRotateHeadPacket.class,
+                "entityId", -1);
+            return new PacketSnapshot.RotateHead(playerIdentity, connectionId, sequence, flow,
+                typeId, entityId, head.getYHeadRot());
+        }
+        if (packet instanceof ClientboundMoveVehiclePacket vehicle)
+        {
+            Vec3 pos = vehicle.movingTo().position();
+            return new PacketSnapshot.MoveVehicle(playerIdentity, connectionId, sequence, flow,
+                typeId, pos.x, pos.y, pos.z, vehicle.movingTo().yRot(),
+                vehicle.movingTo().xRot(), false, PacketSnapshot.MoveVehicle.UNKNOWN_ENTITY_ID);
+        }
+        if (packet instanceof ClientboundSetEntityDataPacket data)
+        {
+            boolean hasSharedFlags = false;
+            boolean hasPose = false;
+            boolean hasLivingFlags = false;
+            byte sharedFlags = 0;
+            int poseId = 0;
+            byte livingFlags = 0;
+            for (SynchedEntityData.DataValue<?> value : data.packedItems())
+            {
+                if (value == null) continue;
+                Object raw = value.value();
+                if (value.id() == 0 && raw instanceof Byte flags)
+                {
+                    hasSharedFlags = true;
+                    sharedFlags = flags;
+                }
+                else if (value.id() == 6 && raw instanceof Pose pose)
+                {
+                    hasPose = true;
+                    poseId = pose.id();
+                }
+                else if (value.id() == 8 && raw instanceof Byte flags)
+                {
+                    hasLivingFlags = true;
+                    livingFlags = flags;
+                }
+            }
+            return new PacketSnapshot.SetEntityData(playerIdentity, connectionId, sequence, flow,
+                typeId, data.id(), hasSharedFlags, sharedFlags, hasPose, poseId, hasLivingFlags,
+                livingFlags);
+        }
+        if (packet instanceof ClientboundSetEquipmentPacket equipment)
+        {
+            List<EquipmentUpdate> updates = new ArrayList<>();
+            for (Pair<EquipmentSlot, ItemStack> pair : equipment.getSlots())
+            {
+                EquipmentSlot slot = pair.getFirst();
+                if (slot != EquipmentSlot.MAINHAND && slot != EquipmentSlot.OFFHAND) continue;
+                ItemStack stack = pair.getSecond() != null ? pair.getSecond() : ItemStack.EMPTY;
+                ItemStackSnapshots.EncodedStack encoded =
+                    ItemStackSnapshots.encode(stack, EquipmentUpdate.MAX_STACK_BYTES);
+                int itemId = stack.isEmpty() ? 0 : BuiltInRegistries.ITEM.getId(stack.getItem());
+                updates.add(new EquipmentUpdate(slot.getId(), slot.getName(), itemId, stack.getCount(),
+                    encoded.bytes(), encoded.truncated()));
+            }
+            return new PacketSnapshot.SetEquipment(playerIdentity, connectionId, sequence, flow,
+                typeId, equipment.getEntity(),
+                new EquipmentUpdateBatch(updates.toArray(EquipmentUpdate[]::new)));
+        }
+        if (packet instanceof ClientboundAddEntityPacket add)
+        {
+            EntityType<?> entityType = add.getType();
+            String entityTypeId = entityType != null
+                ? EntityType.getKey(entityType).toString() : "";
+            boolean player = entityType == EntityTypes.PLAYER;
+            UUID uuid = add.getUUID();
+            return new PacketSnapshot.AddEntity(playerIdentity, connectionId, sequence, flow, typeId,
+                add.getId(), uuid != null ? uuid.toString() : "", entityTypeId, player,
+                add.getX(), add.getY(), add.getZ(), add.getYRot(), add.getXRot(),
+                add.getYHeadRot());
+        }
+        if (packet instanceof ClientboundRemoveEntitiesPacket remove)
+        {
+            return new PacketSnapshot.RemoveEntities(playerIdentity, connectionId, sequence, flow,
+                typeId, new EntityIdBatch(remove.entityIds().toIntArray()));
+        }
+        if (packet instanceof ClientboundRespawnPacket respawn)
+        {
+            CommonPlayerSpawnInfo info = respawn.commonPlayerSpawnInfo();
+            String dimension = info.dimension().identifier().toString();
+            String dimensionType = info.dimensionType().unwrapKey()
+                .map(key -> key.identifier().toString()).orElse("");
+            String gameType = info.gameType().name();
+            String previousGameType = info.previousGameType().map(Enum::name).orElse("");
+            return new PacketSnapshot.Respawn(playerIdentity, connectionId, sequence, flow, typeId,
+                dimension, dimensionType, gameType, previousGameType, info.isFlat(),
+                info.portalCooldown(), info.seaLevel(), respawn.dataToKeep());
+        }
+        if (packet instanceof ClientboundPlayerInfoUpdatePacket info)
+        {
+            boolean addPlayer = info.actions()
+                .contains(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER);
+            List<PlayerInfoEntry> entries = new ArrayList<>();
+            if (addPlayer)
+            {
+                for (ClientboundPlayerInfoUpdatePacket.Entry entry : info.entries())
+                {
+                    UUID id = entry.profileId();
+                    String name = entry.profile() != null ? entry.profile().name() : "";
+                    entries.add(new PlayerInfoEntry(id != null ? id.toString() : "",
+                        name != null ? name : ""));
+                }
+            }
+            return new PacketSnapshot.PlayerInfoUpdate(playerIdentity, connectionId, sequence, flow,
+                typeId, addPlayer, new PlayerInfoBatch(entries.toArray(PlayerInfoEntry[]::new)));
+        }
+        if (packet instanceof ClientboundPlayerInfoRemovePacket remove)
+        {
+            List<String> ids = new ArrayList<>();
+            for (UUID id : remove.profileIds()) ids.add(id != null ? id.toString() : "");
+            return new PacketSnapshot.PlayerInfoRemove(playerIdentity, connectionId, sequence, flow,
+                typeId, OwnedStrings.from(ids));
+        }
+        if (packet instanceof ClientboundPlayerPositionPacket position)
+        {
+            PositionMoveRotation change = position.change();
+            Vec3 pos = change.position();
+            return new PacketSnapshot.PlayerPosition(playerIdentity, connectionId, sequence, flow,
+                typeId, position.id(), pos.x, pos.y, pos.z, change.yRot(), change.xRot(),
+                Relative.pack(position.relatives()));
+        }
+        if (packet instanceof ClientboundPlayerRotationPacket rotation)
+        {
+            return new PacketSnapshot.PlayerRotation(playerIdentity, connectionId, sequence, flow,
+                typeId, rotation.yRot(), rotation.relativeY(), rotation.xRot(),
+                rotation.relativeX());
+        }
+        if (packet instanceof ClientboundSetHeldSlotPacket held)
+        {
+            return new PacketSnapshot.SetHeldSlot(playerIdentity, connectionId, sequence, flow,
+                typeId, held.slot());
+        }
+        if (packet instanceof ClientboundSetEntityMotionPacket motion)
+        {
+            Vec3 movement = motion.movement();
+            return new PacketSnapshot.SetEntityMotion(playerIdentity, connectionId, sequence, flow,
+                typeId, motion.id(), movement.x, movement.y, movement.z);
         }
         if (packet instanceof ClientboundSectionBlocksUpdatePacket update)
         {
@@ -275,6 +494,10 @@ public final class MinecraftSnapshotFactory
         {
             return new PayloadBytes(lmp.encodedBody(), false);
         }
+        if (payload instanceof LmpSeqPayload seq)
+        {
+            return new PayloadBytes(seq.encodedBody(), false);
+        }
         if (clientbound && packet instanceof ClientboundCustomPayloadPacket play)
         {
             PayloadBytes playBytes = encodePayload(play, true);
@@ -362,8 +585,33 @@ public final class MinecraftSnapshotFactory
         return particle.map(MinecraftSnapshotFactory::particleTypeId).orElse("");
     }
 
+    private static DeltaBytes encodeDelta(VecDelta delta)
+    {
+        if (delta == null) return new DeltaBytes(OwnedBytes.EMPTY, false);
+        ByteBuf raw = Unpooled.buffer();
+        try
+        {
+            VecDelta.write(new FriendlyByteBuf(raw), delta);
+            int readable = raw.readableBytes();
+            int toCopy = Math.min(Math.max(readable, 0), MAX_MOVE_DELTA_BYTES);
+            byte[] bytes = new byte[toCopy];
+            raw.readBytes(bytes);
+            return new DeltaBytes(new OwnedBytes(bytes), readable > toCopy);
+        }
+        catch (Throwable ignored)
+        {
+            return new DeltaBytes(OwnedBytes.EMPTY, true);
+        }
+        finally
+        {
+            raw.release();
+        }
+    }
+
     private record PayloadBytes(OwnedBytes bytes, boolean truncated)
     {
         private static final PayloadBytes EMPTY = new PayloadBytes(OwnedBytes.EMPTY, false);
     }
+
+    private record DeltaBytes(OwnedBytes bytes, boolean truncated) { }
 }
