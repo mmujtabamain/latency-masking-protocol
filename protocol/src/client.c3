@@ -59,6 +59,10 @@ struct ClientStream
 	Assembly assembly;
 	long server_wait;
 	long processing_delay;
+	// Direct-preview redundancy cache per COVERED stream (newest up to 3 elements).
+	int recent_element;
+	int recent_count;
+	char[3 * COVERED_ELEMENT] recent;
 }
 
 struct ClientGrant
@@ -164,9 +168,6 @@ struct ClientCore
 	DirectOperations ops;
 	bool operations_offered;
 	ulong operation_sequence;
-	int recent_element;
-	int recent_count;
-	char[3 * COVERED_ELEMENT] recent;
 }
 
 fn void ClientCore.init(&self, Config config, char mode, ushort peer_port, ClientApp app)
@@ -392,6 +393,8 @@ fn int ClientCore.preview_covered(&self, ulong stream, ulong group, ulong newest
 {
 	ClientStream* s = self.stream(stream);
 	if (!s || s.policy != Policy.COVERED || !self.generation(group, ROLE_PUBLISH)) return 0;
+	if (element <= 0 || element > COVERED_ELEMENT || !payload.len || payload.len % element != 0 ||
+		payload.len > s.payload_bound) return 0;
 	Msg preview = msg(MsgType.PREVIEW, 0, self.session, stream, newest);
 	preview.flags = (char)(0x80 | element);
 	preview.payload = payload;

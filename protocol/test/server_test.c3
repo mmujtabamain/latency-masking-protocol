@@ -53,6 +53,21 @@ fn void ordered_streams_need_exactly_one_group() @test
 	assert(!s.register_stream(3, Policy.SPECULATIVE, two[:1], lmp::MAX_PAYLOAD + 1));
 }
 
+fn void covered_stream_descriptors_are_validated() @test
+{
+	ServerCore* s = make();
+	defer destroy(s);
+	ulong[1] groups = { GLOBAL };
+	// A fixed element size is only valid for COVERED streams, must fit the payload bound and limit.
+	assert(!s.register_stream(3, Policy.SPECULATIVE, groups[..], 16, lmp::BLOCK_ELEMENT));
+	assert(!s.register_stream(3, Policy.COVERED, groups[..], 8, lmp::BLOCK_ELEMENT));
+	assert(!s.register_stream(3, Policy.COVERED, groups[..], 16, lmp::COVERED_ELEMENT + 1));
+	assert(s.register_stream(3, Policy.COVERED, groups[..], 36, lmp::BLOCK_ELEMENT));
+	assert(!s.register_stream(3, Policy.COVERED, groups[..], 36, lmp::BLOCK_ELEMENT));
+	// Generic COVERED streams without a fixed element size keep their previous semantics.
+	assert(s.register_stream(4, Policy.COVERED, groups[..], 16, 0));
+}
+
 fn void sessions_are_fresh_incarnations_and_players_are_bound() @test
 {
 	ServerCore* s = make();

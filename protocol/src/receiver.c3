@@ -23,6 +23,7 @@ struct Event
 	EventType type;
 	ulong stream;
 	OpId id;
+	int element;    // COVERED element size when known: preview/expiry length or stream element
 	ulong revision;
 	Outcome outcome;
 	bool matched;   // DELIVER/REJECT: a preview of this operation was pending

@@ -282,7 +282,7 @@ fn int DirectOperations.pending(&self)
 fn bool ServerCore.direct_operations(&self, int slot)
 {
 	return slot >= 0 && slot < MAX_SESSIONS && self.sessions[slot].used && self.sessions[slot].hello &&
-		(self.sessions[slot].mode & MODE_OPERATIONS) != 0;
+		(self.sessions[slot].mode & MODE_OPERATIONS) != 0 && self.stream(OPERATION_STREAM) != null;
 }
 
 fn bool ServerCore.direct_peers(&self, int slot)
@@ -353,15 +353,27 @@ fn void ServerCore.direct_hello(&self, int slot, Msg* m, long now)
 	}
 	s.hello = true;
 	self.welcome(slot);
-	StreamRec* movement = self.stream(MOVEMENT_STREAM);
-	if (movement) self.send_stream_info(slot, movement);
-	if (self.direct_operations(slot)) self.direct_offer_operations(slot);
+	for (int i = 0; i < self.stream_count; i++)
+	{
+		StreamRec* st = self.streams[i];
+		if (st.id == OPERATION_STREAM)
+		{
+			if (self.direct_operations(slot)) self.direct_offer_operations(slot);
+			continue;
+		}
+		self.send_stream_info(slot, st);
+	}
 	ulong generation = self.index.add(slot, s.id, ROLE_PUBLISH);
 	Msg sub = msg(MsgType.SUBSCRIPTION, s.id, ROLE_PUBLISH, generation, 0);
 	self.send(slot, &sub);
 	for (int i = 0; i < self.stream_count; i++) self.sessions[slot].publication_group[i] = s.id;
-	Msg timing = msg(MsgType.SERVER_TIMING, MOVEMENT_STREAM, (ulong)self.server_wait, (ulong)self.processing_delay);
-	self.send(slot, &timing);
+	for (int i = 0; i < self.stream_count; i++)
+	{
+		StreamRec* st = self.streams[i];
+		if (st.policy != Policy.COVERED) continue;
+		Msg timing = msg(MsgType.SERVER_TIMING, st.id, (ulong)self.server_wait, (ulong)self.processing_delay);
+		self.send(slot, &timing);
+	}
 	Msg me = msg(MsgType.PLAYER, s.id, (ulong)s.player, self.direct_present(slot));
 	for (int i = 0; i < MAX_SESSIONS; i++)
 	{
@@ -589,11 +601,17 @@ fn void ServerCore.direct_complete(&self, int slot, ulong operation)
 	}
 }
 
-fn void ServerCore.direct_coverage(&self, int slot, ulong sequence)
+fn void ServerCore.direct_coverage(&self, int slot, ulong stream, ulong sequence)
 {
-	if (slot < 0 || slot >= MAX_SESSIONS || !self.sessions[slot].used || !sequence) return;
+	if (slot < 0 || slot >= MAX_SESSIONS || !self.sessions[slot].used || !self.sessions[slot].hello || !sequence) return;
+	StreamRec* st = self.stream(stream);
+	if (!st || st.policy != Policy.COVERED)
+	{
+		self.metrics.invalid++;
+		return;
+	}
 	SessionRec* p = &self.sessions[slot];
-	Msg m = msg(MsgType.COVERAGE, MOVEMENT_STREAM, p.id, sequence);
+	Msg m = msg(MsgType.COVERAGE, stream, p.id, sequence);
 	foreach (sub : self.index.subscribers(p.id))
 	{
 		self.send(sub, &m);
@@ -779,6 +797,7 @@ fn void ClientCore.direct_on_subscription(&self, Msg* m, long now)
 			Subscription* sub = self.subscription(group, ROLE_SUBSCRIBE);
 			if (sub) *sub = {};
 			self.ops.release(self, group);
+			self.discard_publisher(group);
 			foreach (&g : self.grants)
 			{
 				if (g.used && g.subscriber == self.session && g.group == group) *g = {};
@@ -842,12 +861,17 @@ fn ClientStream* ClientCore.alloc_stream(&self, ulong id, Policy policy, int pay
 fn void ClientCore.direct_on_stream(&self, Msg* m, long now)
 {
 	ulong id = m.f[0];
-	ClientStream* s = self.alloc_stream(id, (Policy)m.f[1], (int)m.f[2]);
+	if (!id || m.f[1] > Policy.COVERED.ordinal) return;
+	Policy policy = (Policy)m.f[1];
+	int bound = (int)m.f[2];
+	if (bound <= 0 || bound > MAX_PAYLOAD) return;
+	ClientStream* s = self.alloc_stream(id, policy, bound);
 	if (!s) return;
-	s.payload_bound = (int)m.f[2];
-	s.policy = (Policy)m.f[1];
+	s.payload_bound = bound;
+	s.policy = policy;
 	if (id == OPERATION_STREAM)
 	{
+		if (policy != Policy.SPECULATIVE) return;
 		s.group_count = 0;
 		self.operations_offered = true;
 		return;
@@ -858,7 +882,7 @@ fn void ClientCore.direct_on_stream(&self, Msg* m, long now)
 		if (s.policy == Policy.COVERED)
 		{
 			s.covered = mem::new(CoveredRx);
-			s.covered.init(id, self.config.expiry_initial, sink);
+			s.covered.init(id, self.config.expiry_initial, sink, covered_element_size(id));
 			s.covered.direct = true;
 		}
 		else
@@ -870,6 +894,7 @@ fn void ClientCore.direct_on_stream(&self, Msg* m, long now)
 	else if (s.covered && self.config.direct_preview)
 	{
 		s.covered.direct = true;
+		if (!s.covered.element) s.covered.element = covered_element_size(id);
 	}
 	s.group_count = m.list_len;
 	for (int i = 0; i < m.list_len; i++) s.groups[i] = m.list[i];
@@ -883,8 +908,7 @@ fn void ClientCore.direct_on_coverage(&self, Msg* m, long now)
 		if (m.f[1] != self.session) self.ops.completed(self, m.f[1], m.f[2]);
 		return;
 	}
-	if (m.f[0] != MOVEMENT_STREAM) return;
-	ClientStream* s = self.stream(MOVEMENT_STREAM);
+	ClientStream* s = self.stream(m.f[0]);
 	if (!s || !s.covered) return;
 	CoveredPublisher* p = s.covered.publisher(m.f[1], false);
 	if (!p || m.f[2] <= p.coverage) return;
@@ -1024,13 +1048,13 @@ fn void ClientCore.direct_on_peer_message(&self, int conn, Msg* m, long now)
 				self.note_preview_route(route, now);
 				return;
 			}
-			if (id.stream != MOVEMENT_STREAM)
+			ClientStream* s = self.stream(id.stream);
+			if (!s || s.policy != Policy.COVERED)
 			{
 				self.metrics.peer_invalid++;
 				return;
 			}
-			ClientStream* s = self.stream(MOVEMENT_STREAM);
-			ClientGrant* route = s ? self.authorize_preview(conn, m.f[0], id.session, s) : null;
+			ClientGrant* route = self.authorize_preview(conn, m.f[0], id.session, s);
 			if (!route)
 			{
 				if (self.recently_revoked(m.f[0], now))
@@ -1054,7 +1078,8 @@ fn void ClientCore.direct_on_peer_message(&self, int conn, Msg* m, long now)
 				return;
 			}
 			int element = m.flags & 0x7F;
-			if (element <= 0 || !m.payload.len || m.payload.len % element != 0)
+			if (element <= 0 || !m.payload.len || m.payload.len % element != 0 ||
+				(s.covered.element && element != s.covered.element) || m.payload.len > s.payload_bound)
 			{
 				self.metrics.peer_invalid++;
 				return;
@@ -1093,19 +1118,16 @@ fn void ClientCore.direct_on_relay(&self, Msg* m, long now)
 		self.metrics.relayed_received++;
 		return;
 	}
-	if (m.f[1] != MOVEMENT_STREAM || !(m.flags & 0x80) || m.f[0] == self.session)
+	ClientStream* s = self.stream(m.f[1]);
+	if (!s || s.policy != Policy.COVERED || !s.covered || m.f[0] == self.session ||
+		!self.subscription(m.f[0], ROLE_SUBSCRIBE) || !(m.flags & 0x80))
 	{
 		self.metrics.peer_invalid++;
 		return;
 	}
 	int element = m.flags & 0x7F;
-	if (element <= 0 || !m.payload.len || m.payload.len % element != 0)
-	{
-		self.metrics.peer_invalid++;
-		return;
-	}
-	ClientStream* s = self.stream(MOVEMENT_STREAM);
-	if (!s || !s.covered)
+	if (element <= 0 || !m.payload.len || m.payload.len % element != 0 ||
+		(s.covered.element && element != s.covered.element) || m.payload.len > s.payload_bound)
 	{
 		self.metrics.peer_invalid++;
 		return;
@@ -1148,24 +1170,32 @@ fn ulong ClientCore.direct_submit(&self, char[] payload, long now)
 
 fn int ClientCore.direct_publish_covered(&self, ulong stream, ulong newest, char[] element, long now)
 {
-	if (!element.len || element.len > COVERED_ELEMENT || !newest) return 0;
+	if (!newest) return 0;
+	ClientStream* s = self.stream(stream);
+	if (!s || s.policy != Policy.COVERED || !s.covered) return 0;
+	if (!element.len || element.len > COVERED_ELEMENT) return 0;
 	int size = (int)element.len;
-	if (self.recent_count && self.recent_element != size) self.recent_count = 0;
-	self.recent_element = size;
-	if (self.recent_count == 3)
+	if (s.covered.element && size != s.covered.element) return 0;
+	if (size > s.payload_bound) return 0;
+	int limit = s.payload_bound / size;
+	if (limit > 3) limit = 3;
+	if (limit <= 0) return 0;
+	if (s.recent_count && s.recent_element != size) s.recent_count = 0;
+	s.recent_element = size;
+	if (s.recent_count >= limit)
 	{
-		self.recent[0:2 * size] = self.recent[size:2 * size];
-		self.recent_count = 2;
+		for (int i = 1; i < s.recent_count; i++) s.recent[(i - 1) * size:size] = s.recent[i * size:size];
+		s.recent_count--;
 	}
-	self.recent[self.recent_count * size:size] = element[..];
-	self.recent_count++;
+	s.recent[s.recent_count * size:size] = element[..];
+	s.recent_count++;
 	ulong group = self.publication_group(stream);
 	if (!group) return 0;
 	char[MAX_PAYLOAD] batch;
 	int total;
-	for (int i = 0; i < self.recent_count; i++)
+	for (int i = 0; i < s.recent_count; i++)
 	{
-		batch[total:size] = self.recent[i * size:size];
+		batch[total:size] = s.recent[i * size:size];
 		total += size;
 	}
 	Msg preview = msg(MsgType.PREVIEW, 0, self.session, stream, newest);
