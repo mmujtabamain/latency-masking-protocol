@@ -11,11 +11,16 @@ struct Player
 	BoxState box;
 	Clock joined_at;
 	Commands commands;
+	bool moving;
+	ulong session;
+	int cell;          // spatial mode: the cell the server last derived, or -1
+	bool interests;    // spatial memberships have been assigned
 }
 
 // Only the ENet service thread owns players. The GUI reads a published copy.
 Player[shared::MAX_CLIENTS] g_players;
 int g_next_id = 1;
+double g_consume_wait;
 Mutex g_map_mutex;
 WorldState g_map;
 
@@ -31,8 +36,9 @@ fn void join_player(int slot, Clock now)
 	Player* player = &g_players[slot];
 	*player = {};
 	int id = g_next_id++;
-	player.box = { id, (float)(70 + slot % 8 * 105), (float)(80 + slot / 8 * 110), shared::box_color(id) };
+	player.box = { .id = id, .x = (float)(70 + slot % 8 * 105), .y = (float)(80 + slot / 8 * 110), .color = shared::box_color(id) };
 	player.joined_at = now + time::ms(mem::@atomic_load(g_processing_delay_ms));
+	g_trace.event(shared::clock_us(now), "join", "\"id\":%d,\"slot\":%d", id, slot);
 }
 
 fn WorldState advance_world(Clock now)
@@ -42,6 +48,14 @@ fn WorldState advance_world(Clock now)
 	{
 		if (!player.box.id || now < player.joined_at) continue;
 		MoveInput input = player.commands.consume(now);
+		bool moving = input.dx || input.dy;
+		if (moving && !player.moving)
+		{
+			g_trace.event(shared::clock_us(now), "apply", "\"id\":%d,\"seq\":%d", player.box.id, player.commands.applied);
+		}
+		player.moving = moving;
+		player.box.coverage = player.commands.applied;
+		g_consume_wait += 0.01 * (player.commands.wait_us - g_consume_wait);
 		Position position = shared::simulate({ player.box.x, player.box.y }, input);
 		player.box.x = position.x;
 		player.box.y = position.y;
