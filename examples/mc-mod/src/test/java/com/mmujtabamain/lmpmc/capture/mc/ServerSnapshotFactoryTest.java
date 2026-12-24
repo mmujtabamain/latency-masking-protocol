@@ -11,6 +11,7 @@ import com.mmujtabamain.lmpmc.capture.OwnedBytes;
 import com.mmujtabamain.lmpmc.capture.PacketSnapshot;
 import com.mmujtabamain.lmpmc.capture.PlayerIdentity;
 import com.mmujtabamain.lmpmc.capture.WireFlow;
+import com.mmujtabamain.lmpmc.lmp.LmpPayload;
 import io.netty.buffer.Unpooled;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
@@ -132,6 +133,48 @@ class ServerSnapshotFactoryTest
         assertEquals("minecraft:brand", clientbound.payloadTypeId());
         assertTrue(clientbound.payloadBytes().length() > 0);
         assertEquals(PLAYER, clientbound.playerIdentity());
+    }
+
+    @Test
+    void typedLmpPayloadSnapshotsBothDirectionsCopyExactChannelAndRecordBytes()
+    {
+        byte[] record = { 0x1E, 0x00, 0x00, 0x04, 0x11, 0x22, 0x33, 0x44 };
+        LmpPayload payload = new LmpPayload(4, record);
+
+        for (boolean clientbound : new boolean[] { false, true })
+        {
+            Object packet = clientbound
+                ? new ClientboundCustomPayloadPacket(payload)
+                : new ServerboundCustomPayloadPacket(payload);
+            PacketSnapshot.CustomPayload snapshot = assertInstanceOf(PacketSnapshot.CustomPayload.class,
+                MinecraftSnapshotFactory.create(PLAYER, 12, clientbound ? 2 : 1,
+                    clientbound ? WireFlow.CLIENTBOUND : WireFlow.SERVERBOUND,
+                    (net.minecraft.network.protocol.Packet<?>) packet));
+            assertEquals("lmp-netplay:lmp", snapshot.payloadTypeId());
+            assertEquals(PLAYER, snapshot.playerIdentity());
+            assertFalse(snapshot.payloadTruncated());
+            assertEquals(1 + record.length, snapshot.payloadBytes().length());
+            assertEquals(4, snapshot.payloadBytes().byteAt(0));
+            byte[] bytes = snapshot.payloadBytes().copy();
+            assertArrayEquals(record, java.util.Arrays.copyOfRange(bytes, 1, bytes.length));
+
+            byte[] mutated = snapshot.payloadBytes().copy();
+            mutated[1] = (byte) (mutated[1] ^ 0xFF);
+            assertEquals(0x1E, snapshot.payloadBytes().byteAt(1));
+            assertNotEquals(mutated[1], snapshot.payloadBytes().byteAt(1));
+        }
+
+        byte[] maxRecord = new byte[LmpPayload.PACKET_CEILING];
+        for (int i = 0; i < maxRecord.length; i++) maxRecord[i] = (byte) (i * 13 + 1);
+        LmpPayload maxPayload = new LmpPayload(3, maxRecord);
+        PacketSnapshot.CustomPayload maxSnapshot = assertInstanceOf(PacketSnapshot.CustomPayload.class,
+            MinecraftSnapshotFactory.create(PLAYER, 12, 3, WireFlow.SERVERBOUND,
+                new ServerboundCustomPayloadPacket(maxPayload)));
+        assertFalse(maxSnapshot.payloadTruncated());
+        assertEquals(1 + LmpPayload.PACKET_CEILING, maxSnapshot.payloadBytes().length());
+        assertEquals(3, maxSnapshot.payloadBytes().byteAt(0));
+        byte[] maxBytes = maxSnapshot.payloadBytes().copy();
+        assertArrayEquals(maxRecord, java.util.Arrays.copyOfRange(maxBytes, 1, maxBytes.length));
     }
 
     @Test

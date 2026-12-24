@@ -1,6 +1,7 @@
 package com.mmujtabamain.lmpmc;
 
 import com.mmujtabamain.lmpmc.capture.mc.ServerCapture;
+import com.mmujtabamain.lmpmc.lmp.LmpPayload;
 import net.fabricmc.api.ModInitializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,7 +15,10 @@ public final class LmpMc implements ModInitializer
     @Override
     public void onInitialize()
     {
-        // Runs on dedicated and integrated servers; wire the read-only server capture lifecycle.
+        // Runs on dedicated and integrated servers. Register the typed LMP payload in both play
+        // directions so capture sees its bytes instead of a DiscardedPayload.
+        LmpPayload.register();
+        // Wire the read-only server capture lifecycle.
         ServerCapture.register();
     }
 }

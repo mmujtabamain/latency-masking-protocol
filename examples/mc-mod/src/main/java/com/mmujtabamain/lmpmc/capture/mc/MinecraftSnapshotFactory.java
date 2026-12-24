@@ -6,6 +6,7 @@ import com.mmujtabamain.lmpmc.capture.OwnedBytes;
 import com.mmujtabamain.lmpmc.capture.PacketSnapshot;
 import com.mmujtabamain.lmpmc.capture.PlayerIdentity;
 import com.mmujtabamain.lmpmc.capture.WireFlow;
+import com.mmujtabamain.lmpmc.lmp.LmpPayload;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
@@ -254,19 +255,26 @@ public final class MinecraftSnapshotFactory
         long connectionId, long sequence, WireFlow flow, String typeId, Packet<?> packet,
         CustomPacketPayload payload, boolean clientbound)
     {
-        PayloadBytes copied = copyPayloadBytes(packet, clientbound);
+        PayloadBytes copied = copyPayloadBytes(packet, payload, clientbound);
         return new PacketSnapshot.CustomPayload(playerIdentity, connectionId, sequence, flow, typeId,
             payload.type().id().toString(), copied.bytes(), copied.truncated());
     }
 
     /**
      * Re-encodes only the payload body (after the channel identifier) into a fresh bounded buffer.
+     * The typed LMP payload is copied directly from its immutable channel+record body so it does
+     * not depend on codec lookup at hook time and remains exact even without loader mixins.
      * Unknown payloads decoded as DiscardedPayload have no retained bytes in vanilla, so they
      * snapshot with an empty payload while known/registered payloads are copied in full up to the
      * configured bound. The original packet and its buffers are never touched.
      */
-    private static PayloadBytes copyPayloadBytes(Packet<?> packet, boolean clientbound)
+    private static PayloadBytes copyPayloadBytes(Packet<?> packet, CustomPacketPayload payload,
+        boolean clientbound)
     {
+        if (payload instanceof LmpPayload lmp)
+        {
+            return new PayloadBytes(lmp.encodedBody(), false);
+        }
         if (clientbound && packet instanceof ClientboundCustomPayloadPacket play)
         {
             PayloadBytes playBytes = encodePayload(play, true);
