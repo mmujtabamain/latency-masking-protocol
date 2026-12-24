@@ -1,0 +1,8 @@
+# CI activation flag. The workflows in .github/workflows/ only run their real
+# work when the first non-comment line below is exactly `true`.
+#
+# It ships as `false` so the unconfigured template repo stays quiet - build,
+# publish and version-guard all no-op until you're ready. `./tools.sh
+# setup_publish` flips it to `true` as the last setup step (once your Modrinth /
+# CurseForge projects exist). Flip it back to `false` any time to pause CI.
+false

@@ -1,0 +1,49 @@
+# Automatically build the project and run any configured tests for every push
+# and submitted pull request. This can help catch issues that only occur on
+# certain platforms or Java versions, and provides a first line of defence
+# against bad commits.
+#
+# Gated on the .github/active flag: the `gate` job reads it and the `build` job
+# only runs when it is `true`. The template ships it as `false` so the
+# unconfigured template repo never builds; ./tools.sh setup_publish flips it.
+
+name: build
+on: [pull_request, push]
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    outputs:
+      active: ${{ steps.read.outputs.active }}
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@v6
+      - name: read active flag
+        id: read
+        run: |
+          active=$(grep -vE '^[[:space:]]*(#|$)' .github/active | head -1 | tr -d '[:space:]')
+          echo "active=$active" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: gate
+    if: ${{ needs.gate.outputs.active == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@v6
+      - name: validate gradle wrapper
+        uses: gradle/actions/wrapper-validation@v6
+      - name: setup jdk
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'microsoft'
+      - name: make gradle wrapper executable
+        run: chmod +x ./gradlew
+      - name: build
+        run: ./gradlew build
+      - name: capture build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: Artifacts
+          path: build/libs/
