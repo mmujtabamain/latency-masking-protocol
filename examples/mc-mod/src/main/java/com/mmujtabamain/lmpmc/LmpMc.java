@@ -3,6 +3,7 @@ package com.mmujtabamain.lmpmc;
 import com.mmujtabamain.lmpmc.capture.mc.ServerCapture;
 import com.mmujtabamain.lmpmc.lmp.LmpPayload;
 import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
+import com.mmujtabamain.lmpmc.server.ServerLmp;
 import net.fabricmc.api.ModInitializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,7 +21,8 @@ public final class LmpMc implements ModInitializer
         // directions so capture sees its bytes instead of a DiscardedPayload.
         LmpPayload.register();
         LmpSeqPayload.register();
-        // Wire the read-only server capture lifecycle.
+        // Wire the read-only server capture lifecycle and minimal server coordination.
         ServerCapture.register();
+        ServerLmp.register();
     }
 }

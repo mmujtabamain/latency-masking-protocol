@@ -1,0 +1,586 @@
+package com.mmujtabamain.lmpmc.lmp;
+
+import com.mmujtabamain.lmpmc.natives.CoreServer;
+import com.mmujtabamain.lmpmc.natives.LmpConfig;
+import com.mmujtabamain.lmpmc.natives.NativeLmp;
+import com.mmujtabamain.lmpmc.natives.NativeLmpException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Owner-thread server coordination session around the ABI v2 server core.
+ *
+ * <p>The server is matchmaker/authority only: it connects/disconnects players, relays upstream
+ * LMP records into the core, derives minimal tracking interest from AddEntity/RemoveEntities
+ * observations, applies a deterministic direct-preview mesh/random grant rule and emits
+ * per-stream COVERAGE after the tick's authoritative updates. It never simulates gameplay,
+ * computes previews, offers stream 2 or wires server relay.</p>
+ */
+public final class LmpServerSession implements AutoCloseable
+{
+    public interface OutboundSink
+    {
+        boolean send(int connId, int channel, byte[] record);
+    }
+
+    public static final long INTRODUCE_RETRY_MICROS = 250_000L;
+    private static final long[] COVERED_STREAMS = { NativeLmp.MOVEMENT_STREAM,
+        NativeLmp.BLOCK_STREAM, NativeLmp.STATUS_STREAM };
+    private static final int MAX_STREAMS_INDEX = 5;
+
+    private final Thread ownerThread;
+    private final CoreServer core;
+    private final OutboundSink outboundSink;
+    private final LinkedHashMap<Integer, LinkState> byConn = new LinkedHashMap<>();
+    private final HashMap<Integer, LinkState> byEntity = new HashMap<>();
+    private final LinkedHashMap<Long, Interest> interests = new LinkedHashMap<>();
+    private final HashMap<Long, Long> lastIntroduceAttempt = new HashMap<>();
+    private int nextConn = 1;
+    private boolean closed;
+
+    private long connects;
+    private long disconnects;
+    private long inboundRecords;
+    private long seqRecords;
+    private long invalidRecords;
+    private long interestsAdded;
+    private long interestsRemoved;
+    private long introductionsAttempted;
+    private long introductionsCreated;
+    private long grantsIssued;
+    private long coveragesSent;
+    private long outboundRecords;
+    private long outboundDropped;
+    private long tickFailures;
+    private long coordinationErrors;
+
+    private static final class LinkState
+    {
+        final int conn;
+        final int playerEntityId;
+        final String uuid;
+        final long[] highWater = new long[MAX_STREAMS_INDEX];
+        final long[] covered = new long[MAX_STREAMS_INDEX];
+
+        LinkState(int conn, int playerEntityId, String uuid)
+        {
+            this.conn = conn;
+            this.playerEntityId = playerEntityId;
+            this.uuid = uuid == null ? "" : uuid;
+        }
+    }
+
+    private record Interest(int publisherConn, int subscriberConn)
+    {
+    }
+
+    public LmpServerSession(LmpConfig config, long run, OutboundSink outboundSink)
+    {
+        Objects.requireNonNull(config, "config");
+        this.outboundSink = outboundSink == null ? (conn, channel, record) -> false : outboundSink;
+        this.ownerThread = Thread.currentThread();
+        this.core = new CoreServer(config, run);
+    }
+
+    public Thread ownerThread()
+    {
+        return ownerThread;
+    }
+
+    public boolean isOwnerThread()
+    {
+        return Thread.currentThread() == ownerThread;
+    }
+
+    public boolean isClosed()
+    {
+        return closed;
+    }
+
+    public CoreServer core()
+    {
+        return core;
+    }
+
+    private void requireOwner()
+    {
+        if (Thread.currentThread() != ownerThread)
+            throw new IllegalStateException("LMP server session must be used on its owner thread");
+        if (closed) throw new IllegalStateException("LMP server session is closed");
+    }
+
+    /** Registers one player connection and returns the server-side conn id, or -1 on failure. */
+    public int connect(int playerEntityId, String uuid, int ipv4, int port, long now)
+    {
+        requireOwner();
+        if (byEntity.containsKey(playerEntityId)) return -1;
+        int conn = allocateConn();
+        if (conn <= 0) return -1;
+        try
+        {
+            long session = core.connect(conn, playerEntityId, ipv4, port);
+            if (session == 0)
+            {
+                invalidRecords++;
+                return -1;
+            }
+        }
+        catch (Throwable failure)
+        {
+            invalidRecords++;
+            return -1;
+        }
+        LinkState link = new LinkState(conn, playerEntityId, uuid);
+        byConn.put(conn, link);
+        byEntity.put(playerEntityId, link);
+        connects++;
+        flushOutbound();
+        return conn;
+    }
+
+    private int allocateConn()
+    {
+        if (byConn.size() >= 240) return -1;
+        for (int attempt = 0; attempt < 1024; attempt++)
+        {
+            int candidate = nextConn++;
+            if (nextConn > 1_000_000) nextConn = 1;
+            if (candidate > 0 && !byConn.containsKey(candidate)) return candidate;
+        }
+        return -1;
+    }
+
+    public void disconnectByEntity(int playerEntityId, long now)
+    {
+        requireOwner();
+        LinkState link = byEntity.get(playerEntityId);
+        if (link != null) disconnect(link.conn, now);
+    }
+
+    public void disconnect(int conn, long now)
+    {
+        requireOwner();
+        LinkState link = byConn.get(conn);
+        if (link == null) return;
+        List<Long> keys = new ArrayList<>();
+        for (Map.Entry<Long, Interest> entry : interests.entrySet())
+        {
+            if (entry.getValue().publisherConn() == conn || entry.getValue().subscriberConn() == conn)
+                keys.add(entry.getKey());
+        }
+        for (Long key : keys)
+        {
+            Interest interest = interests.remove(key);
+            lastIntroduceAttempt.remove(key);
+            if (interest != null) deactivateInterest(interest, now);
+        }
+        try
+        {
+            core.disconnect(conn, now);
+        }
+        catch (Throwable failure)
+        {
+            coordinationErrors++;
+        }
+        byConn.remove(conn);
+        if (byEntity.get(link.playerEntityId) == link) byEntity.remove(link.playerEntityId);
+        disconnects++;
+        flushOutbound();
+    }
+
+    private void deactivateInterest(Interest interest, long now)
+    {
+        if (byConn.containsKey(interest.publisherConn())
+            && byConn.containsKey(interest.subscriberConn()))
+        {
+            try
+            {
+                core.interest(interest.publisherConn(), interest.subscriberConn(), false, now);
+            }
+            catch (Throwable failure)
+            {
+                // The core drops interest for a disconnected slot itself; isolate stale failures.
+                coordinationErrors++;
+            }
+        }
+        interestsRemoved++;
+    }
+
+    public void receiveLmp(int conn, int channel, byte[] record, long now)
+    {
+        requireOwner();
+        if (!byConn.containsKey(conn))
+        {
+            invalidRecords++;
+            return;
+        }
+        inboundRecords++;
+        try
+        {
+            core.receive(conn, channel, record, now);
+        }
+        catch (Throwable failure)
+        {
+            invalidRecords++;
+            return;
+        }
+        flushOutbound();
+    }
+
+    public void receiveSeq(int conn, int stream, long sequence)
+    {
+        requireOwner();
+        LinkState link = byConn.get(conn);
+        if (link == null || !isCoveredStream(stream) || sequence <= 0
+            || stream >= MAX_STREAMS_INDEX)
+        {
+            invalidRecords++;
+            return;
+        }
+        seqRecords++;
+        if (sequence > link.highWater[stream]) link.highWater[stream] = sequence;
+    }
+
+    public void onAddEntity(int subscriberEntityId, int targetEntityId, long now)
+    {
+        requireOwner();
+        LinkState subscriber = byEntity.get(subscriberEntityId);
+        LinkState publisher = byEntity.get(targetEntityId);
+        if (subscriber == null || publisher == null || subscriber == publisher)
+            return;
+        long key = pairKey(publisher.conn, subscriber.conn);
+        if (interests.containsKey(key)) return;
+        Interest interest = new Interest(publisher.conn, subscriber.conn);
+        interests.put(key, interest);
+        interestsAdded++;
+        try
+        {
+            core.interest(publisher.conn, subscriber.conn, true, now);
+            flushOutbound();
+        }
+        catch (Throwable failure)
+        {
+            coordinationErrors++;
+        }
+    }
+
+    public void onRemoveEntities(int subscriberEntityId, int[] entityIds, long now)
+    {
+        requireOwner();
+        if (entityIds == null) return;
+        LinkState subscriber = byEntity.get(subscriberEntityId);
+        if (subscriber == null) return;
+        for (int targetEntityId : entityIds)
+        {
+            LinkState publisher = byEntity.get(targetEntityId);
+            if (publisher == null || publisher == subscriber) continue;
+            long key = pairKey(publisher.conn, subscriber.conn);
+            Interest interest = interests.remove(key);
+            lastIntroduceAttempt.remove(key);
+            if (interest == null)
+            {
+                // Target may no longer be tracked; still make sure the core has no stale route.
+                try
+                {
+                    core.interest(publisher.conn, subscriber.conn, false, now);
+                }
+                catch (Throwable failure)
+                {
+                    // Ignore: target could already be gone.
+                }
+                continue;
+            }
+            deactivateInterest(interest, now);
+        }
+        flushOutbound();
+    }
+
+    public void onRespawn(int subscriberEntityId, long now)
+    {
+        requireOwner();
+        LinkState subscriber = byEntity.get(subscriberEntityId);
+        if (subscriber == null) return;
+        List<Long> keys = new ArrayList<>();
+        for (Map.Entry<Long, Interest> entry : interests.entrySet())
+        {
+            if (entry.getValue().subscriberConn() == subscriber.conn) keys.add(entry.getKey());
+        }
+        for (Long key : keys)
+        {
+            Interest interest = interests.remove(key);
+            lastIntroduceAttempt.remove(key);
+            if (interest != null) deactivateInterest(interest, now);
+        }
+        flushOutbound();
+    }
+
+    /** Per-tick coordination, service, coverage and outbox flush. */
+    public void tick(long now)
+    {
+        requireOwner();
+        if (closed) return;
+        try
+        {
+            core.service(now);
+            flushOutbound();
+        }
+        catch (Throwable failure)
+        {
+            tickFailures++;
+        }
+        try
+        {
+            reconcileDirectPreview(now);
+            flushOutbound();
+        }
+        catch (Throwable failure)
+        {
+            tickFailures++;
+        }
+        try
+        {
+            emitCoverage();
+            core.service(now);
+            flushOutbound();
+        }
+        catch (Throwable failure)
+        {
+            tickFailures++;
+        }
+    }
+
+    private void reconcileDirectPreview(long now)
+    {
+        if (interests.isEmpty()) return;
+        List<CoreServer.GrantRow> grants;
+        try
+        {
+            grants = core.grants();
+        }
+        catch (Throwable failure)
+        {
+            grants = List.of();
+        }
+        List<Interest> active = new ArrayList<>(interests.values());
+        for (Interest interest : active)
+        {
+            LinkState publisher = byConn.get(interest.publisherConn());
+            LinkState subscriber = byConn.get(interest.subscriberConn());
+            if (publisher == null || subscriber == null) continue;
+            CoreServer.SessionRow pubS;
+            CoreServer.SessionRow subS;
+            try
+            {
+                pubS = core.session(interest.publisherConn());
+                subS = core.session(interest.subscriberConn());
+            }
+            catch (Throwable failure)
+            {
+                coordinationErrors++;
+                continue;
+            }
+            if (pubS == null || subS == null || !pubS.hello() || !subS.hello()) continue;
+            if (!pubS.peers() || !subS.peers() || pubS.peerPort() == 0 || subS.peerPort() == 0)
+                continue;
+
+            // Re-assert interest after both HELLOs so a tracking packet that arrived before HELLO
+            // still creates the publisher-group subscription.
+            try
+            {
+                core.interest(interest.publisherConn(), interest.subscriberConn(), true, now);
+            }
+            catch (Throwable failure)
+            {
+                coordinationErrors++;
+                continue;
+            }
+
+            boolean mesh = (pubS.mode() & NativeLmp.MODE_MESH) != 0
+                || (subS.mode() & NativeLmp.MODE_MESH) != 0;
+            boolean random = (pubS.mode() & NativeLmp.MODE_RANDOM) != 0
+                || (subS.mode() & NativeLmp.MODE_RANDOM) != 0;
+            boolean allowed = mesh || (random && deterministicRandomEligible(pubS.session(),
+                subS.session()));
+            if (!allowed) continue;
+
+            boolean hasGrant = false;
+            for (CoreServer.GrantRow grant : grants)
+            {
+                if (grant.publisherConn() == interest.publisherConn()
+                    && grant.subscriberConn() == interest.subscriberConn())
+                {
+                    hasGrant = true;
+                    break;
+                }
+            }
+            if (hasGrant) continue;
+
+            long key = pairKey(interest.publisherConn(), interest.subscriberConn());
+            Long lastAttempt = lastIntroduceAttempt.get(key);
+            if (lastAttempt == null || now - lastAttempt >= INTRODUCE_RETRY_MICROS)
+            {
+                lastIntroduceAttempt.put(key, now);
+                introductionsAttempted++;
+                try
+                {
+                    long pair = core.introduce(interest.publisherConn(),
+                        interest.subscriberConn(), 0L, now);
+                    if (pair != 0) introductionsCreated++;
+                }
+                catch (Throwable failure)
+                {
+                    coordinationErrors++;
+                }
+            }
+            try
+            {
+                long grant = core.grant(interest.publisherConn(), interest.subscriberConn(), 0L,
+                    now);
+                if (grant != 0)
+                {
+                    grantsIssued++;
+                    grants.add(new CoreServer.GrantRow(grant, interest.publisherConn(),
+                        interest.subscriberConn(), 0L, 0L, 0L, 0L));
+                }
+            }
+            catch (Throwable failure)
+            {
+                coordinationErrors++;
+            }
+        }
+    }
+
+    /** Deterministic random-mode rule: stable on an unordered pair of session ids. */
+    private static boolean deterministicRandomEligible(long publisherSession, long subscriberSession)
+    {
+        long mixed = publisherSession ^ subscriberSession;
+        return (mixed & 1L) == 0L;
+    }
+
+    private void emitCoverage()
+    {
+        for (LinkState link : byConn.values())
+        {
+            for (long streamLong : COVERED_STREAMS)
+            {
+                int stream = (int) streamLong;
+                long high = link.highWater[stream];
+                if (high <= 0 || high <= link.covered[stream]) continue;
+                try
+                {
+                    core.coverageStream(link.conn, stream, high);
+                    link.covered[stream] = high;
+                    coveragesSent++;
+                }
+                catch (NativeLmpException failure)
+                {
+                    if (failure.status() != NativeLmp.NOT_READY
+                        && failure.status() != NativeLmp.NOT_FOUND)
+                    {
+                        coordinationErrors++;
+                    }
+                }
+                catch (Throwable failure)
+                {
+                    coordinationErrors++;
+                }
+            }
+        }
+    }
+
+    public void flushOutbound()
+    {
+        requireOwner();
+        CoreServer.Outbound outbound;
+        while ((outbound = core.pollOutbound()) != null)
+        {
+            outboundRecords++;
+            boolean sent = false;
+            try
+            {
+                sent = outboundSink.send(outbound.conn(), outbound.channel(), outbound.record());
+            }
+            catch (Throwable failure)
+            {
+                sent = false;
+            }
+            if (!sent) outboundDropped++;
+        }
+    }
+
+    private static long pairKey(int publisherConn, int subscriberConn)
+    {
+        return ((long) publisherConn << 32) | (subscriberConn & 0xffffffffL);
+    }
+
+    private static boolean isCoveredStream(int stream)
+    {
+        return stream == NativeLmp.MOVEMENT_STREAM || stream == NativeLmp.BLOCK_STREAM
+            || stream == NativeLmp.STATUS_STREAM;
+    }
+
+    public int connectionCount()
+    {
+        return byConn.size();
+    }
+
+    public int interestCount()
+    {
+        return interests.size();
+    }
+
+    public long connects() { return connects; }
+
+    public long disconnects() { return disconnects; }
+
+    public long inboundRecords() { return inboundRecords; }
+
+    public long seqRecords() { return seqRecords; }
+
+    public long invalidRecords() { return invalidRecords; }
+
+    public long interestsAdded() { return interestsAdded; }
+
+    public long interestsRemoved() { return interestsRemoved; }
+
+    public long introductionsAttempted() { return introductionsAttempted; }
+
+    public long introductionsCreated() { return introductionsCreated; }
+
+    public long grantsIssued() { return grantsIssued; }
+
+    public long coveragesSent() { return coveragesSent; }
+
+    public long outboundRecords() { return outboundRecords; }
+
+    public long outboundDropped() { return outboundDropped; }
+
+    public long tickFailures() { return tickFailures; }
+
+    public long coordinationErrors() { return coordinationErrors; }
+
+    @Override
+    public void close()
+    {
+        if (closed) return;
+        if (Thread.currentThread() != ownerThread)
+            throw new IllegalStateException("LMP server session must be closed on its owner thread");
+        closed = true;
+        try
+        {
+            core.close();
+        }
+        catch (Throwable ignored)
+        {
+            coordinationErrors++;
+        }
+        byConn.clear();
+        byEntity.clear();
+        interests.clear();
+        lastIntroduceAttempt.clear();
+    }
+}

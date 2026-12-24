@@ -33,8 +33,9 @@ public final class ServerCaptureSession implements AutoCloseable
         this.ownerThread = Objects.requireNonNull(ownerThread, "ownerThread");
         Objects.requireNonNull(ownerSink, "ownerSink");
         this.intake = new OwnerThreadIntake(ownerIntakeCapacity, ownerThread);
-        // Policy gates stay explicit owner-thread placeholders, never in the tap.
-        this.pump = new OwnerThreadCapturePump(intake, DuplicateGate.NONE, PreHandleGate.NONE, ownerSink);
+        // Explicit owner-thread policy gates, never in the tap.
+        SnapshotPolicyGates gates = new SnapshotPolicyGates();
+        this.pump = new OwnerThreadCapturePump(intake, gates, gates, ownerSink);
         this.middleware = new CaptureMiddleware(intake::offer, connectionQueueCapacity, workerName, true);
     }
 

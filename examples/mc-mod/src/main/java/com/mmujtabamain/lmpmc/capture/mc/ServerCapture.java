@@ -45,9 +45,30 @@ public final class ServerCapture
     private static final ConcurrentHashMap<Connection, CaptureBinding> ATTACHED =
         new ConcurrentHashMap<>();
     private static volatile ServerCaptureSession session;
+    private static volatile ServerCaptureObserver observer;
     private static boolean registered;
 
     private ServerCapture() { }
+
+    /** Installs the owner-thread extension sink; pass null to uninstall. */
+    public static void setObserver(ServerCaptureObserver newObserver)
+    {
+        observer = newObserver;
+    }
+
+    private static void notifyObserver(java.util.function.Consumer<ServerCaptureObserver> action)
+    {
+        ServerCaptureObserver current = observer;
+        if (current == null) return;
+        try
+        {
+            action.accept(current);
+        }
+        catch (Throwable ignored)
+        {
+            // LMP wiring must never disturb capture lifecycle.
+        }
+    }
 
     /** Registers Fabric lifecycle/play/tick listeners once per JVM. */
     public static void register()
@@ -77,6 +98,7 @@ public final class ServerCapture
             session = created;
             ConnectionCaptureHooks.install(CaptureSide.SERVER, created.middleware());
         }
+        notifyObserver(ServerCaptureObserver::onSessionStart);
     }
 
     private static void stopSession()
@@ -89,6 +111,7 @@ public final class ServerCapture
 
     private static void stopLocked()
     {
+        notifyObserver(ServerCaptureObserver::onSessionStop);
         ServerCaptureSession current = session;
         session = null;
 
@@ -129,6 +152,7 @@ public final class ServerCapture
             }
             if (previous != null) ATTACHED.remove(connection, previous);
             ATTACHED.put(connection, binding);
+            notifyObserver(obs -> obs.onPlayerJoin(player, connection));
         }
         catch (Throwable ignored)
         {
@@ -143,6 +167,8 @@ public final class ServerCapture
             Connection connection =
                 ((ServerCommonPacketListenerImplAccessor) handler).lmp$captureConnection();
             if (connection == null) return;
+            ServerPlayer player = handler.getPlayer();
+            if (player != null) notifyObserver(obs -> obs.onPlayerDisconnect(player, connection));
             CaptureBinding tracked = ATTACHED.remove(connection);
             if (tracked != null)
             {
@@ -173,6 +199,7 @@ public final class ServerCapture
         {
             // Capture must never break the server tick loop.
         }
+        notifyObserver(obs -> obs.onServerTick(server));
     }
 
     /**
@@ -181,7 +208,7 @@ public final class ServerCapture
      */
     private static void acceptOwnerSnapshot(PacketSnapshot snapshot)
     {
-        // Placeholder only: native server core feeding is intentionally not wired in this branch.
+        notifyObserver(obs -> obs.onOwnerSnapshot(snapshot));
     }
 
     public static boolean isRegistered()
