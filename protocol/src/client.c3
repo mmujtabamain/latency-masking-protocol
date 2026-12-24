@@ -88,6 +88,7 @@ struct Binding
 {
 	ulong session;
 	int player;
+	bool operations;      // the session's PLAYER record advertised decided operations
 }
 
 const int MAX_BINDINGS = 256;
@@ -108,6 +109,12 @@ struct ClientMetrics
 	long transfer_off_sum;   // preview-off time across transfers, microseconds
 	long transfer_off_count;
 	long transfer_off_max;
+	// Direct-preview link and covered counters.
+	long probe_successes;
+	long probe_failures;
+	long hellos_rejected;
+	long refused_connections;
+	long coverage_received;
 }
 
 const int REVOKED_MEMORY = 16;
@@ -153,12 +160,16 @@ struct ClientCore
 	ulong next_nonce;
 	ClientProfile profile;
 	bool links_enabled;
+	// Direct-preview profile state.
+	DirectOperations ops;
+	bool operations_offered;
+	ulong operation_sequence;
 }
 
 fn void ClientCore.init(&self, Config config, char mode, ushort peer_port, ClientApp app)
 {
 	*self = { .config = config, .mode = mode, .peer_port = peer_port, .app = app, .server_rtt = -1,
-		.links_enabled = (mode & MODE_PEERS) != 0 };
+		.links_enabled = (mode & MODE_PEERS) != 0 && (!config.direct_preview || peer_port != 0) };
 	self.outbox.init(2048);
 	self.budget.limit = PREVIEW_BYTES_PER_CLIENT;
 }
@@ -186,6 +197,11 @@ fn void ClientCore.free(&self)
 // Called once the upstream transport connection is established.
 fn void ClientCore.start(&self)
 {
+	if (self.config.direct_preview)
+	{
+		self.send_direct_hello();
+		return;
+	}
 	ulong caps = (ulong)(self.config.outgoing_cap & 0xFF) << 16 | (ulong)(self.config.incoming_cap & 0xFF) << 8 |
 		(ulong)(self.config.physical_cap & 0xFF);
 	Msg hello = msg(MsgType.HELLO, self.mode, self.peer_port, caps);
@@ -230,6 +246,7 @@ fn void ClientCore.set_server_rtt(&self, long rtt, long now)
 {
 	if (rtt < 0) return;
 	self.server_rtt = rtt;
+	if (self.config.direct_preview) return;
 	if (!self.welcomed || now < self.next_rtt_report) return;
 	self.next_rtt_report = now + self.config.reevaluate_interval;
 	Msg report = msg(MsgType.RTT_REPORT, (ulong)rtt);
@@ -261,6 +278,7 @@ fn Subscription* ClientCore.subscription(&self, ulong group, char role)
 
 fn bool ClientStream.permits(&self, ulong group)
 {
+	if (self.group_count == 0) return true;
 	for (int i = 0; i < self.group_count; i++) if (self.groups[i] == group) return true;
 	return false;
 }
@@ -522,7 +540,19 @@ fn void ClientCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 	}
 	if (conn != UPSTREAM)
 	{
-		self.on_peer_message(conn, &m, now);
+		if (self.config.direct_preview)
+		{
+			self.direct_on_peer_message(conn, &m, now);
+		}
+		else
+		{
+			self.on_peer_message(conn, &m, now);
+		}
+		return;
+	}
+	if (self.config.direct_preview)
+	{
+		self.direct_on_receive(&m, now);
 		return;
 	}
 	switch (m.type)
@@ -588,7 +618,7 @@ fn void ClientCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 		case MsgType.RELAY:
 			self.on_relay(&m, now);
 		case MsgType.PLAYER:
-			self.bind_player(m.f[0], (int)m.f[1], m.f[2] != 0);
+			self.bind_player(m.f[0], (int)m.f[1], m.f[2], now);
 		case MsgType.PEER_TIMING:
 			if (self.profile.on_peer_timing)
 			{
@@ -608,15 +638,26 @@ fn void ClientCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 	}
 }
 
-fn void ClientCore.bind_player(&self, ulong session, int player, bool present)
+fn void ClientCore.bind_player(&self, ulong session, int player, ulong present_bits, long now = 0)
 {
+	bool present = present_bits != 0;
+	bool operations = (present_bits & PRESENT_OPERATIONS) != 0;
+	if (self.config.direct_preview && !present)
+	{
+		self.ops.forget(self, session);
+		foreach (&s : self.streams) if (s.used && s.covered) s.covered.remove(session);
+		foreach (&g : self.grants) if (g.used && (g.publisher == session || g.subscriber == session)) *g = {};
+		foreach (&l : self.links) if (l.used && l.session == session) self.hangup(l);
+		foreach (&b : self.bindings) if (b.session == session) *b = {};
+		return;
+	}
 	foreach (&b : self.bindings)
 	{
 		if (b.session == session || (present && b.player == player))
 		{
 			if (present)
 			{
-				*b = { session, player };
+				*b = { .session = session, .player = player, .operations = operations };
 			}
 			else
 			{
@@ -632,9 +673,10 @@ fn void ClientCore.bind_player(&self, ulong session, int player, bool present)
 	foreach (&b : self.bindings)
 	{
 		if (b.session) continue;
-		*b = { session, player };
+		*b = { .session = session, .player = player, .operations = operations };
 		return;
 	}
+	(void)now;
 }
 
 fn ulong ClientCore.session_of(&self, int player)
@@ -933,12 +975,18 @@ fn void ClientCore.on_relay(&self, Msg* m, long now)
 
 fn void ClientCore.service(&self, long now)
 {
+	if (self.config.direct_preview) self.ops.service(self, now);
 	foreach (&s : self.streams)
 	{
 		if (!s.used) continue;
 		if (s.rx) s.rx.service(now);
 		if (s.covered) s.covered.service(now);
 		if (s.assembly.active && now - s.assembly.started > BASELINE_TIMEOUT) self.abort_assembly(s);
+	}
+	if (self.config.direct_preview)
+	{
+		self.direct_service(now);
+		return;
 	}
 	if (self.profile.on_pre_service) self.profile.on_pre_service(self.profile.context, self, now);
 	// Leases are renewed in one batch per connection.

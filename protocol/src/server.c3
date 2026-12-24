@@ -82,6 +82,15 @@ struct SessionRec
 	long rtt;             // client-reported RTT to the server, microseconds
 	bool hello;           // the client introduced itself and was welcomed
 	ulong[MAX_STREAMS] publication_group; // per stream slot: the current publication group
+	// Direct-preview profile state.
+	bool operations_offered;
+	ulong operation;        // newest submitted decided operation sequence
+	int operation_kind;
+	bool undecided;
+	ulong operation_revision;
+	int outgoing_cap;       // client caps from HELLO
+	int incoming_cap;
+	int physical_cap;
 }
 
 struct GrantRec
@@ -109,6 +118,9 @@ struct ServerMetrics
 	long grants;
 	long revocations;
 	long transfers;
+	long introductions;
+	long declined;
+	long coverage;
 }
 
 const int MAX_INTRODUCTIONS = 256;
@@ -143,6 +155,19 @@ struct ServerProfile
 	ServerProfileSimpleFn on_introduction_expired;
 }
 
+const int MAX_MEASURED_PAIRS = 256;
+
+struct PairMeasurement
+{
+	bool used;
+	ulong pair;
+	int a;
+	int b;
+	long rtt;
+	bool ok;
+	long expires;
+}
+
 struct ServerCore
 {
 	Config config;
@@ -165,11 +190,16 @@ struct ServerCore
 	int[MAX_SESSIONS] probes;
 	ulong next_pair;
 	ServerProfile profile;
+	// Direct-preview profile state.
+	bool relay_enabled;
+	bool paused;
+	PairMeasurement[MAX_MEASURED_PAIRS] measurements;
+	int measurement_count;
 }
 
 fn void ServerCore.init(&self, Config config, ulong run, ServerApp app)
 {
-	*self = { .config = config, .run = run, .app = app };
+	*self = { .config = config, .run = run, .app = app, .relay_enabled = true };
 	self.index.init();
 	self.outbox.init(8192);
 	self.grants = mem::new_array(GrantRec, MAX_GRANTS).ptr;
@@ -202,8 +232,12 @@ fn void ServerCore.free_cache(&self, PublisherState* p)
 // stay contiguous for every subscriber; COVERED and preview-only streams may span groups.
 fn bool ServerCore.register_stream(&self, ulong id, Policy policy, ulong[] groups, int payload_bound = MAX_PAYLOAD)
 {
-	if (!id || self.stream_count == MAX_STREAMS || !groups.len || groups.len > MAX_STREAM_GROUPS) return false;
-	if (policy.decided() && groups.len != 1) return false;
+	if (!id || self.stream_count == MAX_STREAMS || groups.len > MAX_STREAM_GROUPS) return false;
+	if (!self.config.direct_preview)
+	{
+		if (!groups.len) return false;
+		if (policy.decided() && groups.len != 1) return false;
+	}
 	if (payload_bound <= 0 || payload_bound > MAX_PAYLOAD) return false;
 	if (self.stream(id)) return false;
 	StreamRec* s = mem::new(StreamRec);
@@ -227,6 +261,7 @@ fn int ServerCore.stream_slot(&self, ulong id)
 
 fn bool StreamRec.permits(&self, ulong group)
 {
+	if (self.group_count == 0) return true;
 	for (int i = 0; i < self.group_count; i++) if (self.groups[i] == group) return true;
 	return false;
 }
@@ -264,6 +299,11 @@ fn void ServerCore.on_disconnect(&self, int conn, long now)
 {
 	int slot = self.slot_of_conn(conn);
 	if (slot < 0) return;
+	if (self.config.direct_preview)
+	{
+		self.direct_disconnect(slot, now);
+		return;
+	}
 	self.announce(slot, false);
 	self.revoke_session(slot, 1);
 	self.forget_session_introductions(slot);
@@ -287,14 +327,17 @@ fn void ServerCore.on_disconnect(&self, int conn, long now)
 fn void ServerCore.announce(&self, int slot, bool present)
 {
 	SessionRec* s = &self.sessions[slot];
-	Msg m = msg(MsgType.PLAYER, s.id, (ulong)s.player, present ? 1 : 0);
+	ulong bits = present ? (self.config.direct_preview ? self.direct_present(slot) : 1) : 0;
+	Msg m = msg(MsgType.PLAYER, s.id, (ulong)s.player, bits);
 	for (int i = 0; i < MAX_SESSIONS; i++)
 	{
 		if (!self.sessions[i].used || i == slot) continue;
+		if (self.config.direct_preview && !self.sessions[i].hello) continue;
 		self.send(i, &m);
 		if (present)
 		{
-			Msg other = msg(MsgType.PLAYER, self.sessions[i].id, (ulong)self.sessions[i].player, 1);
+			ulong other_bits = self.config.direct_preview ? self.direct_present(i) : 1;
+			Msg other = msg(MsgType.PLAYER, self.sessions[i].id, (ulong)self.sessions[i].player, other_bits);
 			self.send(slot, &other);
 		}
 	}
@@ -303,6 +346,7 @@ fn void ServerCore.announce(&self, int slot, bool present)
 fn void ServerCore.send(&self, int slot, Msg* m)
 {
 	if (slot < 0 || !self.sessions[slot].used) return;
+	if (self.config.direct_preview && !self.sessions[slot].hello) return;
 	(void)self.outbox.push(self.sessions[slot].conn, m);
 }
 
@@ -321,6 +365,16 @@ fn void ServerCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 	if (slot < 0 || !decode(bytes, channel, &m))
 	{
 		self.metrics.invalid++;
+		return;
+	}
+	if (self.config.direct_preview)
+	{
+		if (m.type != MsgType.HELLO && !self.sessions[slot].hello)
+		{
+			self.metrics.invalid++;
+			return;
+		}
+		self.direct_on_receive(slot, &m, now);
 		return;
 	}
 	switch (m.type)
@@ -624,6 +678,7 @@ fn void ServerCore.send_baseline(&self, int slot, StreamRec* s)
 fn ulong ServerCore.grant(&self, int publisher, int subscriber, ulong group, long now)
 {
 	if (publisher == subscriber) return 0;
+	if (self.config.direct_preview && self.paused) return 0;
 	ulong pub_gen = self.index.generation(publisher, group, ROLE_PUBLISH);
 	ulong sub_gen = self.index.generation(subscriber, group, ROLE_SUBSCRIBE);
 	if (!pub_gen || !sub_gen) return 0;
@@ -711,6 +766,23 @@ fn ulong ServerCore.move_publication(&self, int slot, ulong stream, ulong from, 
 // authority; they are previews that took the indirect path.
 fn void ServerCore.relay(&self, int slot, ulong stream, ulong newest, int element, char[] payload)
 {
+	if (self.config.direct_preview)
+	{
+		if (!self.relay_enabled || self.paused || self.sessions[slot].used == false || !self.sessions[slot].hello) return;
+		if (!newest || element <= 0 || element > 127 || !payload.len) return;
+		SessionRec* p = &self.sessions[slot];
+		Msg m = msg(MsgType.RELAY, p.id, stream, newest);
+		m.flags = (char)(0x80 | element);
+		m.payload = payload;
+		foreach (sub : self.index.subscribers(p.id))
+		{
+			if (sub == slot || !self.sessions[sub].used) continue;
+			if (!(self.sessions[sub].mode & MODE_RELAY)) continue;
+			self.send(sub, &m);
+			self.metrics.relayed++;
+		}
+		return;
+	}
 	int index = self.stream_slot(stream);
 	if (index < 0) return;
 	ulong group = self.sessions[slot].publication_group[index];
@@ -739,6 +811,11 @@ fn Introduction* ServerCore.introduction(&self, ulong pair)
 fn void ServerCore.introduce(&self, int slot, int partner, ulong group, long now)
 {
 	if (partner < 0 || partner == slot) return;
+	if (self.config.direct_preview)
+	{
+		self.introduce_direct(slot, partner, group, now);
+		return;
+	}
 	SessionRec* a = &self.sessions[slot];
 	SessionRec* b = &self.sessions[partner];
 	bool relevant = self.index.generation(slot, group, ROLE_PUBLISH) && self.index.generation(partner, group, ROLE_SUBSCRIBE);
@@ -809,6 +886,11 @@ fn void ServerCore.advertise_timing(&self, ulong stream)
 
 fn void ServerCore.service(&self, long now)
 {
+	if (self.config.direct_preview)
+	{
+		self.direct_service(now);
+		return;
+	}
 	for (int i = 0; i < MAX_GRANTS; i++)
 	{
 		GrantRec* g = &self.grants[i];

@@ -29,6 +29,7 @@ struct CoveredPublisher
 	long last_checkpoint;
 	CoveredOp[COVERED_RING] ring; // indexed by sequence % COVERED_RING
 	ulong newest;
+	long last_relayed;    // when the server last relayed one of its actions (direct relay mode)
 	// Usefulness, as seen by this receiver: settled operations, those previewed before their
 	// checkpoint, and the summed lead (checkpoint arrival minus preview arrival).
 	long eligible;
@@ -56,6 +57,7 @@ struct CoveredRx
 	int publisher_count;
 	Sink sink;
 	CoveredMetrics metrics;
+	bool direct;          // direct-preview profile: no baseline; accept previews before first coverage
 }
 
 fn void CoveredRx.init(&self, ulong stream, long expiry, Sink sink)
@@ -67,6 +69,11 @@ fn void CoveredRx.free(&self)
 {
 	for (int i = 0; i < self.publisher_count; i++) mem::free(self.publishers[i]);
 	self.publisher_count = 0;
+}
+
+fn void CoveredRx.clear(&self)
+{
+	self.free();
 }
 
 fn CoveredPublisher* CoveredRx.publisher(&self, ulong session, bool create)
@@ -99,7 +106,8 @@ fn int CoveredRx.on_batch(&self, ulong session, ulong newest, int element, char[
 	ulong count = (ulong)payload.len / (ulong)element;
 	if (newest < count) return 0;
 	CoveredPublisher* p = self.publisher(session, false);
-	if (!p || !p.known || p.suspended)
+	if (!p && self.direct) p = self.publisher(session, true);
+	if (!p || (!p.known && !self.direct) || p.suspended)
 	{
 		self.metrics.refused++;
 		return 0;
@@ -199,6 +207,12 @@ fn ulong CoveredRx.coverage(&self, ulong session)
 	return p ? p.coverage : 0;
 }
 
+fn long CoveredRx.last_relayed(&self, ulong session)
+{
+	CoveredPublisher* p = self.publisher(session, false);
+	return p ? p.last_relayed : 0;
+}
+
 // Drops every stored preview of a publisher (route loss or revocation); checkpoints continue.
 fn void CoveredRx.discard(&self, ulong session)
 {
@@ -217,7 +231,7 @@ fn void CoveredRx.service(&self, long now)
 	for (int i = 0; i < self.publisher_count; i++)
 	{
 		CoveredPublisher* p = self.publishers[i];
-		if (!p.known) continue;
+		if (!p.known && !self.direct) continue;
 		bool any_expired;
 		foreach (&op : p.ring)
 		{
@@ -228,7 +242,7 @@ fn void CoveredRx.service(&self, long now)
 			any_expired = true;
 			self.sink.emit(&e);
 		}
-		if (!p.suspended && now - p.last_checkpoint > self.expiry)
+		if (p.known && !p.suspended && now - p.last_checkpoint > self.expiry)
 		{
 			p.suspended = true;
 			self.metrics.suspended++;

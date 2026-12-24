@@ -247,7 +247,15 @@ fn void ClientCore.finish_probe(&self, Link* l, bool ok, long now)
 	}
 	Msg done = msg(MsgType.PROBE_DONE, l.pair, l.session, ok ? (ulong)l.rtt : 0, ok ? 1 : 0);
 	(void)self.send(UPSTREAM, &done);
-	if (self.profile.on_probe_result) self.profile.on_probe_result(self.profile.context, self, l, ok, now);
+	if (self.config.direct_preview)
+	{
+		if (ok) { self.metrics.probe_successes++; }
+		else { self.metrics.probe_failures++; }
+	}
+	else if (self.profile.on_probe_result)
+	{
+		self.profile.on_probe_result(self.profile.context, self, l, ok, now);
+	}
 }
 
 // An inbound control/preview record on a peer link: hello, probes and replies are shared
@@ -266,7 +274,14 @@ fn void ClientCore.on_peer_record(&self, int conn, Msg* m, long now)
 		// Bound to a server-issued, pair-specific introduction and the expected sessions.
 		if (!i || m.f[1] != i.partner || m.f[2] != self.session || (l.session && l.session != i.partner))
 		{
-			if (self.profile.on_hello_rejected) self.profile.on_hello_rejected(self.profile.context, self);
+			if (self.config.direct_preview)
+			{
+				self.metrics.hellos_rejected++;
+			}
+			else if (self.profile.on_hello_rejected)
+			{
+				self.profile.on_hello_rejected(self.profile.context, self);
+			}
 			return;
 		}
 		l.pair = i.pair;
@@ -276,7 +291,11 @@ fn void ClientCore.on_peer_record(&self, int conn, Msg* m, long now)
 		{
 			l.ready = true;
 			(void)self.bind_peer(l.session, conn);
-			if (self.profile.on_peer_ready)
+			if (self.config.direct_preview)
+			{
+				if (i.initiator && !l.probing) self.start_probe(l, now);
+			}
+			else if (self.profile.on_peer_ready)
 			{
 				self.profile.on_peer_ready(self.profile.context, self, l, now);
 			}
@@ -293,6 +312,7 @@ fn void ClientCore.on_peer_record(&self, int conn, Msg* m, long now)
 		self.metrics.peer_invalid++;
 		return;
 	}
+	if (self.config.direct_preview) l.last_used = now;
 	if (m.type == MsgType.PROBE)
 	{
 		Msg reply = msg(MsgType.PROBE_REPLY, m.f[0], m.f[1], m.f[2]);
@@ -315,6 +335,11 @@ fn void ClientCore.on_peer_record(&self, int conn, Msg* m, long now)
 // and tells the profile about the policy-level bookkeeping it may keep.
 fn void ClientCore.on_introduction(&self, Msg* m, long now)
 {
+	if (self.config.direct_preview)
+	{
+		self.direct_on_introduction(m, now);
+		return;
+	}
 	ulong partner = m.f[1];
 	if (!m.f[0] || !m.f[4])
 	{
@@ -379,7 +404,14 @@ fn void ClientCore.service_links(&self, long now)
 		if (!l.used) continue;
 		if (!l.ready && now - l.since > HELLO_TIMEOUT)
 		{
-			if (self.profile.on_hello_timeout) self.profile.on_hello_timeout(self.profile.context, self, l, now);
+			if (self.config.direct_preview)
+			{
+				self.metrics.hellos_rejected++;
+			}
+			else if (self.profile.on_hello_timeout)
+			{
+				self.profile.on_hello_timeout(self.profile.context, self, l, now);
+			}
 			self.hangup(l);
 			continue;
 		}
@@ -400,5 +432,6 @@ fn void ClientCore.service_links(&self, long now)
 			}
 		}
 	}
-	foreach (&i : self.intros) if (i.used && i.expires + HELLO_TIMEOUT < now) *i = {};
+	long intro_grace = self.config.direct_preview ? self.config.stale_measurement : HELLO_TIMEOUT;
+	foreach (&i : self.intros) if (i.used && i.expires + intro_grace < now) *i = {};
 }
