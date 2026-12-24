@@ -3,7 +3,8 @@
   "package": "com.mmujtabamain.lmpmc.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
-    "ConnectionCaptureMixin"
+    "ConnectionCaptureMixin",
+    "ServerCommonPacketListenerImplAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

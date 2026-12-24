@@ -25,12 +25,35 @@ class PacketSnapshotTest
                 Class<?> componentType = component.getType();
                 boolean owned = componentType.isPrimitive()
                     || componentType == String.class
-                    || componentType == WireFlow.class;
+                    || componentType == WireFlow.class
+                    || componentType == PlayerIdentity.class
+                    || componentType == OwnedBytes.class
+                    || componentType == BlockUpdateBatch.class;
                 assertTrue(owned, type.getSimpleName() + "." + component.getName()
                     + " retains non-owned type " + componentType.getName());
                 assertFalse(componentType.isArray());
             }
         }
+    }
+
+    @Test
+    void ownedBytesAndBlockBatchDoNotTrackSourceMutation()
+    {
+        byte[] source = { 1, 2, 3 };
+        OwnedBytes bytes = new OwnedBytes(source);
+        source[0] = 99;
+        assertEquals(1, bytes.byteAt(0));
+        byte[] copy = bytes.copy();
+        copy[1] = 88;
+        assertEquals(2, bytes.byteAt(1));
+        assertEquals(new OwnedBytes(new byte[] { 1, 2, 3 }), bytes);
+
+        BlockUpdate[] updates = { new BlockUpdate(10L, 2) };
+        BlockUpdateBatch batch = new BlockUpdateBatch(updates);
+        updates[0] = new BlockUpdate(99L, 9);
+        assertEquals(10L, batch.get(0).blockPos());
+        assertEquals(2, batch.get(0).blockStateId());
+        assertEquals(1, batch.size());
     }
 
     @Test
