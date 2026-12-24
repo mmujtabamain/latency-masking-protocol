@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "lmp-netplay",
+  "version": "${version}",
+  "name": "LMP Netplay",
+  "description": "Shows nearby players' actions early over direct links using the Latency Masking Protocol",
+  "authors": [
+    "mmujtabamain"
+  ],
+  "contact": {
+    "homepage": "https://github.com/mmujtabamain/latency-masking-protocol",
+    "sources": "https://github.com/mmujtabamain/latency-masking-protocol",
+    "issues": "https://github.com/mmujtabamain/latency-masking-protocol/issues"
+  },
+  "license": "CC0-1.0",
+  "icon": "assets/lmp-netplay/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.mmujtabamain.lmpnetplay.LmpNetplay"
+    ],
+    "client": [
+      "com.mmujtabamain.lmpnetplay.client.LmpNetplayClient"
+    ]
+  },
+  "mixins": [
+    "lmp-netplay.mixins.json",
+    {
+      "config": "lmp-netplay.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "26.4.1",
+    "java": ">=25",
+    "fabric-api": "*",
+    "fzzy_config": ">=0.7.7",
+    "fabric-language-kotlin": ">=1.13.11"
+  },
+  "suggests": {
+    "modmenu": "*"
+  }
+}
