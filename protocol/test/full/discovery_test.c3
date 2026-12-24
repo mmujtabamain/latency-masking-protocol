@@ -1,6 +1,7 @@
 module lmp_test_discovery;
 
 import lmp;
+import lmp_full;
 import std::core::mem;
 import std::io;
 
@@ -44,7 +45,9 @@ struct World
 {
 	SimNet* net;
 	ServerCore server;
+	ServerDiscovery server_full;
 	ClientCore[N + 1] clients;
+	Discovery[N + 1] full;
 	bool[N + 1] connected;
 	bool[N + 1][N + 1] linked;
 	Seen[N + 1] seen;
@@ -61,6 +64,7 @@ fn void World.init(&self, ulong seed)
 	self.net = mem::new(SimNet);
 	self.net.init(seed);
 	self.server.init(lmp::default_config(), seed, {});
+	self.server_full.init(&self.server);
 	ulong[4] groups = { 1, 2, 3, 4 };
 	assert(self.server.register_stream(STREAM, Policy.COVERED, groups[..], 16));
 	ulong[1] events = { 5 };
@@ -82,7 +86,7 @@ fn void World.join(&self, int index, Config config, Selection selection, ulong[]
 	ClientCore* c = &self.clients[index];
 	self.seen[index] = {};
 	c.init(config, lmp::MODE_PEERS, port_of(index), { .context = &self.seen[index], .on_event = &record });
-	c.discovery.enable(selection, (ulong)index * 7919);
+	self.full[index].attach(c, selection, (ulong)index * 7919);
 	self.connected[index] = true;
 	assert(self.server.on_connect(index, index, IP, (ushort)(30000 + index)) != 0);
 	c.start();
@@ -123,30 +127,30 @@ fn void World.flush(&self)
 				if (to && !self.linked[i][to]) continue;
 				self.net.send(i, to, o.channel, o.bytes[:o.length]);
 			}
-			while (Dial* d = c.discovery.next_dial())
+			while (Dial* d = c.next_dial())
 			{
 				int j = endpoint_of_port(d.port);
 				if (j < 1 || j > N || !self.connected[j] || self.linked[i][j])
 				{
-					c.discovery.dialed(c, d, -1, self.net.now);
+					c.dialed(d, -1, self.net.now);
 					continue;
 				}
-				c.discovery.dialed(c, d, j, self.net.now);
+				c.dialed(d, j, self.net.now);
 				self.linked[i][j] = true;
 				self.linked[j][i] = true;
-				if (!self.clients[j].discovery.on_peer_connected(&self.clients[j], i, lmp::PEER_VERSION, IP, port_of(i), self.net.now))
+				if (!self.clients[j].on_peer_connected(i, lmp::PEER_VERSION, IP, port_of(i), self.net.now))
 				{
 					self.linked[i][j] = false;
 					self.linked[j][i] = false;
 					c.peer_lost(j);
 					continue;
 				}
-				(void)c.discovery.on_peer_connected(c, j, 0, IP, port_of(j), self.net.now);
+				(void)c.on_peer_connected(j, 0, IP, port_of(j), self.net.now);
 				more = true;
 			}
 			while (true)
 			{
-				int conn = c.discovery.next_hangup();
+				int conn = c.next_hangup();
 				if (conn <= 0) break;
 				if (!self.linked[i][conn]) continue;
 				self.linked[i][conn] = false;
@@ -336,7 +340,7 @@ fn void a_departed_peer_releases_its_routes_and_the_server_session_continues() @
 	w.run(8 * lmp::SEC);
 	assert(!w.route(1, 2) && w.links(1) == 1);
 	assert(w.route(1, 3) && w.route(3, 1));
-	assert(w.server.grant_count(w.server.slot_of_conn(1), true) == 1);
+	assert(w.server_full.grant_count(&w.server, w.server.slot_of_conn(1), true) == 1);
 }
 
 fn void unknown_inbound_connections_without_hello_are_dropped() @test
@@ -354,9 +358,9 @@ fn void unknown_inbound_connections_without_hello_are_dropped() @test
 	w.run(lmp::SEC);
 	ClientCore* c = &w.clients[1];
 	// Server-protocol connect data on the peer host is refused outright.
-	assert(!c.discovery.on_peer_connected(c, 7, lmp::VERSION, IP, 50000, w.net.now));
+	assert(!c.on_peer_connected(7, lmp::VERSION, IP, 50000, w.net.now));
 	// Peer connect data without an introduction is held, then dropped after the hello timeout.
-	assert(c.discovery.on_peer_connected(c, 7, lmp::PEER_VERSION, IP, 50000, w.net.now));
+	assert(c.on_peer_connected(7, lmp::PEER_VERSION, IP, 50000, w.net.now));
 	w.linked[1][7] = true;
 	char[lmp::PACKET_CEILING] bytes;
 	Msg probe = lmp::msg(MsgType.PROBE, 1, 2, 3);
@@ -364,7 +368,7 @@ fn void unknown_inbound_connections_without_hello_are_dropped() @test
 	c.on_receive(7, lmp::CHANNEL_PREVIEW, bytes[:n], w.net.now);
 	assert(c.outbox.count == 0, "replied to a probe before the hello");
 	w.run(5 * lmp::SEC);
-	assert(c.discovery.link_by_conn(7) == null);
+	assert(c.link_by_conn(7) == null);
 }
 
 fn void sampling_is_bounded_seeded_and_underfills_gracefully() @test
@@ -380,10 +384,10 @@ fn void sampling_is_bounded_seeded_and_underfills_gracefully() @test
 	int[8] out_a;
 	int[8] out_b;
 	ulong[8] groups;
-	SampleStats stats;
+	lmp_full::SampleStats stats;
 	int[] none = {};
-	int n = lmp::sample(&index, &a, 0, 8, 8, none, null, null, out_a[..], groups[..], &stats);
-	int m = lmp::sample(&index, &b, 0, 8, 8, none, null, null, out_b[..], groups[..], null);
+	int n = lmp_full::sample(&index, &a, 0, 8, 8, none, null, null, out_a[..], groups[..], &stats);
+	int m = lmp_full::sample(&index, &b, 0, 8, 8, none, null, null, out_b[..], groups[..], null);
 	assert(n == m && n <= 3 && stats.draws <= 32);
 	for (int i = 0; i < n; i++) assert(out_a[i] == out_b[i] && out_a[i] != 0);
 	// Self-only and empty groups return nothing.
@@ -392,11 +396,11 @@ fn void sampling_is_bounded_seeded_and_underfills_gracefully() @test
 	defer lonely.free();
 	assert(lonely.add(0, 9, lmp::ROLE_PUBLISH) && lonely.add(0, 9, lmp::ROLE_SUBSCRIBE));
 	stats = {};
-	assert(lmp::sample(&lonely, &a, 0, 4, 8, none, null, null, out_a[..], groups[..], &stats) == 0);
+	assert(lmp_full::sample(&lonely, &a, 0, 4, 8, none, null, null, out_a[..], groups[..], &stats) == 0);
 	assert(stats.draws == 16);
 	// Exclusions are honoured.
 	int[2] exclude = { 1, 2 };
-	n = lmp::sample(&index, &a, 0, 4, 8, exclude[..], null, null, out_a[..], groups[..], null);
+	n = lmp_full::sample(&index, &a, 0, 4, 8, exclude[..], null, null, out_a[..], groups[..], null);
 	for (int i = 0; i < n; i++) assert(out_a[i] == 3);
 }
 
@@ -494,7 +498,7 @@ fn void adaptive_selection_never_admits_a_slower_direct_path() @test
 	}
 	w.run(12 * lmp::SEC);
 	assert(!w.route(1, 2) && !w.route(2, 1));
-	assert(w.clients[1].discovery.metrics.probe_successes > 0, "the candidate was never measured");
+	assert(w.full[1].metrics.probe_successes > 0, "the candidate was never measured");
 }
 
 fn void adaptive_selection_admits_a_clearly_faster_direct_path() @test
@@ -511,7 +515,7 @@ fn void adaptive_selection_admits_a_clearly_faster_direct_path() @test
 	assert(w.route(1, 2) && w.route(2, 1));
 	// Receivers report useful leads, so the route is measured rather than estimated.
 	w.run(14 * lmp::SEC);
-	Candidate* c = w.clients[1].discovery.candidate(w.clients[2].session);
+	Candidate* c = w.full[1].candidate(w.clients[2].session);
 	assert(c && c.measured() && c.useful > 0.9 && c.lead > 80 * lmp::MS, "Q %f L %f", c.useful, c.lead);
 }
 
@@ -534,7 +538,7 @@ fn void a_route_that_stops_helping_is_demoted_with_hysteresis() @test
 	assert(w.route(1, 2), "demoted after a single evaluation");
 	w.run(w.net.now + 6 * lmp::SEC);
 	assert(!w.route(1, 2));
-	assert(w.clients[1].discovery.metrics.demotions >= 1);
+	assert(w.full[1].metrics.demotions >= 1);
 	// Previews over the demoted route stop; authority continues through the server.
 	int before = w.seen[2].delivered;
 	w.run(w.net.now + 2 * lmp::SEC);
@@ -565,7 +569,7 @@ fn void a_better_candidate_replaces_the_weakest_route_after_tenure() @test
 	w.run(w.net.now + 30 * lmp::SEC);
 	assert(w.route(1, 3) && !w.route(1, 2), "no replacement");
 	assert(w.outgoing(1) == 1);
-	assert(w.clients[1].discovery.metrics.replacements >= 1);
+	assert(w.full[1].metrics.replacements >= 1);
 }
 
 // Spatial cell change: recipients still subscribed to the new group keep their route through a
@@ -581,14 +585,14 @@ fn void a_publication_move_transfers_the_route_without_new_admission() @test
 	w.join(2, lmp::default_config(), Selection.RANDOM, none, one_two[..]);
 	w.run(6 * lmp::SEC);
 	assert(w.route(1, 2, 1));
-	DiscoveryMetrics before = w.clients[1].discovery.metrics;
+	DiscoveryMetrics before = w.full[1].metrics;
 	int slot = w.server.slot_of_conn(1);
 	assert(w.server.move_publication(slot, STREAM, 1, 2, w.net.now) != 0);
 	w.run(w.net.now + 500 * lmp::MS);
 	assert(w.route(1, 2, 2) && !w.route(1, 2, 1));
 	assert(w.clients[1].publication_group(STREAM) == 2);
 	assert(w.clients[2].metrics.transfers == 1);
-	DiscoveryMetrics after = w.clients[1].discovery.metrics;
+	DiscoveryMetrics after = w.full[1].metrics;
 	assert(after.admissions == before.admissions && after.introductions == before.introductions, "transfer needed a new round");
 	assert(w.links(1) == 1);
 	// Moving to a group the recipient does not subscribe to retires the route.

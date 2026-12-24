@@ -2,7 +2,7 @@ package com.mmujtabamain.lmpnetplay.bot;
 
 import com.mmujtabamain.lmpnetplay.action.Action;
 import com.mmujtabamain.lmpnetplay.lmp.Lmp;
-import com.mmujtabamain.lmpnetplay.lmp.LmpClient;
+import com.mmujtabamain.lmpnetplay.lmp.CoreClient;
 
 /**
  * The headless two-client check (examples/mc-mod README): two bots join a running server with
@@ -73,7 +73,7 @@ public final class LmpBotCheck {
 		failures += check(ahead >= 15, "previews show before the server's answer (" + ahead + " of 20)");
 		for (int t = 0; t < 4; t++, ticks++) tick(alice, bob, ticks, false);
 		failures += check(accepted == 30 && rejected == 0 && bob.completed == 30, "every punch is accepted and completed (" + accepted + " / " + bob.completed + ")");
-		failures += check(swings == 20 && bob.expired == 0 && bob.lmp.operations().pending() == 0,
+		failures += check(swings == 20 && bob.expired == 0 && bob.lmp.operationsPending() == 0,
 			"vanilla swung for the single punches and not mid-swing, nothing is left pending (" + swings + ")");
 		// Phase 1b: Alice switches to relay mode live (the protocol's relay-only mode): her
 		// routes go, the server relays Bob's actions to her instead; then back to adaptive.
@@ -148,7 +148,7 @@ public final class LmpBotCheck {
 	}
 
 	static boolean near(LmpBot receiver, LmpBot other) {
-		LmpClient.Publisher p = receiver.lmp.publisher(other.lmp.session);
+		CoreClient.Publisher p = receiver.lmp.publisher(other.lmp.session);
 		if (p == null) return false;
 		// The newest element received, covered or not.
 		Action a = Action.decode(p.elementAt(p.newest));

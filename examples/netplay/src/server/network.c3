@@ -3,6 +3,7 @@ module server;
 import enet;
 import gpui;
 import lmp;
+import lmp_full;
 import netview;
 import shared;
 import std::core::mem;
@@ -11,6 +12,7 @@ import std::time;
 import std::time::clock;
 
 lmp::ServerCore* g_core;
+lmp_full::ServerDiscovery g_server_full;
 bool g_relay_enabled = true;
 long g_last_timing;
 long g_last_service;
@@ -57,6 +59,7 @@ fn bool start_protocol(ulong run)
 {
 	g_core = mem::new(lmp::ServerCore);
 	g_core.init(lmp::default_config(), run, { .decide = &list_decide, .baseline = &list_baseline });
+	g_server_full.init(g_core);
 	ulong[1 + shared::CELLS] movement_groups;
 	movement_groups[0] = shared::GLOBAL_GROUP;
 	for (int i = 0; i < shared::CELLS; i++) movement_groups[i + 1] = shared::CELL_GROUP_BASE + (ulong)i;
@@ -71,6 +74,7 @@ fn void stop_protocol()
 	g_core.free();
 	mem::free(g_core);
 	g_core = null;
+	g_server_full = {};
 }
 
 shared::Impairments g_impair;

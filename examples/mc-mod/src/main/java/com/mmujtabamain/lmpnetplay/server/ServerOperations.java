@@ -1,7 +1,7 @@
 package com.mmujtabamain.lmpnetplay.server;
 
 import com.mmujtabamain.lmpnetplay.Trace;
-import com.mmujtabamain.lmpnetplay.lmp.LmpServer;
+import com.mmujtabamain.lmpnetplay.lmp.CoreServer;
 import com.mmujtabamain.lmpnetplay.speculative.Carried;
 import java.util.HashMap;
 import java.util.Map;
@@ -21,7 +21,7 @@ public final class ServerOperations {
 
 	/** Vanilla handles this packet next (PacketProcessorMixin): it is accepted, its results follow. */
 	public static void handling(ServerPlayer player, Packet<?> packet) {
-		LmpServer core = ServerSide.core();
+		CoreServer core = ServerSide.core();
 		int kind = Carried.kind(packet);
 		if (core == null || kind == 0) return;
 		long operation = core.open(player.getId(), kind);
@@ -31,7 +31,7 @@ public final class ServerOperations {
 		thisTick.put(player.getId(), operation);
 	}
 
-	static void tick(LmpServer core) {
+	static void tick(CoreServer core) {
 		lastTick.forEach(core::complete);
 		lastTick = thisTick;
 		thisTick = new HashMap<>();

@@ -10,8 +10,8 @@ import io.netty.channel.Channel;
 import me.fzzyhmstrs.fzzy_config.api.ConfigApiJava;
 import com.mmujtabamain.lmpnetplay.lmp.Lmp;
 import com.mmujtabamain.lmpnetplay.lmp.CoverageGate;
+import com.mmujtabamain.lmpnetplay.lmp.CoreServer;
 import com.mmujtabamain.lmpnetplay.lmp.LmpConfig;
-import com.mmujtabamain.lmpnetplay.lmp.LmpServer;
 import com.mmujtabamain.lmpnetplay.net.ActionSequencePayload;
 import com.mmujtabamain.lmpnetplay.net.LmpPayload;
 import com.mmujtabamain.lmpnetplay.speculative.SpeculativeServer;
@@ -38,7 +38,7 @@ public final class ServerSide {
 	/** The server settings (Fzzy Config), registered by {@link LmpNetplay}. */
 	public static ServerConfig config = new ServerConfig();
 
-	private static LmpServer core;
+	private static CoreServer core;
 	private static final LmpConfig lmpConfig = new LmpConfig();
 	private static MinecraftServer server;
 	private static final Map<Integer, ServerPlayer> players = new HashMap<>();
@@ -61,14 +61,17 @@ public final class ServerSide {
 	public static void init() {
 		ServerLifecycleEvents.SERVER_STARTED.register(s -> {
 			server = s;
-			core = new LmpServer(lmpConfig, System.nanoTime(), ServerSide::send);
+			core = new CoreServer(lmpConfig, System.nanoTime(), ServerSide::send);
 			core.serverWait = 50 * Lmp.MS; // vanilla: about a tick plus the client's interpolation
 			applySettings();
 			LmpNetplay.LOGGER.info("LMP server core ready (relay {}, processing delay {} ms)",
 				config.relayEnabled ? "on" : "off", config.processingDelayMs);
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(s -> {
-			core = null;
+			if (core != null) {
+				core.close();
+				core = null;
+			}
 			players.clear();
 			tracking.clear();
 			ready.clear();
@@ -111,7 +114,7 @@ public final class ServerSide {
 			if (core == null) return;
 			int id = context.player().getId();
 			core.receive(id, payload.channel(), payload.record(), now());
-			LmpServer.Session s = core.session(id);
+			CoreServer.SessionInfo s = core.session(id);
 			if (s != null && s.hello && ready.add(id)) {
 				LmpNetplay.LOGGER.info("LMP: {} joined (peers {}, peer port {})", context.player().getName().getString(), s.peers(), s.peerPort);
 				// Interest that Minecraft established before this client said HELLO.
@@ -198,7 +201,7 @@ public final class ServerSide {
 	}
 
 	/** For the server-side tests and commands: the core, or null when no server runs. */
-	public static LmpServer core() {
+	public static CoreServer core() {
 		return core;
 	}
 }

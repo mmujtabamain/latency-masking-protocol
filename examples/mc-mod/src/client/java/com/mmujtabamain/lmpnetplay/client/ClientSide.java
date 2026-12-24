@@ -9,7 +9,7 @@ import com.mmujtabamain.lmpnetplay.mixin.ConnectionAccessor;
 import com.mmujtabamain.lmpnetplay.net.DelayHandler;
 import io.netty.channel.Channel;
 import com.mmujtabamain.lmpnetplay.lmp.Lmp;
-import com.mmujtabamain.lmpnetplay.lmp.LmpClient;
+import com.mmujtabamain.lmpnetplay.lmp.CoreClient;
 import com.mmujtabamain.lmpnetplay.lmp.LmpConfig;
 import com.mmujtabamain.lmpnetplay.net.ActionSequencePayload;
 import com.mmujtabamain.lmpnetplay.net.ClientboundHook;
@@ -45,7 +45,7 @@ public final class ClientSide {
 	/** This client's settings (Fzzy Config), registered by {@link LmpNetplayClient}. */
 	public static ClientConfig config = new ClientConfig();
 
-	static LmpClient core;
+	static CoreClient core;
 	private static final LmpConfig lmpConfig = new LmpConfig();
 	private static Mode appliedMode;
 	private static int peerPort;
@@ -107,7 +107,7 @@ public final class ClientSide {
 		peerPort = port;
 		appliedMode = mode();
 		// Always started, even in SERVER mode, so the mode can change without rejoining.
-		core = new LmpClient(lmpConfig, new LmpClient.Host() {
+		core = new CoreClient(lmpConfig, new CoreClient.Host() {
 			public void sendUpstream(int channel, byte[] record) {
 				ClientPlayNetworking.send(new LmpPayload(channel, record));
 			}
@@ -136,7 +136,10 @@ public final class ClientSide {
 	private static void stop() {
 		if (net != null) net.close();
 		net = null;
-		core = null;
+		if (core != null) {
+			core.close();
+			core = null;
+		}
 		speculation = null;
 		BlockGuesses.speculation = null;
 		BlockGuesses.enter(null);
@@ -155,7 +158,7 @@ public final class ClientSide {
 				}
 			}
 		}
-		LmpClient c = core;
+		CoreClient c = core;
 		LocalPlayer self = mc.player;
 		if (c == null || self == null || mc.getConnection() == null) return;
 		applySettings(c);
@@ -194,7 +197,7 @@ public final class ClientSide {
 		if (playing(connection)) publish(core, Minecraft.getInstance().player, now());
 	}
 
-	private static void publish(LmpClient c, LocalPlayer self, long now) {
+	private static void publish(CoreClient c, LocalPlayer self, long now) {
 		int flags = (self.onGround() ? Action.ON_GROUND : 0) | (self.isShiftKeyDown() ? Action.SNEAKING : 0) |
 			(self.isSprinting() ? Action.SPRINTING : 0) | (self.isSwimming() ? Action.SWIMMING : 0) |
 			(self.isFallFlying() ? Action.FALL_FLYING : 0);
@@ -212,13 +215,13 @@ public final class ClientSide {
 
 	/** Shows every remote player's newest uncovered direct preview. Also called after vanilla moves. */
 	public static void applyAll(Minecraft mc) {
-		LmpClient c = core;
+		CoreClient c = core;
 		if (c == null || mc.level == null) return;
 		long now = now();
 		BlockGuesses.enter(mc.level);
 		Prediction.reconcile(appliedMode == Mode.SERVER ? null : c, now);
 		if (appliedMode == Mode.SERVER) return;
-		for (LmpClient.Publisher p : c.publishers()) {
+		for (CoreClient.Publisher p : c.publishers()) {
 			Integer id = c.playerOf(p.session);
 			if (id == null) continue;
 			Action a = Action.decode(p.latest(now, c.config.expiry));
@@ -232,7 +235,7 @@ public final class ClientSide {
 	 * Applies the settings every tick, so the menu, {@code /config client} or a file change takes
 	 * effect at once: protocol timers and caps, and the mode (a later HELLO, spec 6).
 	 */
-	private static void applySettings(LmpClient c) {
+	private static void applySettings(CoreClient c) {
 		Mode mode = mode();
 		if (mode != appliedMode) {
 			LmpNetplay.LOGGER.info("LMP switched {} on this client", config.lmp ? "on" : "off");
@@ -270,7 +273,7 @@ public final class ClientSide {
 	/** One line per remote player for the overlay: name, path and lead. */
 	public static List<String> overlayLines(Minecraft mc) {
 		List<String> lines = new ArrayList<>();
-		LmpClient c = core;
+		CoreClient c = core;
 		if (c == null) {
 			lines.add("LMP: off");
 			return lines;
@@ -297,7 +300,7 @@ public final class ClientSide {
 	}
 
 	static String stats(Minecraft mc) {
-		LmpClient c = core;
+		CoreClient c = core;
 		if (c == null) return "off";
 		long lead = c.metrics.leadCount == 0 ? 0 : c.metrics.leadSum / c.metrics.leadCount;
 		int direct = 0;

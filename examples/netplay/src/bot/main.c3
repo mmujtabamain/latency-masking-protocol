@@ -3,6 +3,7 @@ module bot;
 import enet;
 import game;
 import lmp;
+import lmp_full;
 import shared;
 import std::core::mem;
 import std::io;
@@ -522,11 +523,25 @@ fn void trace_routes(Bot* bot, Session* session)
 			if (n++) routes.append(",");
 			routes.appendf("[%d,%d]", core.player_of(g.publisher), g.group);
 		}
-		lmp::DiscoveryMetrics* dm = &core.discovery.metrics;
+		lmp_full::DiscoveryMetrics* dm = session.full ? &session.full.metrics : null;
+		int candidates = session.full ? session.full.candidate_count() : 0;
+		long discover = dm ? dm.discover_requests : 0;
+		long introductions = dm ? dm.introductions : 0;
+		long declined_intro = dm ? dm.declined_introductions : 0;
+		long probe_ok = dm ? dm.probe_successes : 0;
+		long probe_failed = dm ? dm.probe_failures : 0;
+		long admissions = dm ? dm.admissions : 0;
+		long admission_declines = dm ? dm.admission_declines : 0;
+		long offers_accepted = dm ? dm.offers_accepted : 0;
+		long offers_declined = dm ? dm.offers_declined : 0;
+		long hellos_rejected = dm ? dm.hellos_rejected : 0;
+		long refused = dm ? dm.refused_connections : 0;
+		long replacements = dm ? dm.replacements : 0;
+		long demotions = dm ? dm.demotions : 0;
 		routes.appendf("],\"links\":%d,\"candidates\":%d,\"discover\":%d,\"introductions\":%d,\"declined_intro\":%d,\"probe_ok\":%d,\"probe_failed\":%d,\"admissions\":%d,\"admission_declines\":%d,\"offers_accepted\":%d,\"offers_declined\":%d,\"hellos_rejected\":%d,\"refused\":%d,\"replacements\":%d,\"demotions\":%d",
-			core.discovery.link_count(), core.discovery.candidate_count(), dm.discover_requests, dm.introductions,
-			dm.declined_introductions, dm.probe_successes, dm.probe_failures, dm.admissions, dm.admission_declines,
-			dm.offers_accepted, dm.offers_declined, dm.hellos_rejected, dm.refused_connections, dm.replacements, dm.demotions);
+			core.link_count(), candidates, discover, introductions,
+			declined_intro, probe_ok, probe_failed, admissions, admission_declines,
+			offers_accepted, offers_declined, hellos_rejected, refused, replacements, demotions);
 		bot.trace.event(shared::now_us(), "routes", "%s", routes.str_view());
 	};
 }

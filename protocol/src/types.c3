@@ -8,12 +8,22 @@ const int PACKET_CEILING = 1200;
 const int MAX_PAYLOAD = 1024;
 const int MAX_LIST = 16;
 const int MAX_GROUPS_PER_SESSION = 64;
+const int MAX_OPERATION = 64;
+const ulong MOVEMENT_STREAM = 1;
+const ulong OPERATION_STREAM = 2;
 const int DECISION_CACHE = 256;
 const int PENDING_PER_STREAM = 256;
 const int PENDING_BYTES_PER_STREAM = 64 * 1024;
 const int PREVIEW_BYTES_PER_CLIENT = 1024 * 1024;
 const int RESOLVED_WINDOW = 64;
 const int EXPIRED_MEMORY = 64;
+
+// HELLO mode bits (direct-preview profile uses mesh/random/operations in addition to relay/peers).
+const char MODE_MESH = 4;
+const char MODE_RANDOM = 8;
+const char MODE_OPERATIONS = 16;
+// PLAYER present bits: present plus operations capability.
+const ulong PRESENT_OPERATIONS = 2;
 
 // Wire versions carried in ENet connect data.
 const uint VERSION = 0x4c4d5003;
@@ -121,7 +131,9 @@ struct Config
 	long expiry_initial;
 	long expiry_min;
 	long expiry_max;
+	long operation_expiry;
 	int cooldown_records;
+	bool direct_preview;
 }
 
 const long MS = 1000;
@@ -156,6 +168,7 @@ fn Config default_config()
 		.expiry_initial = 1 * SEC,
 		.expiry_min = 250 * MS,
 		.expiry_max = 5 * SEC,
+		.operation_expiry = 5 * SEC,
 		.cooldown_records = 16,
 	};
 }

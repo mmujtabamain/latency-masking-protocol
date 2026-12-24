@@ -1,4 +1,6 @@
-module lmp;
+module lmp_full;
+
+import lmp;
 
 // Adaptive path selection (plan section 7).
 //
@@ -45,7 +47,7 @@ fn void Discovery.on_report(&self, ClientCore* core, ClientGrant* g, long eligib
 	long interval = c.last_report ? now - c.last_report : self.config.reevaluate_interval;
 	if (interval <= 0) interval = self.config.reevaluate_interval;
 	c.last_report = now;
-	double rate = (double)eligible * (double)SEC / (double)interval;
+	double rate = (double)eligible * (double)lmp::SEC / (double)interval;
 	double q = (double)useful / (double)eligible;
 	double lead = useful > 0 ? (double)mean_lead : 0;
 	if (!c.matched)
@@ -67,24 +69,12 @@ fn void Discovery.on_report(&self, ClientCore* core, ClientGrant* g, long eligib
 	if (useful > 0) c.last_useful = now;
 }
 
-// Active links are refreshed from the transport's smoothed RTT every reevaluation period.
-fn void Discovery.on_link_rtt(&self, ClientCore* core, int conn, long rtt, long now)
-{
-	Link* l = self.link_by_conn(conn);
-	if (!l || !l.ready || rtt < 0) return;
-	l.rtt = rtt;
-	Candidate* c = self.candidate(l.session);
-	if (!c || c.state == CandidateState.PROBING) return;
-	c.rtt = rtt;
-	c.measured_at = now;
-}
-
 fn void Discovery.demote(&self, ClientCore* core, Candidate* c, long now)
 {
 	if (c.grant)
 	{
-		Msg release = msg(MsgType.RELEASE, c.grant, 8);
-		core.send(UPSTREAM, &release);
+		Msg release = lmp::msg(MsgType.RELEASE, c.grant, 8);
+		core.send(lmp::UPSTREAM, &release);
 		// Stop previewing at once rather than one server round trip later.
 		ClientGrant* g = core.grant(c.grant);
 		if (g)
@@ -119,8 +109,8 @@ fn void Discovery.select_adaptive(&self, ClientCore* core, long now)
 		if (!c.used) continue;
 		if (c.server_rtt <= 0)
 		{
-			Msg ask = msg(MsgType.PEER_TIMING, c.session, 0);
-			core.send(UPSTREAM, &ask);
+			Msg ask = lmp::msg(MsgType.PEER_TIMING, c.session, 0);
+			core.send(lmp::UPSTREAM, &ask);
 		}
 		long e = self.estimate(core, c);
 		c.estimate = (double)e;
@@ -161,7 +151,7 @@ fn void Discovery.select_adaptive(&self, ClientCore* core, long now)
 	{
 		Candidate* best = self.best_challenger(core, now);
 		if (!best) break;
-		if (!self.link_to(best.session))
+		if (!core.link_to(best.session))
 		{
 			// Standby keeps metadata without a socket: probe again, then admit.
 			best.state = CandidateState.DISCOVERED;
@@ -180,7 +170,7 @@ fn void Discovery.select_adaptive(&self, ClientCore* core, long now)
 		if (!weakest || c.utility() < weakest.utility() || (c.utility() == weakest.utility() && c.session > weakest.session)) weakest = c;
 	}
 	if (!weakest || challenger.utility() <= self.config.replace_factor * weakest.utility()) return;
-	if (!self.link_to(challenger.session))
+	if (!core.link_to(challenger.session))
 	{
 		challenger.state = CandidateState.DISCOVERED;
 		return;

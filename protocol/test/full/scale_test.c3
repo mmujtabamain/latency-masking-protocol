@@ -1,6 +1,7 @@
 module lmp_test_scale;
 
 import lmp;
+import lmp_full;
 import std::core::mem;
 
 // Large synthetic membership: 10,000 sessions. Sampling never scans sessions: draws stay within
@@ -34,7 +35,7 @@ fn void run_population(int groups, bool skewed, bool global)
 		assert(index.add(s, g, lmp::ROLE_PUBLISH));
 		assert(index.add(s, g, lmp::ROLE_SUBSCRIBE));
 	}
-	SampleStats stats;
+	lmp_full::SampleStats stats;
 	int[8] out;
 	ulong[8] picked;
 	int[] none = {};
@@ -42,7 +43,7 @@ fn void run_population(int groups, bool skewed, bool global)
 	for (int s = 0; s < SESSIONS; s += 7)
 	{
 		long before = stats.draws;
-		int n = lmp::sample(&index, &rng, s, 8, 8, none, null, null, out[..], picked[..], &stats);
+		int n = lmp_full::sample(&index, &rng, s, 8, 8, none, null, null, out[..], picked[..], &stats);
 		assert(stats.draws - before <= 32, "session %d took %d draws", s, stats.draws - before);
 		for (int i = 0; i < n; i++)
 		{
@@ -56,7 +57,7 @@ fn void run_population(int groups, bool skewed, bool global)
 	for (int s = 0; s < SESSIONS; s += 2) index.remove_session(s);
 	for (int s = 1; s < SESSIONS; s += 50)
 	{
-		int n = lmp::sample(&index, &rng, s, 8, 8, none, null, null, out[..], picked[..], null);
+		int n = lmp_full::sample(&index, &rng, s, 8, 8, none, null, null, out[..], picked[..], null);
 		for (int i = 0; i < n; i++) assert(out[i] % 2 == 1, "a departed session was proposed");
 	}
 }
@@ -88,11 +89,11 @@ fn void a_popular_publisher_gets_a_bounded_candidate_set() @test
 	int[8] out;
 	ulong[8] picked;
 	int[] none = {};
-	SampleStats stats;
-	int n = lmp::sample(&index, &rng, 0, 8, 8, none, null, null, out[..], picked[..], &stats);
+	lmp_full::SampleStats stats;
+	int n = lmp_full::sample(&index, &rng, 0, 8, 8, none, null, null, out[..], picked[..], &stats);
 	assert(n == 8 && stats.draws <= 32);
 	// Subscribers never become candidates for each other through a shared subscription.
-	assert(lmp::sample(&index, &rng, 5, 8, 8, none, null, null, out[..], picked[..], null) == 0);
+	assert(lmp_full::sample(&index, &rng, 5, 8, 8, none, null, null, out[..], picked[..], null) == 0);
 }
 
 fn void membership_limits_are_enforced_per_session() @test

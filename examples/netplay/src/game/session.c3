@@ -2,6 +2,7 @@ module game;
 
 import enet;
 import lmp;
+import lmp_full;
 import shared;
 import std::core::mem;
 import std::io;
@@ -79,6 +80,7 @@ struct Session
 	enet::Host peers;
 	int peer_port;
 	lmp::ClientCore* core;
+	lmp_full::Discovery* full;
 	bool started;
 	int id;
 	long sent;
@@ -116,8 +118,9 @@ fn bool Session.open(&self, String name, int port, Mode mode, lmp::Config config
 	self.core.init(config, flags, (ushort)self.peer_port, app);
 	if (mode.peers())
 	{
-		lmp::Selection selection = mode == Mode.MESH ? lmp::Selection.MESH : mode == Mode.RANDOM ? lmp::Selection.RANDOM : lmp::Selection.ADAPTIVE;
-		self.core.discovery.enable(selection, (ulong)clock::now() ^ (ulong)self.peer_port);
+		lmp_full::Selection selection = mode == Mode.MESH ? lmp_full::Selection.MESH : mode == Mode.RANDOM ? lmp_full::Selection.RANDOM : lmp_full::Selection.ADAPTIVE;
+		self.full = mem::new(lmp_full::Discovery);
+		self.full.attach(self.core, selection, (ulong)clock::now() ^ (ulong)self.peer_port);
 	}
 	return true;
 }
@@ -130,6 +133,11 @@ fn void Session.close(&self)
 		self.upstream.close();
 	}
 	self.peers.close();
+	if (self.full)
+	{
+		mem::free(self.full);
+		self.full = null;
+	}
 	if (self.core)
 	{
 		self.core.free();
@@ -243,7 +251,7 @@ fn PollResult Session.poll(&self, uint timeout_ms)
 		{
 			for (int slot = 0; slot < PEER_SLOTS; slot++)
 			{
-				if (self.peers.rtt(slot, &rtt, &variance)) self.core.discovery.on_link_rtt(self.core, slot + 1, (long)rtt * lmp::MS, now);
+				if (self.peers.rtt(slot, &rtt, &variance)) self.core.on_link_rtt(slot + 1, (long)rtt * lmp::MS, now);
 			}
 		}
 	}
@@ -269,7 +277,7 @@ fn void Session.on_peer_event(&self, int kind, enet::Event* event, long now)
 			uint ipv4;
 			int port;
 			(void)self.peers.address(event.slot, &ipv4, &port);
-			if (!self.core.discovery.on_peer_connected(self.core, conn, event.data, ipv4, (ushort)port, now))
+			if (!self.core.on_peer_connected(conn, event.data, ipv4, (ushort)port, now))
 			{
 				self.peers.drop(event.slot);
 			}
@@ -304,15 +312,15 @@ fn void Session.flush(&self)
 	if (!self.peers.is_open()) return;
 	long now = shared::now_us();
 	// Physical connections the protocol asked for or gave up.
-	while (lmp::Dial* dial = self.core.discovery.next_dial())
+	while (lmp::Dial* dial = self.core.next_dial())
 	{
 		int slot = self.peers.connect(dial.ipv4, dial.port, shared::CHANNELS, lmp::PEER_VERSION);
-		self.core.discovery.dialed(self.core, dial, slot >= 0 ? slot + 1 : -1, now);
+		self.core.dialed(dial, slot >= 0 ? slot + 1 : -1, now);
 		peer_traffic = true;
 	}
 	while (true)
 	{
-		int conn = self.core.discovery.next_hangup();
+		int conn = self.core.next_hangup();
 		if (conn <= 0) break;
 		self.peers.drop(conn - 1);
 		self.core.peer_lost(conn);
@@ -436,9 +444,12 @@ fn SessionStats stats(Session* session, RemoteView* remote)
 	if (!session.core) return s;
 	s.outgoing = session.core.direction_count(true);
 	s.incoming = session.core.direction_count(false);
-	s.candidates = session.core.discovery.candidate_count();
-	s.peer_rtt_ms = session.core.discovery.best_rtt_ms();
-	s.lead_ms = session.core.discovery.mean_lead_ms();
+	if (session.full)
+	{
+		s.candidates = session.full.candidate_count();
+		s.peer_rtt_ms = session.full.best_rtt_ms();
+		s.lead_ms = session.full.mean_lead_ms();
+	}
 	lmp::CoveredRx* rx = session.movement();
 	if (rx)
 	{

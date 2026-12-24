@@ -1,7 +1,7 @@
 package com.mmujtabamain.lmpnetplay.bot;
 
 import com.mmujtabamain.lmpnetplay.action.Action;
-import com.mmujtabamain.lmpnetplay.lmp.LmpClient;
+import com.mmujtabamain.lmpnetplay.lmp.CoreClient;
 import com.mmujtabamain.lmpnetplay.speculative.Actor;
 import com.mmujtabamain.lmpnetplay.speculative.Events;
 import com.mmujtabamain.lmpnetplay.speculative.Speculation;
@@ -112,7 +112,7 @@ public final class SpeculativeCheck implements Speculation.Game {
 
 	@Override
 	public Actor player(long publisher) {
-		LmpClient.Publisher p = bob.lmp.publisher(publisher);
+		CoreClient.Publisher p = bob.lmp.publisher(publisher);
 		Action a = p == null ? null : Action.decode(p.elementAt(p.newest));
 		return a == null || alice.entity == 0 ? null : actor(alice.entity, "Alice", mode, a, hand);
 	}
@@ -120,7 +120,7 @@ public final class SpeculativeCheck implements Speculation.Game {
 	@Override
 	public Collection<Actor> others() {
 		List<Actor> all = new ArrayList<>();
-		for (LmpClient.Publisher p : bob.lmp.publishers()) if (player(p.session) != null) all.add(player(p.session));
+		for (CoreClient.Publisher p : bob.lmp.publishers()) if (player(p.session) != null) all.add(player(p.session));
 		return all;
 	}
 

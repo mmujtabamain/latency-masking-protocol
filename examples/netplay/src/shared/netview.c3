@@ -280,7 +280,7 @@ fn void Snapshot.capture(&self, lmp::ServerCore* core, Seed[] seeds, long now, l
 	ulong[MAX_LINKS] introductions;
 	for (int i = 0; i < lmp::MAX_INTRODUCTIONS; i++)
 	{
-		lmp::Introduction* intro = &core.disc.introductions[i];
+		lmp::Introduction* intro = &core.introductions[i];
 		if (!intro.used) continue;
 		int a = self.node_of_slot(intro.a);
 		int b = self.node_of_slot(intro.b);

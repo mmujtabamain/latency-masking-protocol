@@ -118,12 +118,63 @@ tasks.register("speculativeCheck", JavaExec) {
 	doFirst { file("run/bot").mkdirs() }
 }
 
+// Native core libraries are staged under build/native/<platform>/<library> (override the root
+// with -PlmpNativeDir=...). CI builds all three platforms and downloads them here; local builds
+// stage the host library with buildNativeHost when the C3 compiler is available.
+def nativeStageRoot = project.hasProperty("lmpNativeDir")
+	? file(project.property("lmpNativeDir"))
+	: layout.buildDirectory.dir("native").get().asFile
+def nativePlatforms = [
+	"macos-aarch64": "liblmpjni.dylib",
+	"linux-x86_64": "liblmpjni.so",
+	"windows-x86_64": "lmpjni.dll",
+]
+def hostOs = System.getProperty("os.name").toLowerCase(Locale.ROOT)
+def hostArch = System.getProperty("os.arch").toLowerCase(Locale.ROOT)
+def hostPlatform = null
+if (hostOs.contains("mac") && (hostArch == "aarch64" || hostArch == "arm64")) hostPlatform = "macos-aarch64"
+else if (hostOs.contains("linux") && (hostArch == "amd64" || hostArch == "x86_64")) hostPlatform = "linux-x86_64"
+else if (hostOs.contains("windows") && (hostArch == "amd64" || hostArch == "x86_64")) hostPlatform = "windows-x86_64"
+def hostLibrary = hostPlatform == null ? null : nativePlatforms[hostPlatform]
+def hostNativeFile = hostPlatform == null ? null : file("${nativeStageRoot}/${hostPlatform}/${hostLibrary}")
+def repoRootDir = projectDir.parentFile.parentFile
+def c3cCandidate = System.getenv("C3C") ? file(System.getenv("C3C")) : null
+if (c3cCandidate == null) {
+	if (file("${repoRootDir}/common/c3/c3c").canExecute()) c3cCandidate = file("${repoRootDir}/common/c3/c3c")
+	else if (file("${repoRootDir}/common/c3/c3c.exe").canExecute()) c3cCandidate = file("${repoRootDir}/common/c3/c3c.exe")
+}
+def c3Available = c3cCandidate != null && c3cCandidate.exists()
+
+tasks.register("buildNativeHost", Exec) {
+	group = "build"
+	description = "Builds the host LMP JNI library into the native staging directory when C3 is available"
+	onlyIf { c3Available && hostNativeFile != null }
+	workingDir repoRootDir
+	environment "C3C", c3cCandidate?.absolutePath
+	environment "JAVA_HOME", System.getenv("JAVA_HOME") ?: System.getProperty("java.home")
+	commandLine "bash", "${repoRootDir}/protocol/ffi/build_native.sh", nativeStageRoot.absolutePath
+	if (hostNativeFile != null) outputs.file(hostNativeFile)
+	if (c3Available) inputs.files(fileTree("${repoRootDir}/protocol/src"), fileTree("${repoRootDir}/protocol/ffi"))
+}
+
 processResources {
 	def version = project.version
 	inputs.property "version", version
 
 	filesMatching("fabric.mod.json") {
 		expand "version": version
+	}
+	if (c3Available && hostNativeFile != null) dependsOn "buildNativeHost"
+	from(nativeStageRoot) {
+		nativePlatforms.each { platform, library -> include "${platform}/${library}" }
+		into "native"
+	}
+	doFirst { nativeStageRoot.mkdirs() }
+}
+
+if (c3Available && hostNativeFile != null) {
+	tasks.matching { it.name in ["test", "botCheck", "speculativeCheck", "runClient", "runServer", "runClientAlice", "runClientBob"] }.configureEach {
+		dependsOn "buildNativeHost"
 	}
 }
 

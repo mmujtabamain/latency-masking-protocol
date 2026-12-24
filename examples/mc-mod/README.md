@@ -2,8 +2,11 @@
 
 The Minecraft version of `examples/netplay`: players close to each other see each other's
 movement early, sent straight from client to client over LMP, while the server stays the only
-authority. It is a server and client mod in one jar, with a pure-Java LMP implementation
-(no C3) that follows [docs/spec/lmp.md](../../docs/spec/lmp.md).
+authority. It is a server and client mod in one jar. Its protocol core is C3 (the core `lmp`
+module, without full discovery), compiled to a native library per platform and called through
+a thin JNI bridge; Java supplies only Minecraft's direct-preview policy (entity tracking as
+interest, introductions and grant rules) and rendering hooks. The protocol follows
+[docs/spec/lmp.md](../../docs/spec/lmp.md).
 
 ## How it works
 
@@ -29,7 +32,8 @@ authority. It is a server and client mod in one jar, with a pure-Java LMP implem
   players. Their client shows it through vanilla's normal packet handler. The server answers
   accepted or rejected when it handles the real packet, and nothing is shown twice whichever
   arrives first. Punching is the first kind. A new one needs a rule in `ClientOperations` and a
-  scope around vanilla's handler on the server (`ServerPunchMixin`); the rest is `lmp/Operations`.
+  scope around vanilla's handler on the server (`ServerPunchMixin`); the rest is the C3 core's
+  stream-2 operations receiver, surfaced as events through `lmp/CoreClient`.
 - **Settling**. Each preview has a sequence (`lmp-netplay:seq`). After the vanilla entity
   update the server sends COVERAGE to settle that sequence and earlier ones. The receiving client moves the other
   player to the newest unsettled direct action. Vanilla updates still advance the position
@@ -40,7 +44,8 @@ authority. It is a server and client mod in one jar, with a pure-Java LMP implem
 
 | Package | What it holds |
 | --- | --- |
-| `lmp` | The protocol: codec, record types, `LmpServer`, `LmpClient` (no Minecraft imports) |
+| `lmp` | Java side of the core: `CoreClient`/`CoreServer` adapters, direct-preview policy, constants, config, coverage gate |
+| `natives` | `NativeLmp`: platform library loader, bundled-library extraction and JNI declarations |
 | `net` | The payloads and `PeerNet` (direct links on Minecraft's Netty) |
 | `action` | Player state and optional block changes |
 | `server` | Server side: sessions, tracking as interest, coverage, logging |
@@ -117,7 +122,24 @@ server console.
 | `processingDelayMs` | Everything each player sends is held this long before the server reads it (0 to 2000) |
 | `relayEnabled` | The server forwards each action as it arrives to players with LMP on |
 
-Everything else (route caps, timers, the peer port) is a fixed default in `LmpConfig`.
+Everything else (route caps, timers, the peer port) is a fixed default in `LmpConfig`, passed
+to the native core when a client or server handle is created.
+
+## Native core and JDK 25
+
+The protocol lives in `protocol/src` (C3 core `lmp`; full-profile discovery is the separate
+`lmp_full` module used by `examples/netplay`, not by this mod). The JNI library is built for
+`macos-aarch64` (`liblmpjni.dylib`), `linux-x86_64` (`liblmpjni.so`) and `windows-x86_64`
+(`lmpjni.dll`) by `.github/workflows/mc-mod.yml` and packed into the jar under
+`native/<platform>/<library>`. Locally, `./gradlew` builds the host library into
+`build/native/<platform>/<library>` when the C3 compiler (`common/c3/c3c` or `C3C`) and a JDK 25
+with JNI headers (`JAVA_HOME`) are available; staged libraries are copied into the jar by
+`processResources` (`-PlmpNativeDir=...` overrides the staging root). No native binary is
+committed.
+
+On JDK 25, `System.load` prints a warning that a restricted native method was called. The mod
+still works; pass `--enable-native-access=ALL-UNNAMED` to a client/server run (or through
+`JAVA_TOOL_OPTIONS`) to silence it. Future JDKs may require native access to be enabled.
 
 The delays are a Netty stage at the head of each connection, so they hold every packet,
 in order, not only movement. The server logs one LMP summary line every 10 s, and each client
@@ -126,7 +148,7 @@ logs its route, link and lead counts every 10 s.
 ## Tests
 
 ```sh
-./tools-test-lmp.sh            # JUnit: golden vectors, flow and mode tests, settings, delay stage
+./tools-test-lmp.sh            # JUnit: native FFI flow/contracts, coverage gate, settings, delay stage
 ./tools-bot-check.sh           # headless two-client check against a real server (starts one)
 ./tools-speculative-check.sh   # whole actions between two bots, one with the hidden server
 ./tools-client-check.sh        # the hidden server inside the real client, no window needed
