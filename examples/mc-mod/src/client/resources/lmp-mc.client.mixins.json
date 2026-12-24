@@ -4,6 +4,10 @@
   "compatibilityLevel": "JAVA_25",
   "client": [
     "ClientLevelPredictionMixin",
+    "ClientLevelPreviewMixin",
+    "ClientPacketListenerPreviewMixin",
+    "EntityAccessor",
+    "LivingEntityAccessor",
     "PacketProcessorPreviewMixin"
   ],
   "injectors": {
