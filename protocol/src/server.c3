@@ -111,6 +111,38 @@ struct ServerMetrics
 	long transfers;
 }
 
+const int MAX_INTRODUCTIONS = 256;
+
+// A server-issued paired introduction: a temporary probe slot is reserved at both endpoints
+// until they finish probing, the client reports PROBE_DONE, or it expires.
+struct Introduction
+{
+	bool used;
+	ulong pair;
+	int a;
+	int b;
+	long expires;
+}
+
+alias ServerProfileMessageFn = fn void(void* context, ServerCore* core, int slot, Msg* m, long now);
+alias ServerProfileServiceFn = fn void(void* context, ServerCore* core, long now);
+alias ServerProfileCapsFn = fn void(void* context, ServerCore* core, int slot, ulong packed);
+alias ServerProfileSlotFn = fn void(void* context, ServerCore* core, int slot);
+alias ServerProfileSimpleFn = fn void(void* context, ServerCore* core);
+
+// Profile hook boundary. The full discovery profile installs these; a core-only driver leaves
+// them empty and uses the core's explicit membership, introduction and grant primitives.
+struct ServerProfile
+{
+	void* context;
+	ServerProfileMessageFn on_message;
+	ServerProfileServiceFn on_service;
+	ServerProfileCapsFn on_caps;
+	ServerProfileSlotFn on_session_forget;
+	ServerProfileSimpleFn on_introduction_declined;
+	ServerProfileSimpleFn on_introduction_expired;
+}
+
 struct ServerCore
 {
 	Config config;
@@ -129,7 +161,10 @@ struct ServerCore
 	long server_wait;      // measured mean wait for simulation and dispatch, advertised
 	char[MAX_PAYLOAD] scratch;
 	char* baseline_buffer;
-	ServerDiscovery disc;
+	Introduction[MAX_INTRODUCTIONS] introductions;
+	int[MAX_SESSIONS] probes;
+	ulong next_pair;
+	ServerProfile profile;
 }
 
 fn void ServerCore.init(&self, Config config, ulong run, ServerApp app)
@@ -139,7 +174,6 @@ fn void ServerCore.init(&self, Config config, ulong run, ServerApp app)
 	self.outbox.init(8192);
 	self.grants = mem::new_array(GrantRec, MAX_GRANTS).ptr;
 	self.baseline_buffer = mem::malloc(BASELINE_LIMIT);
-	self.disc.rng = { run * 0x9E3779B97F4A7C15 + 1 };
 }
 
 fn void ServerCore.free(&self)
@@ -232,7 +266,7 @@ fn void ServerCore.on_disconnect(&self, int conn, long now)
 	if (slot < 0) return;
 	self.announce(slot, false);
 	self.revoke_session(slot, 1);
-	self.forget_session_discovery(slot);
+	self.forget_session_introductions(slot);
 	self.index.remove_session(slot);
 	for (int i = 0; i < self.stream_count; i++)
 	{
@@ -294,7 +328,7 @@ fn void ServerCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 		case MsgType.HELLO:
 			self.sessions[slot].mode = (char)m.f[0];
 			self.sessions[slot].peer_port = (ushort)m.f[1];
-			self.set_caps(slot, m.f[2]);
+			if (self.profile.on_caps) self.profile.on_caps(self.profile.context, self, slot, m.f[2]);
 			self.sessions[slot].hello = true;
 			self.welcome(slot);
 		case MsgType.SUBSCRIBE:
@@ -312,8 +346,25 @@ fn void ServerCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 			self.release_grant(slot, m.f[0], now);
 		case MsgType.RTT_REPORT:
 			self.sessions[slot].rtt = (long)m.f[0];
+		case MsgType.PROBE_DONE:
+			self.probe_done(slot, m.f[0]);
+		case MsgType.PEER_TIMING:
+			// A publisher asks again for a candidate's RTT; shared only within a common group.
+			int other = self.session_slot(m.f[0]);
+			if (other >= 0 && self.index.shared_group(slot, other))
+			{
+				Msg timing = msg(MsgType.PEER_TIMING, m.f[0], (ulong)(self.sessions[other].rtt > 0 ? self.sessions[other].rtt : 0));
+				self.send(slot, &timing);
+			}
 		default:
-			self.on_discovery_message(slot, &m, now);
+			if (self.profile.on_message)
+			{
+				self.profile.on_message(self.profile.context, self, slot, &m, now);
+			}
+			else
+			{
+				self.metrics.invalid++;
+			}
 	}
 }
 
@@ -405,10 +456,8 @@ fn void ServerCore.revoke(&self, GrantRec* g, int reason)
 	Msg m = msg(MsgType.REVOKE, g.id, (ulong)reason);
 	if (self.sessions[g.publisher].used) self.send(g.publisher, &m);
 	if (self.sessions[g.subscriber].used) self.send(g.subscriber, &m);
-	GrantRec removed = *g;
 	*g = {};
 	self.metrics.revocations++;
-	self.on_grant_removed(&removed);
 }
 
 fn PublisherState* ServerCore.publisher(&self, StreamRec* s, int slot, bool create)
@@ -677,6 +726,81 @@ fn void ServerCore.relay(&self, int slot, ulong stream, ulong newest, int elemen
 	}
 }
 
+// Paired client introductions are shared mechanics: policy decides which pair to introduce, the
+// core reserves probe slots, sends both endpoints' views and expires the record on completion or
+// timeout. Simultaneous proposals are serialised by unordered pair; the lower session ID initiates
+// the physical connection, which never decides publication direction.
+fn Introduction* ServerCore.introduction(&self, ulong pair)
+{
+	foreach (&i : self.introductions) if (i.used && i.pair == pair) return i;
+	return null;
+}
+
+fn void ServerCore.introduce(&self, int slot, int partner, ulong group, long now)
+{
+	if (partner < 0 || partner == slot) return;
+	SessionRec* a = &self.sessions[slot];
+	SessionRec* b = &self.sessions[partner];
+	bool relevant = self.index.generation(slot, group, ROLE_PUBLISH) && self.index.generation(partner, group, ROLE_SUBSCRIBE);
+	foreach (&i : self.introductions)
+	{
+		if (!i.used || !((i.a == slot && i.b == partner) || (i.a == partner && i.b == slot))) continue;
+		// The unordered pair already has an introduction: repeat it to the requester.
+		long left = i.expires - now;
+		Msg again = msg(MsgType.INTRODUCTION, i.pair, b.id, b.ipv4, b.peer_port, (ulong)(left > 0 ? left / MS : 1), a.id < b.id ? 1 : 0);
+		self.send(slot, &again);
+		return;
+	}
+	Introduction* free_slot = null;
+	foreach (&i : self.introductions)
+	{
+		if (!i.used)
+		{
+			free_slot = i;
+			break;
+		}
+	}
+	if (!relevant || !(a.mode & MODE_PEERS) || !(b.mode & MODE_PEERS) || !a.peer_port || !b.peer_port || !free_slot ||
+		self.probes[slot] >= self.config.probe_budget || self.probes[partner] >= self.config.probe_budget)
+	{
+		// A full or unsuitable recipient declines without disturbing existing traffic.
+		if (self.profile.on_introduction_declined) self.profile.on_introduction_declined(self.profile.context, self);
+		Msg declined = msg(MsgType.INTRODUCTION, 0, b.id, 0, 0, 0, 0);
+		self.send(slot, &declined);
+		return;
+	}
+	*free_slot = { .used = true, .pair = (self.run << 32) | ++self.next_pair, .a = slot, .b = partner,
+		.expires = now + self.config.probe_timeout };
+	self.probes[slot]++;
+	self.probes[partner]++;
+	ulong expiry = (ulong)(self.config.probe_timeout / MS);
+	Msg to_a = msg(MsgType.INTRODUCTION, free_slot.pair, b.id, b.ipv4, b.peer_port, expiry, a.id < b.id ? 1 : 0);
+	Msg to_b = msg(MsgType.INTRODUCTION, free_slot.pair, a.id, a.ipv4, a.peer_port, expiry, b.id < a.id ? 1 : 0);
+	self.send(slot, &to_a);
+	self.send(partner, &to_b);
+}
+
+fn void ServerCore.release_introduction(&self, Introduction* i)
+{
+	if (!i.used) return;
+	if (self.probes[i.a] > 0) self.probes[i.a]--;
+	if (self.probes[i.b] > 0) self.probes[i.b]--;
+	*i = {};
+}
+
+fn void ServerCore.probe_done(&self, int slot, ulong pair)
+{
+	Introduction* i = self.introduction(pair);
+	if (i && (i.a == slot || i.b == slot)) self.release_introduction(i);
+}
+
+fn void ServerCore.forget_session_introductions(&self, int slot)
+{
+	foreach (&i : self.introductions) if (i.used && (i.a == slot || i.b == slot)) self.release_introduction(i);
+	self.probes[slot] = 0;
+	if (self.profile.on_session_forget) self.profile.on_session_forget(self.profile.context, self, slot);
+}
+
 fn void ServerCore.advertise_timing(&self, ulong stream)
 {
 	Msg m = msg(MsgType.SERVER_TIMING, stream, (ulong)self.server_wait, (ulong)self.processing_delay);
@@ -690,5 +814,11 @@ fn void ServerCore.service(&self, long now)
 		GrantRec* g = &self.grants[i];
 		if (g.used && g.lease_until <= now) self.revoke(g, 5);
 	}
-	self.service_discovery(now);
+	foreach (&i : self.introductions)
+	{
+		if (!i.used || i.expires > now) continue;
+		if (self.profile.on_introduction_expired) self.profile.on_introduction_expired(self.profile.context, self);
+		self.release_introduction(i);
+	}
+	if (self.profile.on_service) self.profile.on_service(self.profile.context, self, now);
 }

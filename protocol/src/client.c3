@@ -140,34 +140,27 @@ struct ClientCore
 	long server_rtt;          // own RTT to the server, microseconds; -1 unknown
 	long upstream_queue;      // measured sampling-to-send time, including any sending delay
 	long next_rtt_report;
-	long next_route_report;
-	RouteTally[MAX_PUBLISHERS] tallies;
 	Revoked[REVOKED_MEMORY] revoked;
 	int revoked_next;
 	Binding[MAX_BINDINGS] bindings;
-	Discovery discovery;
-}
-
-// Receiver-side usefulness per publisher for decided streams (COVERED streams keep their own).
-struct RouteTally
-{
-	ulong publisher;
-	ulong grant;              // the incoming grant the reported totals belong to
-	long eligible;
-	long useful;
-	long lead_sum;
-	// Totals already reported, per publisher.
-	long reported_eligible;
-	long reported_useful;
-	long reported_lead;
+	Link[MAX_LINKS] links;
+	IntroRec[16] intros;
+	Dial[8] dials;
+	int dial_count;
+	Dial current_dial;
+	int[16] hangups;
+	int hangup_count;
+	ulong next_nonce;
+	ClientProfile profile;
+	bool links_enabled;
 }
 
 fn void ClientCore.init(&self, Config config, char mode, ushort peer_port, ClientApp app)
 {
-	*self = { .config = config, .mode = mode, .peer_port = peer_port, .app = app, .server_rtt = -1 };
+	*self = { .config = config, .mode = mode, .peer_port = peer_port, .app = app, .server_rtt = -1,
+		.links_enabled = (mode & MODE_PEERS) != 0 };
 	self.outbox.init(2048);
 	self.budget.limit = PREVIEW_BYTES_PER_CLIENT;
-	self.discovery.init(config);
 }
 
 fn void ClientCore.free(&self)
@@ -188,7 +181,6 @@ fn void ClientCore.free(&self)
 		if (s.assembly.buffer) mem::free(s.assembly.buffer);
 	}
 	self.outbox.free();
-	self.discovery.free();
 }
 
 // Called once the upstream transport connection is established.
@@ -211,24 +203,12 @@ fn void ClientCore.emit(&self, Event* e)
 fn void client_sink(void* context, Event* e)
 {
 	ClientCore* self = (ClientCore*)context;
-	if ((e.type == EventType.DELIVER || e.type == EventType.REJECT) && e.id.session != self.session)
-	{
-		RouteTally* t = self.tally(e.id.session);
-		if (t)
-		{
-			t.eligible++;
-			if (e.matched && e.lead > 0)
-			{
-				t.useful++;
-				t.lead_sum += e.lead;
-			}
-		}
-	}
 	if (e.type == EventType.GAP)
 	{
 		ClientStream* s = self.stream(e.stream);
 		if (s) self.request_baseline(s, 1);
 	}
+	if (self.profile.on_event) self.profile.on_event(self.profile.context, self, e);
 	self.emit(e);
 }
 
@@ -242,18 +222,6 @@ fn bool ClientCore.recently_revoked(&self, ulong grant, long now)
 {
 	foreach (r : self.revoked) if (r.grant == grant && now - r.at <= REVOKED_WINDOW) return true;
 	return false;
-}
-
-fn RouteTally* ClientCore.tally(&self, ulong publisher)
-{
-	RouteTally* free_slot = null;
-	foreach (&t : self.tallies)
-	{
-		if (t.publisher == publisher) return t;
-		if (!t.publisher && !free_slot) free_slot = t;
-	}
-	if (free_slot) *free_slot = { .publisher = publisher };
-	return free_slot;
 }
 
 // The adapter reports its measured RTT to the server; the server learns it at most once per
@@ -277,56 +245,6 @@ fn long ClientCore.server_wait_for(&self, ulong group)
 		if (s.used && s.permits(group) && s.server_wait > wait) wait = s.server_wait;
 	}
 	return wait;
-}
-
-// Every reevaluation period each receiver reports, per incoming route, the operations settled
-// since its last report, how many were previewed early and their mean lead. Feedback is used
-// for route selection only, never for authority.
-fn void ClientCore.report_routes(&self, long now)
-{
-	if (now < self.next_route_report) return;
-	self.next_route_report = now + self.config.reevaluate_interval;
-	foreach (&g : self.grants)
-	{
-		if (!g.used || g.subscriber != self.session) continue;
-		int conn = self.peer_conn(g.publisher);
-		if (conn < 0) continue;
-		long eligible;
-		long useful;
-		long lead;
-		foreach (&s : self.streams)
-		{
-			if (!s.used || !s.covered || !s.permits(g.group)) continue;
-			CoveredPublisher* p = s.covered.publisher(g.publisher, false);
-			if (!p) continue;
-			eligible += p.eligible;
-			useful += p.useful;
-			lead += p.lead_sum;
-		}
-		RouteTally* t = self.tally(g.publisher);
-		if (!t) continue;
-		eligible += t.eligible;
-		useful += t.useful;
-		lead += t.lead_sum;
-		if (t.grant != g.id)
-		{
-			// A new route: measure from its activation, not from the session's start.
-			t.grant = g.id;
-			t.reported_eligible = eligible;
-			t.reported_useful = useful;
-			t.reported_lead = lead;
-			continue;
-		}
-		long d_eligible = eligible - t.reported_eligible;
-		long d_useful = useful - t.reported_useful;
-		long d_lead = lead - t.reported_lead;
-		t.reported_eligible = eligible;
-		t.reported_useful = useful;
-		t.reported_lead = lead;
-		if (d_eligible <= 0) continue;
-		Msg report = msg(MsgType.REPORT, g.id, (ulong)d_eligible, d_useful > 0 ? (ulong)(d_lead / d_useful) : 0, (ulong)d_useful);
-		(void)self.send(conn, &report);
-	}
 }
 
 fn ClientStream* ClientCore.stream(&self, ulong id)
@@ -523,8 +441,22 @@ fn void ClientCore.peer_lost(&self, int conn, bool graceful = false)
 		if (!p.used || p.conn != conn) continue;
 		ulong session = p.session;
 		*p = {};
+		bool had_link;
+		foreach (&l : self.links)
+		{
+			if (!l.used || l.session != session) continue;
+			had_link = true;
+			*l = {};
+		}
 		self.discard_publisher(session);
-		self.discovery.on_peer_lost(self, session, graceful);
+		if (self.profile.on_peer_lost) self.profile.on_peer_lost(self.profile.context, self, session, graceful, had_link);
+		// Grants over the lost link are released so both budgets free up.
+		foreach (&g : self.grants)
+		{
+			if (!g.used || (g.publisher != session && g.subscriber != session)) continue;
+			Msg release = msg(MsgType.RELEASE, g.id, 7);
+			(void)self.send(UPSTREAM, &release);
+		}
 	}
 }
 
@@ -555,9 +487,9 @@ fn void ClientCore.forget_grant(&self, ClientGrant* g, long now = 0)
 	{
 		self.discard_publisher(publisher);
 	}
-	else
+	else if (self.profile.on_grant_gone)
 	{
-		self.discovery.on_grant_gone(self, subscriber, now);
+		self.profile.on_grant_gone(self.profile.context, self, subscriber, now);
 	}
 }
 
@@ -657,8 +589,22 @@ fn void ClientCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 			self.on_relay(&m, now);
 		case MsgType.PLAYER:
 			self.bind_player(m.f[0], (int)m.f[1], m.f[2] != 0);
+		case MsgType.PEER_TIMING:
+			if (self.profile.on_peer_timing)
+			{
+				self.profile.on_peer_timing(self.profile.context, self, m.f[0], m.f[1], now);
+			}
+		case MsgType.INTRODUCTION:
+			self.on_introduction(&m, now);
 		default:
-			self.discovery.on_upstream(self, &m, now);
+			if (self.profile.on_message)
+			{
+				self.profile.on_message(self.profile.context, self, &m, now);
+			}
+			else
+			{
+				self.metrics.upstream_invalid++;
+			}
 	}
 }
 
@@ -676,7 +622,8 @@ fn void ClientCore.bind_player(&self, ulong session, int player, bool present)
 			{
 				*b = {};
 				self.discard_publisher(session);
-				self.discovery.forget(self, session);
+				if (self.profile.on_session_forgotten) self.profile.on_session_forgotten(self.profile.context, self, session);
+				foreach (&l : self.links) if (l.used && l.session == session) self.hangup(l);
 			}
 			return;
 		}
@@ -736,12 +683,15 @@ fn void ClientCore.on_subscription(&self, Msg* m)
 			foreach (&st : self.streams) if (st.used && st.policy == Policy.COVERED && st.permits(group) && st.permits(s.group)) covered = st;
 			if (covered)
 			{
-				self.discovery.on_publication_moved(s.group, group);
+				if (self.profile.on_publication_moved)
+				{
+					self.profile.on_publication_moved(self.profile.context, self, s.group, group);
+				}
 				*s = {};
 			}
 		}
 	}
-	self.discovery.on_membership(self);
+	if (self.profile.on_membership) self.profile.on_membership(self.profile.context, self);
 }
 
 fn void ClientCore.on_stream(&self, Msg* m, long now)
@@ -892,7 +842,7 @@ fn void ClientCore.on_grant(&self, Msg* m, long now)
 	}
 	*g = { .used = true, .id = m.f[0], .publisher = publisher, .subscriber = subscriber, .group = m.f[3],
 		.publisher_generation = m.f[4], .subscriber_generation = m.f[5], .lease_until = now + (long)m.f[6] * MS };
-	self.discovery.on_grant(self, g, now);
+	if (self.profile.on_grant) self.profile.on_grant(self.profile.context, self, g, now);
 }
 
 // A preview is accepted only on the route its grant was issued for, from the grant's publisher,
@@ -940,7 +890,8 @@ fn void ClientCore.on_peer_message(&self, int conn, Msg* m, long now)
 				}
 				return;
 			}
-			self.discovery.on_preview_arrival(self, conn, id, now);
+			Link* l = self.link_by_conn(conn);
+			if (l) l.last_used = now;
 			if (s.covered)
 			{
 				if (!(m.flags & 0x80)) return;
@@ -953,7 +904,7 @@ fn void ClientCore.on_peer_message(&self, int conn, Msg* m, long now)
 		case MsgType.PEER_HELLO:
 		case MsgType.PROBE:
 		case MsgType.PROBE_REPLY:
-			self.discovery.on_peer(self, conn, m, now);
+			self.on_peer_record(conn, m, now);
 		case MsgType.REPORT:
 			// Only the subscriber of one of our outgoing routes, over its own link, reports on it.
 			ClientGrant* g = self.grant(m.f[0]);
@@ -962,7 +913,10 @@ fn void ClientCore.on_peer_message(&self, int conn, Msg* m, long now)
 				self.metrics.peer_invalid++;
 				return;
 			}
-			self.discovery.on_report(self, g, (long)m.f[1], (long)m.f[2], (long)m.f[3], now);
+			if (self.profile.on_report)
+			{
+				self.profile.on_report(self.profile.context, self, g, (long)m.f[1], (long)m.f[2], (long)m.f[3], now);
+			}
 		default:
 			// Authority, membership or grants from a peer are never accepted.
 			self.metrics.peer_invalid++;
@@ -986,7 +940,7 @@ fn void ClientCore.service(&self, long now)
 		if (s.covered) s.covered.service(now);
 		if (s.assembly.active && now - s.assembly.started > BASELINE_TIMEOUT) self.abort_assembly(s);
 	}
-	if (self.welcomed) self.report_routes(now);
+	if (self.profile.on_pre_service) self.profile.on_pre_service(self.profile.context, self, now);
 	// Leases are renewed in one batch per connection.
 	if (now >= self.next_renew)
 	{
@@ -1004,5 +958,12 @@ fn void ClientCore.service(&self, long now)
 		}
 		if (renew.list_len) self.send(UPSTREAM, &renew);
 	}
-	self.discovery.service(self, now);
+	if (self.profile.on_service)
+	{
+		self.profile.on_service(self.profile.context, self, now);
+	}
+	else
+	{
+		self.service_links(now);
+	}
 }

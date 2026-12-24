@@ -1,12 +1,11 @@
-module lmp;
+module lmp_full;
 
+import lmp;
 import std::core::mem;
 
-// Client-side discovery: the bounded candidate table, cooldowns, introductions, physical peer
-// links with their hello handshake, RTT probes, admission requests and route bookkeeping.
-// Candidate states: discovered -> probing -> standby -> offered -> active; failures cool down.
-// Physical connection state is kept apart from each directed grant: one link can carry routes in
-// both directions and in several groups, and the incoming and outgoing budgets apply to routes.
+// Full-profile client policy: the bounded candidate table, cooldowns, candidate discovery
+// timers, admission requests, adaptive selection and route REPORTs. Physical peer links, their
+// PEER_HELLO handshake, RTT probes and dial/hangup queues are shared mechanics owned by lmp.
 
 enum CandidateState : char
 {
@@ -25,19 +24,7 @@ enum Selection : char
 }
 
 const int MAX_CANDIDATES = 32;
-const int MAX_LINKS = 40;
 const int MAX_COOLDOWNS = 32;
-const int PROBES = 3;
-const long HELLO_TIMEOUT = 3 * SEC;
-
-// A physical connection the adapter should open (to ipv4:port, host byte order).
-struct Dial
-{
-	ulong pair;
-	ulong partner;
-	uint ipv4;
-	ushort port;
-}
 
 struct Candidate
 {
@@ -76,38 +63,18 @@ struct Cooldown
 	bool declined;
 }
 
-struct Link
+// Receiver-side usefulness per publisher for decided streams (COVERED streams keep their own).
+struct RouteTally
 {
-	bool used;
-	ulong session;       // partner, once known
-	int conn;
-	ulong pair;
-	bool outbound;
-	bool hello_sent;
-	bool ready;
-	long since;
-	bool probing;
-	int probes_sent;
-	long next_probe;
-	long probe_deadline;
-	ulong[PROBES] nonces;
-	long[PROBES] sent_at;
-	long[PROBES] samples;
-	int replies;
-	long rtt;
-	long last_used;
-}
-
-struct IntroRec
-{
-	bool used;
-	ulong pair;
-	ulong partner;
-	uint ipv4;
-	ushort port;
-	long expires;
-	bool initiator;
-	bool dialed;
+	ulong publisher;
+	ulong grant;              // the incoming grant the reported totals belong to
+	long eligible;
+	long useful;
+	long lead_sum;
+	// Totals already reported, per publisher.
+	long reported_eligible;
+	long reported_useful;
+	long reported_lead;
 }
 
 struct DiscoveryMetrics
@@ -136,41 +103,47 @@ struct Discovery
 	Rng rng;
 	Candidate[MAX_CANDIDATES] candidates;
 	Cooldown[MAX_COOLDOWNS] cooldowns;
-	Link[MAX_LINKS] links;
-	IntroRec[16] intros;
-	Dial[8] dials;
-	int dial_count;
-	Dial current_dial;
-	int[16] hangups;
-	int hangup_count;
 	long next_discover;
 	long next_explore;
 	long next_evaluate;
 	long next_report;
+	long next_route_report;
 	ulong next_request;
-	ulong next_nonce;
 	bool bootstrapped;
 	bool refresh_wanted;
 	long last_request;
 	int incoming_pending;
+	RouteTally[lmp::MAX_PUBLISHERS] tallies;
 	DiscoveryMetrics metrics;
 }
 
-fn void Discovery.init(&self, Config config)
+fn void Discovery.attach(&self, ClientCore* core, Selection selection, ulong seed)
 {
-	*self = { .config = config, .selection = Selection.RANDOM };
-}
-
-fn void Discovery.free(&self)
-{
-}
-
-// Peer discovery runs only for clients that advertised MODE_PEERS.
-fn void Discovery.enable(&self, Selection selection, ulong seed)
-{
-	self.enabled = true;
-	self.selection = selection;
-	self.rng = { seed };
+	*self = { .config = core.config, .selection = selection, .enabled = true, .rng = { seed } };
+	core.profile = {
+		.context = self,
+		.on_message = &client_on_message,
+		.on_pre_service = &client_on_pre_service,
+		.on_service = &client_on_service,
+		.on_event = &client_on_event,
+		.on_grant = &client_on_grant,
+		.on_grant_gone = &client_on_grant_gone,
+		.on_session_forgotten = &client_on_session_forgotten,
+		.on_peer_lost = &client_on_peer_lost,
+		.on_report = &client_on_report,
+		.on_peer_ready = &client_on_peer_ready,
+		.on_probe_result = &client_on_probe_result,
+		.on_hello_timeout = &client_on_hello_timeout,
+		.on_hello_rejected = &client_on_hello_rejected,
+		.on_peer_refused = &client_on_peer_refused,
+		.on_link_rtt = &client_on_link_rtt,
+		.on_introduction = &client_on_introduction,
+		.on_introduction_declined = &client_on_introduction_declined,
+		.on_peer_timing = &client_on_peer_timing,
+		.on_membership = &client_on_membership,
+		.on_publication_moved = &client_on_publication_moved,
+		.on_dial_failed = &client_on_dial_failed,
+	};
 }
 
 fn int Discovery.candidate_count(&self)
@@ -208,31 +181,6 @@ fn long Discovery.mean_lead_ms(&self)
 fn Candidate* Discovery.candidate(&self, ulong session)
 {
 	foreach (&c : self.candidates) if (c.used && c.session == session) return c;
-	return null;
-}
-
-fn Link* Discovery.link_by_conn(&self, int conn)
-{
-	foreach (&l : self.links) if (l.used && l.conn == conn) return l;
-	return null;
-}
-
-fn Link* Discovery.link_to(&self, ulong session)
-{
-	foreach (&l : self.links) if (l.used && l.ready && l.session == session) return l;
-	return null;
-}
-
-fn int Discovery.link_count(&self)
-{
-	int n;
-	foreach (&l : self.links) if (l.used) n++;
-	return n;
-}
-
-fn IntroRec* Discovery.intro(&self, ulong pair)
-{
-	foreach (&i : self.intros) if (i.used && i.pair == pair) return i;
 	return null;
 }
 
@@ -305,38 +253,33 @@ fn void Discovery.on_publication_moved(&self, ulong from, ulong to)
 
 fn bool Discovery.publishing(&self, ClientCore* core)
 {
-	foreach (&s : core.subscriptions) if (s.active && s.role == ROLE_PUBLISH) return true;
+	foreach (&s : core.subscriptions) if (s.active && s.role == lmp::ROLE_PUBLISH) return true;
 	return false;
 }
 
 fn void Discovery.request_candidates(&self, ClientCore* core, int count, long now)
 {
 	if (count <= 0) return;
-	Msg m = msg(MsgType.DISCOVER, ++self.next_request, (ulong)(count > 255 ? 255 : count));
+	Msg m = lmp::msg(MsgType.DISCOVER, ++self.next_request, (ulong)(count > 255 ? 255 : count));
 	foreach (&c : self.candidates)
 	{
-		if (c.used && m.list_len < MAX_LIST) m.list[m.list_len++] = c.session;
+		if (c.used && m.list_len < lmp::MAX_LIST) m.list[m.list_len++] = c.session;
 	}
 	foreach (&c : self.cooldowns)
 	{
-		if (c.session && c.until > now && m.list_len < MAX_LIST) m.list[m.list_len++] = c.session;
+		if (c.session && c.until > now && m.list_len < lmp::MAX_LIST) m.list[m.list_len++] = c.session;
 	}
-	core.send(UPSTREAM, &m);
+	core.send(lmp::UPSTREAM, &m);
 	self.metrics.discover_requests++;
 	self.last_request = now;
 }
 
-fn void Discovery.on_upstream(&self, ClientCore* core, Msg* m, long now)
+fn void Discovery.on_message(&self, ClientCore* core, Msg* m, long now)
 {
 	switch (m.type)
 	{
 		case MsgType.CANDIDATES:
 			for (int i = 0; i + 1 < m.list_len; i += 2) self.add_candidate(core, m.list[i], m.list[i + 1], now);
-		case MsgType.PEER_TIMING:
-			Candidate* c = self.candidate(m.f[0]);
-			if (c) c.server_rtt = m.f[1] ? (long)m.f[1] : -1;
-		case MsgType.INTRODUCTION:
-			self.on_introduction(core, m, now);
 		case MsgType.ADMIT_OFFER:
 			self.on_offer(core, m, now);
 		case MsgType.ADMIT_REPLY:
@@ -392,238 +335,38 @@ fn void Discovery.add_candidate(&self, ClientCore* core, ulong session, ulong gr
 		.rtt = -1, .server_rtt = -1 };
 }
 
-fn void Discovery.on_introduction(&self, ClientCore* core, Msg* m, long now)
+fn void Discovery.on_introduction_declined(&self, ClientCore* core, ulong partner, long now)
 {
-	ulong partner = m.f[1];
-	if (!m.f[0] || !m.f[4])
+	// Declined: the partner had no probe slot or is not reachable as a peer.
+	self.metrics.declined_introductions++;
+	Candidate* c = self.candidate(partner);
+	if (c && c.state == CandidateState.PROBING)
 	{
-		// Declined: the partner had no probe slot or is not reachable as a peer.
-		self.metrics.declined_introductions++;
-		Candidate* c = self.candidate(partner);
-		if (c && c.state == CandidateState.PROBING)
-		{
-			self.cool(partner, now, true);
-			self.drop_candidate(c);
-		}
-		return;
+		self.cool(partner, now, true);
+		self.drop_candidate(c);
 	}
+}
+
+fn void Discovery.on_introduction(&self, ClientCore* core, ulong pair, ulong partner, bool known, long now)
+{
 	self.metrics.introductions++;
-	IntroRec* known = self.intro(m.f[0]);
-	if (known)
+	if (!known) return;
+	Link* linked = core.link_to(partner);
+	if (linked && !linked.probing)
 	{
-		Link* linked = self.link_to(partner);
-		if (linked && !linked.probing)
-		{
-			Candidate* c = self.candidate(partner);
-			if (c && c.state == CandidateState.PROBING) self.start_probe(linked, now);
-		}
-		return;
-	}
-	IntroRec* slot = null;
-	foreach (&i : self.intros)
-	{
-		if (!i.used || i.expires <= now)
-		{
-			slot = i;
-			break;
-		}
-	}
-	if (!slot) return;
-	*slot = { .used = true, .pair = m.f[0], .partner = partner, .ipv4 = (uint)m.f[2], .port = (ushort)m.f[3],
-		.expires = now + (long)m.f[4] * MS, .initiator = m.f[5] != 0 };
-	// A peer can be the target of someone else's probe: track it as a candidate only when we publish to it.
-	Link* existing = self.link_to(partner);
-	if (existing)
-	{
-		// The physical link already exists (reverse route or another group): probe on it.
-		existing.pair = slot.pair;
-		self.start_probe(existing, now);
-		return;
-	}
-	if (slot.initiator && self.dial_count < self.dials.len && self.link_count() < self.config.physical_cap + self.config.probe_budget)
-	{
-		self.dials[self.dial_count++] = { .pair = slot.pair, .partner = partner, .ipv4 = slot.ipv4, .port = slot.port };
-		slot.dialed = true;
+		Candidate* c = self.candidate(partner);
+		if (c && c.state == CandidateState.PROBING) core.start_probe(linked, now);
 	}
 }
 
-fn Dial* Discovery.next_dial(&self)
+fn void Discovery.on_peer_ready(&self, ClientCore* core, Link* l, long now)
 {
-	if (!self.dial_count) return null;
-	self.current_dial = self.dials[0];
-	for (int i = 1; i < self.dial_count; i++) self.dials[i - 1] = self.dials[i];
-	self.dial_count--;
-	return &self.current_dial;
+	Candidate* c = self.candidate(l.session);
+	if (c && c.state == CandidateState.PROBING) core.start_probe(l, now);
 }
 
-fn void Discovery.dialed(&self, ClientCore* core, Dial* dial, int conn, long now)
+fn void Discovery.on_probe_result(&self, ClientCore* core, Link* l, bool ok, long now)
 {
-	if (conn < 0)
-	{
-		Candidate* c = self.candidate(dial.partner);
-		if (c) c.state = CandidateState.DISCOVERED;
-		return;
-	}
-	foreach (&l : self.links)
-	{
-		if (l.used) continue;
-		*l = { .used = true, .conn = conn, .pair = dial.pair, .session = dial.partner, .outbound = true, .since = now, .rtt = -1 };
-		return;
-	}
-}
-
-fn int Discovery.next_hangup(&self)
-{
-	if (!self.hangup_count) return 0;
-	int conn = self.hangups[0];
-	for (int i = 1; i < self.hangup_count; i++) self.hangups[i - 1] = self.hangups[i];
-	self.hangup_count--;
-	return conn;
-}
-
-fn void Discovery.hangup(&self, ClientCore* core, Link* l)
-{
-	if (self.hangup_count < self.hangups.len) self.hangups[self.hangup_count++] = l.conn;
-	*l = {};
-}
-
-// A physical peer connection completed. Peer links use their own connect data, so a stray
-// server-protocol connection is refused; nothing flows before a valid Peer hello.
-fn bool Discovery.on_peer_connected(&self, ClientCore* core, int conn, uint data, uint ipv4, ushort port, long now)
-{
-	if (!self.enabled)
-	{
-		self.metrics.refused_connections++;
-		return false;
-	}
-	Link* l = self.link_by_conn(conn);
-	if (!l)
-	{
-		// Inbound: only peer connect data is accepted. (ENet reports no data for our own dials.)
-		if (data != PEER_VERSION)
-		{
-			self.metrics.refused_connections++;
-			return false;
-		}
-		if (self.link_count() >= self.config.physical_cap + self.config.probe_budget + 2)
-		{
-			self.metrics.refused_connections++;
-			return false;
-		}
-		foreach (&slot : self.links)
-		{
-			if (slot.used) continue;
-			*slot = { .used = true, .conn = conn, .since = now, .rtt = -1 };
-			l = slot;
-			break;
-		}
-		if (!l) return false;
-		// Match an introduction by the endpoint the server advertised.
-		foreach (&i : self.intros)
-		{
-			if (i.used && i.expires > now && i.ipv4 == ipv4 && i.port == port)
-			{
-				l.pair = i.pair;
-				l.session = i.partner;
-			}
-		}
-	}
-	self.send_hello(core, l);
-	return true;
-}
-
-fn void Discovery.send_hello(&self, ClientCore* core, Link* l)
-{
-	if (l.hello_sent || !l.pair) return;
-	IntroRec* i = self.intro(l.pair);
-	if (!i) return;
-	Msg hello = msg(MsgType.PEER_HELLO, l.pair, core.session, i.partner, 0);
-	if (core.send(l.conn, &hello)) l.hello_sent = true;
-}
-
-fn void Discovery.on_peer(&self, ClientCore* core, int conn, Msg* m, long now)
-{
-	Link* l = self.link_by_conn(conn);
-	if (!l)
-	{
-		core.metrics.peer_invalid++;
-		return;
-	}
-	if (m.type == MsgType.PEER_HELLO)
-	{
-		IntroRec* i = self.intro(m.f[0]);
-		// Bound to a server-issued, pair-specific introduction and the expected sessions.
-		if (!i || m.f[1] != i.partner || m.f[2] != core.session || (l.session && l.session != i.partner))
-		{
-			self.metrics.hellos_rejected++;
-			return;
-		}
-		l.pair = i.pair;
-		l.session = i.partner;
-		self.send_hello(core, l);
-		if (!l.ready)
-		{
-			l.ready = true;
-			(void)core.bind_peer(l.session, conn);
-			Candidate* c = self.candidate(l.session);
-			if (c && c.state == CandidateState.PROBING) self.start_probe(l, now);
-		}
-		return;
-	}
-	// Probes only travel on validated links.
-	if (!l.ready)
-	{
-		core.metrics.peer_invalid++;
-		return;
-	}
-	if (m.type == MsgType.PROBE)
-	{
-		Msg reply = msg(MsgType.PROBE_REPLY, m.f[0], m.f[1], m.f[2]);
-		(void)core.send(conn, &reply);
-		return;
-	}
-	if (m.type == MsgType.PROBE_REPLY)
-	{
-		for (int k = 0; k < l.probes_sent; k++)
-		{
-			if (l.nonces[k] != m.f[1] || !l.sent_at[k]) continue;
-			if (l.replies < PROBES) l.samples[l.replies++] = now - l.sent_at[k];
-			l.sent_at[k] = 0;
-		}
-		if (l.replies >= 2) self.finish_probe(core, l, true, now);
-	}
-}
-
-fn void Discovery.start_probe(&self, Link* l, long now)
-{
-	l.probing = true;
-	l.probes_sent = 0;
-	l.replies = 0;
-	l.next_probe = now;
-	l.probe_deadline = now + self.config.probe_timeout;
-}
-
-// Three short request-response probes 100 ms apart; two valid replies give the median RTT.
-fn void Discovery.finish_probe(&self, ClientCore* core, Link* l, bool ok, long now)
-{
-	if (!l.probing) return;
-	l.probing = false;
-	if (ok)
-	{
-		long a = l.samples[0];
-		long b = l.samples[1];
-		long rtt = (a + b) / 2;
-		if (l.replies >= 3)
-		{
-			long c = l.samples[2];
-			long low = a < b ? a : b;
-			long high = a < b ? b : a;
-			rtt = c < low ? low : c > high ? high : c;
-		}
-		l.rtt = rtt;
-	}
-	Msg done = msg(MsgType.PROBE_DONE, l.pair, l.session, ok ? (ulong)l.rtt : 0, ok ? 1 : 0);
-	core.send(UPSTREAM, &done);
 	Candidate* c = self.candidate(l.session);
 	if (!c) return;
 	if (ok)
@@ -642,6 +385,17 @@ fn void Discovery.finish_probe(&self, ClientCore* core, Link* l, bool ok, long n
 	else
 	{
 		self.metrics.probe_failures++;
+		self.cool(c.session, now, false);
+		self.drop_candidate(c);
+	}
+}
+
+fn void Discovery.on_hello_timeout(&self, ClientCore* core, Link* l, long now)
+{
+	self.metrics.hellos_rejected++;
+	Candidate* c = self.candidate(l.session);
+	if (c && c.state == CandidateState.PROBING)
+	{
 		self.cool(c.session, now, false);
 		self.drop_candidate(c);
 	}
@@ -666,23 +420,15 @@ fn bool Discovery.link_needed(&self, ClientCore* core, Link* l, long now)
 		(!c.estimate_known || c.estimate >= (double)self.config.enter_saving);
 }
 
-// A session left the server: forget it as a candidate and close any link to it.
-fn void Discovery.forget(&self, ClientCore* core, ulong session)
+// A session left the server: forget it as a candidate. The core closes its links.
+fn void Discovery.on_session_forgotten(&self, ClientCore* core, ulong session)
 {
 	Candidate* c = self.candidate(session);
 	if (c) self.drop_candidate(c);
-	foreach (&l : self.links) if (l.used && l.session == session) self.hangup(core, l);
 }
 
-fn void Discovery.on_peer_lost(&self, ClientCore* core, ulong session, bool graceful = false)
+fn void Discovery.on_peer_lost(&self, ClientCore* core, ulong session, bool graceful, bool had_link)
 {
-	bool had_link;
-	foreach (&l : self.links)
-	{
-		if (!l.used || l.session != session) continue;
-		had_link = true;
-		*l = {};
-	}
 	Candidate* c = self.candidate(session);
 	// A link either side closed on purpose (an unneeded standby or probe link) is not a failure.
 	if (c && had_link && graceful && c.state != CandidateState.PROBING)
@@ -700,13 +446,6 @@ fn void Discovery.on_peer_lost(&self, ClientCore* core, ulong session, bool grac
 		self.cool(session, c.state_since, false);
 		self.drop_candidate(c);
 	}
-	// Grants over the lost link are released so both budgets free up.
-	foreach (&g : core.grants)
-	{
-		if (!g.used || (g.publisher != session && g.subscriber != session)) continue;
-		Msg release = msg(MsgType.RELEASE, g.id, 7);
-		core.send(UPSTREAM, &release);
-	}
 }
 
 // The recipient side of admission: accept while incoming budget remains.
@@ -714,8 +453,8 @@ fn void Discovery.on_offer(&self, ClientCore* core, Msg* m, long now)
 {
 	bool accept = self.enabled && core.direction_count(false) < self.config.incoming_cap;
 	if (accept && self.selection == Selection.ADAPTIVE) accept = self.accept_incoming(core, m.f[1], (long)m.f[3], now);
-	Msg reply = msg(MsgType.ADMIT_REPLY, m.f[0], accept ? 1 : 0);
-	core.send(UPSTREAM, &reply);
+	Msg reply = lmp::msg(MsgType.ADMIT_REPLY, m.f[0], accept ? 1 : 0);
+	core.send(lmp::UPSTREAM, &reply);
 	if (accept)
 	{
 		self.metrics.offers_accepted++;
@@ -763,10 +502,103 @@ fn void Discovery.on_grant_gone(&self, ClientCore* core, ulong subscriber, long 
 	}
 }
 
-fn void Discovery.on_preview_arrival(&self, ClientCore* core, int conn, OpId id, long now)
+fn void Discovery.on_dial_failed(&self, ClientCore* core, ulong partner, long now)
 {
-	Link* l = self.link_by_conn(conn);
-	if (l) l.last_used = now;
+	Candidate* c = self.candidate(partner);
+	if (c) c.state = CandidateState.DISCOVERED;
+}
+
+fn void Discovery.on_peer_timing(&self, ClientCore* core, ulong session, ulong rtt, long now)
+{
+	Candidate* c = self.candidate(session);
+	if (c) c.server_rtt = rtt ? (long)rtt : -1;
+}
+
+fn void Discovery.on_link_rtt(&self, ClientCore* core, Link* l, long rtt, long now)
+{
+	Candidate* c = self.candidate(l.session);
+	if (!c || c.state == CandidateState.PROBING) return;
+	c.rtt = rtt;
+	c.measured_at = now;
+}
+
+fn RouteTally* Discovery.tally(&self, ulong publisher)
+{
+	RouteTally* free_slot = null;
+	foreach (&t : self.tallies)
+	{
+		if (t.publisher == publisher) return t;
+		if (!t.publisher && !free_slot) free_slot = t;
+	}
+	if (free_slot) *free_slot = { .publisher = publisher };
+	return free_slot;
+}
+
+fn void Discovery.on_event(&self, ClientCore* core, Event* e)
+{
+	if ((e.type == EventType.DELIVER || e.type == EventType.REJECT) && e.id.session != core.session)
+	{
+		RouteTally* t = self.tally(e.id.session);
+		if (t)
+		{
+			t.eligible++;
+			if (e.matched && e.lead > 0)
+			{
+				t.useful++;
+				t.lead_sum += e.lead;
+			}
+		}
+	}
+}
+
+// Every reevaluation period each receiver reports, per incoming route, the operations settled
+// since its last report, how many were previewed early and their mean lead. Feedback is used
+// for route selection only, never for authority.
+fn void Discovery.report_routes(&self, ClientCore* core, long now)
+{
+	if (now < self.next_route_report) return;
+	self.next_route_report = now + self.config.reevaluate_interval;
+	foreach (&g : core.grants)
+	{
+		if (!g.used || g.subscriber != core.session) continue;
+		int conn = core.peer_conn(g.publisher);
+		if (conn < 0) continue;
+		long eligible;
+		long useful;
+		long lead;
+		foreach (&s : core.streams)
+		{
+			if (!s.used || !s.covered || !s.permits(g.group)) continue;
+			CoveredPublisher* p = s.covered.publisher(g.publisher, false);
+			if (!p) continue;
+			eligible += p.eligible;
+			useful += p.useful;
+			lead += p.lead_sum;
+		}
+		RouteTally* t = self.tally(g.publisher);
+		if (!t) continue;
+		eligible += t.eligible;
+		useful += t.useful;
+		lead += t.lead_sum;
+		if (t.grant != g.id)
+		{
+			// A new route: measure from its activation, not from the session's start.
+			t.grant = g.id;
+			t.reported_eligible = eligible;
+			t.reported_useful = useful;
+			t.reported_lead = lead;
+			continue;
+		}
+		long d_eligible = eligible - t.reported_eligible;
+		long d_useful = useful - t.reported_useful;
+		long d_lead = lead - t.reported_lead;
+		t.reported_eligible = eligible;
+		t.reported_useful = useful;
+		t.reported_lead = lead;
+		if (d_eligible <= 0) continue;
+		Msg report = lmp::msg(MsgType.REPORT, g.id, (ulong)d_eligible, d_useful > 0 ? (ulong)(d_lead / d_useful) : 0, (ulong)d_useful);
+		(void)core.send(conn, &report);
+	}
 }
 
 fn int Discovery.outgoing_in_use(&self)
@@ -784,14 +616,14 @@ fn void Discovery.ask_admission(&self, ClientCore* core, Candidate* c, long now,
 	c.request = ++self.next_request;
 	c.state = CandidateState.OFFERED;
 	c.state_since = now;
-	Msg ask = msg(MsgType.ADMIT_ASK, c.request, c.session, c.group, (ulong)(c.estimate > 0 ? c.estimate : 0), 0);
+	Msg ask = lmp::msg(MsgType.ADMIT_ASK, c.request, c.session, c.group, (ulong)(c.estimate > 0 ? c.estimate : 0), 0);
 	if (replaces)
 	{
 		ask.flags = 1;
 		ask.f[4] = replaces;
 		self.metrics.replacements++;
 	}
-	core.send(UPSTREAM, &ask);
+	core.send(lmp::UPSTREAM, &ask);
 	self.metrics.admissions++;
 }
 
@@ -832,7 +664,7 @@ fn void Discovery.service(&self, ClientCore* core, long now)
 	foreach (&c : self.candidates)
 	{
 		if (!c.used) continue;
-		if (c.state == CandidateState.PROBING && now - c.state_since > self.config.probe_timeout + SEC)
+		if (c.state == CandidateState.PROBING && now - c.state_since > self.config.probe_timeout + lmp::SEC)
 		{
 			self.metrics.probe_failures++;
 			self.cool(c.session, now, false);
@@ -846,57 +678,25 @@ fn void Discovery.service(&self, ClientCore* core, long now)
 		c.state = CandidateState.PROBING;
 		c.state_since = now;
 		probing++;
-		Link* existing = self.link_to(c.session);
+		Link* existing = core.link_to(c.session);
 		if (existing)
 		{
 			existing.pair = existing.pair ? existing.pair : 1;
-			self.start_probe(existing, now);
+			core.start_probe(existing, now);
 		}
 		else
 		{
-			Msg ask = msg(MsgType.PROBE_ASK, c.session, c.group);
-			core.send(UPSTREAM, &ask);
+			Msg ask = lmp::msg(MsgType.PROBE_ASK, c.session, c.group);
+			core.send(lmp::UPSTREAM, &ask);
 		}
 	}
-	// Probe schedules and handshake deadlines on physical links.
-	foreach (&l : self.links)
-	{
-		if (!l.used) continue;
-		if (!l.ready && now - l.since > HELLO_TIMEOUT)
-		{
-			self.metrics.hellos_rejected++;
-			Candidate* c = self.candidate(l.session);
-			if (c && c.state == CandidateState.PROBING)
-			{
-				self.cool(c.session, now, false);
-				self.drop_candidate(c);
-			}
-			self.hangup(core, l);
-			continue;
-		}
-		if (l.probing)
-		{
-			if (now >= l.probe_deadline)
-			{
-				self.finish_probe(core, l, l.replies >= 2, now);
-			}
-			else if (l.probes_sent < PROBES && now >= l.next_probe)
-			{
-				int k = l.probes_sent++;
-				l.nonces[k] = ++self.next_nonce;
-				l.sent_at[k] = now;
-				l.next_probe = now + self.config.probe_spacing;
-				Msg probe = msg(MsgType.PROBE, l.pair, l.nonces[k], (ulong)now);
-				(void)core.send(l.conn, &probe);
-			}
-		}
-	}
-	foreach (&i : self.intros) if (i.used && i.expires + HELLO_TIMEOUT < now) *i = {};
+	// Probe schedules, handshake deadlines and expired introductions on physical links.
+	core.service_links(now);
 	self.select(core, now);
 	// Standby entries keep metadata without open sockets; unselected ones are removed after 60 s.
-	foreach (&l : self.links)
+	foreach (&l : core.links)
 	{
-		if (l.used && l.ready && !self.link_needed(core, l, now) && now - l.since > self.config.probe_timeout) self.hangup(core, l);
+		if (l.used && l.ready && !self.link_needed(core, l, now) && now - l.since > self.config.probe_timeout) core.hangup(l);
 	}
 	foreach (&c : self.candidates)
 	{
@@ -917,7 +717,136 @@ fn void Discovery.select(&self, ClientCore* core, long now)
 	{
 		if (self.outgoing_in_use() >= self.config.outgoing_cap) return;
 		if (!c.used || c.state != CandidateState.STANDBY || c.request || self.cooling(c.session, now)) continue;
-		if (now - c.measured_at > self.config.stale_measurement || !self.link_to(c.session)) continue;
+		if (now - c.measured_at > self.config.stale_measurement || !core.link_to(c.session)) continue;
 		self.ask_admission(core, c, now);
 	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Core profile hooks: thin adapters from the core's profile boundary to this policy.
+
+fn void client_on_message(void* context, ClientCore* core, Msg* m, long now)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_message(core, m, now);
+}
+
+fn void client_on_pre_service(void* context, ClientCore* core, long now)
+{
+	Discovery* self = (Discovery*)context;
+	if (core.welcomed) self.report_routes(core, now);
+}
+
+fn void client_on_service(void* context, ClientCore* core, long now)
+{
+	Discovery* self = (Discovery*)context;
+	self.service(core, now);
+}
+
+fn void client_on_event(void* context, ClientCore* core, Event* e)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_event(core, e);
+}
+
+fn void client_on_grant(void* context, ClientCore* core, ClientGrant* g, long now)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_grant(core, g, now);
+}
+
+fn void client_on_grant_gone(void* context, ClientCore* core, ulong subscriber, long now)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_grant_gone(core, subscriber, now);
+}
+
+fn void client_on_session_forgotten(void* context, ClientCore* core, ulong session)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_session_forgotten(core, session);
+}
+
+fn void client_on_peer_lost(void* context, ClientCore* core, ulong session, bool graceful, bool had_link)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_peer_lost(core, session, graceful, had_link);
+}
+
+fn void client_on_report(void* context, ClientCore* core, ClientGrant* g, long eligible, long mean_lead, long useful, long now)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_report(core, g, eligible, mean_lead, useful, now);
+}
+
+fn void client_on_peer_ready(void* context, ClientCore* core, Link* l, long now)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_peer_ready(core, l, now);
+}
+
+fn void client_on_probe_result(void* context, ClientCore* core, Link* l, bool ok, long now)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_probe_result(core, l, ok, now);
+}
+
+fn void client_on_hello_timeout(void* context, ClientCore* core, Link* l, long now)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_hello_timeout(core, l, now);
+}
+
+fn void client_on_hello_rejected(void* context, ClientCore* core)
+{
+	Discovery* self = (Discovery*)context;
+	self.metrics.hellos_rejected++;
+}
+
+fn void client_on_peer_refused(void* context, ClientCore* core)
+{
+	Discovery* self = (Discovery*)context;
+	self.metrics.refused_connections++;
+}
+
+fn void client_on_link_rtt(void* context, ClientCore* core, Link* l, long rtt, long now)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_link_rtt(core, l, rtt, now);
+}
+
+fn void client_on_introduction(void* context, ClientCore* core, ulong pair, ulong partner, bool known, long now)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_introduction(core, pair, partner, known, now);
+}
+
+fn void client_on_introduction_declined(void* context, ClientCore* core, ulong partner, long now)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_introduction_declined(core, partner, now);
+}
+
+fn void client_on_peer_timing(void* context, ClientCore* core, ulong session, ulong rtt, long now)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_peer_timing(core, session, rtt, now);
+}
+
+fn void client_on_membership(void* context, ClientCore* core)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_membership(core);
+}
+
+fn void client_on_publication_moved(void* context, ClientCore* core, ulong from, ulong to)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_publication_moved(from, to);
+}
+
+fn void client_on_dial_failed(void* context, ClientCore* core, ulong partner, long now)
+{
+	Discovery* self = (Discovery*)context;
+	self.on_dial_failed(core, partner, now);
 }

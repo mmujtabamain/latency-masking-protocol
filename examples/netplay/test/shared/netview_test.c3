@@ -45,7 +45,7 @@ fn void capture_builds_nodes_links_groups_and_grants() @test
 	core.sessions[a].rtt = 12_000;
 	assert(core.grant(a, c, shared::GLOBAL_GROUP, 0));
 	assert(core.grant(c, a, shared::GLOBAL_GROUP, 0));
-	core.disc.introductions[0] = { .used = true, .pair = 5, .a = b, .b = c, .expires = 1_000_000 };
+	core.introductions[0] = { .used = true, .pair = 5, .a = b, .b = c, .expires = 1_000_000 };
 
 	netview::Seed[3] seeds = {
 		{ .conn = 3, .player = 30, .x = 100, .y = 200, .cell = 5, .color = 0x11223344 },
