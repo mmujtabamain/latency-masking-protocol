@@ -163,8 +163,15 @@ fn void CoveredRx.on_checkpoint(&self, ulong session, ulong coverage, long now)
 			CoveredOp* op = &p.ring[sequence % COVERED_RING];
 			if (op.sequence == sequence && op.length && now > op.arrived)
 			{
+				long lead = now - op.arrived;
 				p.useful++;
-				p.lead_sum += now - op.arrived;
+				p.lead_sum += lead;
+				self.metrics.lead_sum += lead;
+				int slot = self.metrics.lead_next % COVERED_RING;
+				self.metrics.lead_samples[slot] = lead;
+				self.metrics.lead_at[slot] = now;
+				self.metrics.lead_next++;
+				self.metrics.lead_count++;
 			}
 		}
 	}

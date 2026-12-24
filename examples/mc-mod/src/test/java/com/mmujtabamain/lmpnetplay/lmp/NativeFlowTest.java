@@ -153,11 +153,13 @@ class NativeFlowTest {
 			assertNotNull(p);
 			assertArrayEquals(element, p.elementAt(seq));
 			assertArrayEquals(element, p.latest(w.now, w.config.expiry));
+			w.now += 10_000;
 			w.server.coverage(1, seq);
 			w.pump();
 			assertEquals(seq, b.publisher(a.session).coverage);
 			assertNull(b.publisher(a.session).latest(w.now, w.config.expiry));
 			assertTrue(b.metrics.coverageReceived >= 1);
+			assertTrue(b.metrics.leadCount >= 1 && b.metrics.leadSum > 0, "coverage should record preview lead");
 			// A decided operation previews, settles accepted, then completes exactly once.
 			byte[] punch = {1};
 			long op = a.submit(punch, w.now);
