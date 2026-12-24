@@ -25,6 +25,11 @@ import java.util.function.Supplier;
  * the native core owns all of it. This class only routes bytes, maintains the publisher-side
  * per-stream sequence counter required by the Minecraft binding, and maps core events to the
  * existing pure {@link PreviewPolicy}.</p>
+ *
+ * <p>The LMP on/off switch is live: disabling restores every preview through the policy, closes
+ * peer links/listener, stops publishing and ignores inbound LMP payloads while off, and updates
+ * the core mode to 0 so a later HELLO revokes server grants. The native core/session stays alive
+ * for the whole play join so enabling again needs no rejoin.</p>
  */
 public final class LmpClientSession implements AutoCloseable
 {
@@ -34,6 +39,8 @@ public final class LmpClientSession implements AutoCloseable
 
         boolean sendSeq(int stream, long sequence, byte[] element);
     }
+
+    private static final int EXPECTED_COVERED_STREAMS = 3;
 
     private final Thread ownerThread;
     private final LmpConfig config;
@@ -49,11 +56,14 @@ public final class LmpClientSession implements AutoCloseable
     private PeerTransport transport;
     private CoreClient core;
     private boolean active;
+    private boolean enabled;
+    private boolean modeDirty;
     private int peerPort;
     private long observationsPublished;
     private long observationsDropped;
     private long upstreamRecords;
     private long upstreamInvalid;
+    private long upstreamIgnored;
     private long peerEvents;
     private long peerEventErrors;
     private long outboundRecords;
@@ -95,14 +105,20 @@ public final class LmpClientSession implements AutoCloseable
         return active;
     }
 
+    public boolean isEnabled()
+    {
+        return active && enabled;
+    }
+
     public int peerPort()
     {
         return peerPort;
     }
 
+    /** Preview policy while LMP is on; null while off so hooks let vanilla handle authority. */
     public PreviewPolicy policy()
     {
-        return policy;
+        return active && enabled ? policy : null;
     }
 
     public CoreClient core()
@@ -118,21 +134,32 @@ public final class LmpClientSession implements AutoCloseable
 
     public boolean start(int requestedPort, long now)
     {
+        return start(requestedPort, now, true);
+    }
+
+    public boolean start(int requestedPort, long now, boolean startEnabled)
+    {
         requireOwner();
         if (active) return true;
         if (!NativeLoader.isAvailable()) return false;
         PeerTransport createdTransport = null;
         try
         {
-            createdTransport = transportFactory.get();
-            int port = createdTransport.listen(requestedPort);
-            if (port <= 0)
+            int port = 0;
+            if (startEnabled)
             {
-                peerPortFailures++;
-                createdTransport.close();
-                return false;
+                createdTransport = transportFactory.get();
+                port = createdTransport.listen(requestedPort);
+                if (port <= 0)
+                {
+                    peerPortFailures++;
+                    createdTransport.close();
+                    createdTransport = null;
+                    return false;
+                }
             }
-            CoreClient createdCore = new CoreClient(config, mode, port);
+            CoreClient createdCore = new CoreClient(config, startEnabled ? mode : 0,
+                startEnabled ? port : 0);
             try
             {
                 createdCore.start();
@@ -140,13 +167,15 @@ public final class LmpClientSession implements AutoCloseable
             catch (Throwable failure)
             {
                 createdCore.close();
-                createdTransport.close();
+                if (createdTransport != null) createdTransport.close();
                 return false;
             }
             transport = createdTransport;
             core = createdCore;
             peerPort = port;
+            enabled = startEnabled;
             active = true;
+            modeDirty = false;
             drainAndService(now);
             return true;
         }
@@ -156,8 +185,181 @@ public final class LmpClientSession implements AutoCloseable
             transport = null;
             core = null;
             active = false;
+            enabled = false;
+            modeDirty = false;
             peerPort = 0;
             return false;
+        }
+    }
+
+    /**
+     * Live on/off toggle on the owner thread. Disabling restores active previews immediately and
+     * closes peer transport; enabling recreates the listener and updates the core mode. Returns
+     * true when the requested state is now active, false on failure (fail closed).
+     */
+    public boolean setEnabled(boolean wantEnabled, long now)
+    {
+        requireOwner();
+        if (!active || core == null) return false;
+        if (enabled == wantEnabled) return true;
+        if (!wantEnabled)
+        {
+            try
+            {
+                policy.onModeChange();
+            }
+            catch (Throwable failure)
+            {
+                policyFailures++;
+            }
+            closeTransport();
+            peerPort = 0;
+            enabled = false;
+            boolean ok = true;
+            try
+            {
+                applyMode(0, 0, now);
+            }
+            catch (Throwable failure)
+            {
+                upstreamInvalid++;
+                modeDirty = !isWelcomed();
+                ok = false;
+            }
+            safeService(now);
+            handleDials();
+            handleHangups();
+            flushOutbound();
+            return ok;
+        }
+        PeerTransport replacement = null;
+        try
+        {
+            replacement = transportFactory.get();
+            int port = replacement.listen(0);
+            if (port <= 0)
+            {
+                peerPortFailures++;
+                replacement.close();
+                return false;
+            }
+            transport = replacement;
+            peerPort = port;
+            openLinks.clear();
+            enabled = true;
+            try
+            {
+                applyMode(mode, port, now);
+            }
+            catch (Throwable failure)
+            {
+                enabled = false;
+                closeTransport();
+                peerPort = 0;
+                upstreamInvalid++;
+                return false;
+            }
+            safeService(now);
+            handleDials();
+            handleHangups();
+            processCoreEvents();
+            flushOutbound();
+            return true;
+        }
+        catch (Throwable failure)
+        {
+            peerPortFailures++;
+            if (replacement != null && transport != replacement)
+            {
+                try
+                {
+                    replacement.close();
+                }
+                catch (Throwable ignored)
+                {
+                    // Best-effort cleanup only.
+                }
+            }
+            enabled = false;
+            closeTransport();
+            peerPort = 0;
+            return false;
+        }
+    }
+
+    private void closeTransport()
+    {
+        PeerTransport current = transport;
+        transport = null;
+        openLinks.clear();
+        if (current != null)
+        {
+            try
+            {
+                current.close();
+            }
+            catch (Throwable failure)
+            {
+                peerPortFailures++;
+            }
+        }
+    }
+
+    private boolean isWelcomed()
+    {
+        CoreClient current = core;
+        if (current == null) return false;
+        try
+        {
+            return current.state()[NativeLmp.CS_WELCOMED] != 0;
+        }
+        catch (Throwable failure)
+        {
+            return false;
+        }
+    }
+
+    private boolean handshakeReady()
+    {
+        CoreClient current = core;
+        if (current == null) return false;
+        try
+        {
+            return current.state()[NativeLmp.CS_WELCOMED] != 0
+                && current.streams().size() >= EXPECTED_COVERED_STREAMS;
+        }
+        catch (Throwable failure)
+        {
+            return false;
+        }
+    }
+
+    private int desiredMode()
+    {
+        return enabled ? mode : 0;
+    }
+
+    private int desiredPort()
+    {
+        return enabled ? peerPort : 0;
+    }
+
+    private void applyMode(int desiredMode, int desiredPort, long now)
+    {
+        core.setMode(desiredMode, desiredPort, now);
+        modeDirty = !isWelcomed();
+    }
+
+    private void syncModeIfDirty(long now)
+    {
+        if (!modeDirty || core == null || !isWelcomed()) return;
+        try
+        {
+            applyMode(desiredMode(), desiredPort(), now);
+        }
+        catch (Throwable failure)
+        {
+            upstreamInvalid++;
         }
     }
 
@@ -165,6 +367,11 @@ public final class LmpClientSession implements AutoCloseable
     {
         requireOwner();
         if (!active || core == null) return;
+        if (!enabled && handshakeReady())
+        {
+            upstreamIgnored++;
+            return;
+        }
         upstreamRecords++;
         try
         {
@@ -176,21 +383,28 @@ public final class LmpClientSession implements AutoCloseable
             return;
         }
         safeService(now);
+        syncModeIfDirty(now);
         handleDials();
         handleHangups();
-        processCoreEvents();
+        if (enabled) processCoreEvents();
         flushOutbound();
     }
 
-    public void onInboundSeq() {
+    public void onInboundSeq()
+    {
         // The server never sends lmp-netplay:seq to clients; ignored by the client adapter.
+        if (!enabled)
+        {
+            upstreamIgnored++;
+            return;
+        }
         upstreamInvalid++;
     }
 
     public boolean onObservation(CaptureObservation observation, long now)
     {
         requireOwner();
-        if (!active || core == null || observation == null) return false;
+        if (!active || !enabled || core == null || observation == null) return false;
         try
         {
             int stream = observation.streamId();
@@ -226,35 +440,53 @@ public final class LmpClientSession implements AutoCloseable
     {
         requireOwner();
         if (!active || core == null) return;
-        int drained = 0;
-        try
+        syncModeIfDirty(now);
+        if (enabled)
         {
-            drained = transport.drainEvents(256, event -> handlePeerEvent(event, now));
-        }
-        catch (Throwable failure)
-        {
-            peerEventErrors++;
-        }
-        if (drained > 0)
-        {
+            int drained = 0;
+            PeerTransport currentTransport = transport;
+            if (currentTransport != null)
+            {
+                try
+                {
+                    drained = currentTransport.drainEvents(256,
+                        event -> handlePeerEvent(event, now));
+                }
+                catch (Throwable failure)
+                {
+                    peerEventErrors++;
+                }
+            }
+            if (drained > 0)
+            {
+                safeService(now);
+                handleDials();
+                handleHangups();
+                processCoreEvents();
+                flushOutbound();
+            }
+            syncModeIfDirty(now);
             safeService(now);
             handleDials();
             handleHangups();
             processCoreEvents();
             flushOutbound();
+            try
+            {
+                policy.tick();
+            }
+            catch (Throwable failure)
+            {
+                policyFailures++;
+            }
         }
-        safeService(now);
-        handleDials();
-        handleHangups();
-        processCoreEvents();
-        flushOutbound();
-        try
+        else
         {
-            policy.tick();
-        }
-        catch (Throwable failure)
-        {
-            policyFailures++;
+            safeService(now);
+            syncModeIfDirty(now);
+            handleDials();
+            handleHangups();
+            flushOutbound();
         }
     }
 
@@ -263,7 +495,7 @@ public final class LmpClientSession implements AutoCloseable
         safeService(now);
         handleDials();
         handleHangups();
-        processCoreEvents();
+        if (enabled) processCoreEvents();
         flushOutbound();
     }
 
@@ -281,6 +513,7 @@ public final class LmpClientSession implements AutoCloseable
 
     private void handlePeerEvent(PeerEvent event, long now)
     {
+        if (!enabled) return;
         peerEvents++;
         try
         {
@@ -314,7 +547,14 @@ public final class LmpClientSession implements AutoCloseable
             while ((dial = core.pollDial()) != null)
             {
                 dials++;
-                int link = transport.dial(dial.pair(), (int) dial.ipv4(), (int) dial.port());
+                PeerTransport currentTransport = transport;
+                if (!enabled || currentTransport == null)
+                {
+                    dialFailures++;
+                    continue;
+                }
+                int link = currentTransport.dial(dial.pair(), (int) dial.ipv4(),
+                    (int) dial.port());
                 if (link <= 0) dialFailures++;
             }
         }
@@ -333,7 +573,18 @@ public final class LmpClientSession implements AutoCloseable
             {
                 hangups++;
                 openLinks.remove(link);
-                transport.hangup(link);
+                PeerTransport currentTransport = transport;
+                if (currentTransport != null)
+                {
+                    try
+                    {
+                        currentTransport.hangup(link);
+                    }
+                    catch (Throwable failure)
+                    {
+                        peerEventErrors++;
+                    }
+                }
             }
         }
         catch (Throwable failure)
@@ -357,8 +608,10 @@ public final class LmpClientSession implements AutoCloseable
                 }
                 else
                 {
-                    sent = transport.send(outbound.conn(), outbound.channel(),
-                        outbound.record());
+                    PeerTransport currentTransport = transport;
+                    sent = enabled && currentTransport != null
+                        && currentTransport.send(outbound.conn(), outbound.channel(),
+                            outbound.record());
                 }
                 if (!sent) outboundDropped++;
             }
@@ -371,6 +624,7 @@ public final class LmpClientSession implements AutoCloseable
 
     private void processCoreEvents()
     {
+        if (!enabled) return;
         try
         {
             CoreClient.Event event;
@@ -413,7 +667,7 @@ public final class LmpClientSession implements AutoCloseable
 
     /**
      * World/respawn reset: restores policy state, tears down peer links and re-advertises a fresh
-     * ephemeral peer port so no old link/route state leaks across the transition.
+     * ephemeral peer port when enabled so no old link/route state leaks across the transition.
      */
     public boolean resetPeerLinksForWorldChange(long now)
     {
@@ -427,11 +681,28 @@ public final class LmpClientSession implements AutoCloseable
         {
             policyFailures++;
         }
+        closeTransport();
+        openLinks.clear();
+        if (!enabled)
+        {
+            peerPort = 0;
+            try
+            {
+                applyMode(0, 0, now);
+            }
+            catch (Throwable failure)
+            {
+                upstreamInvalid++;
+                return false;
+            }
+            safeService(now);
+            handleDials();
+            handleHangups();
+            flushOutbound();
+            return true;
+        }
         try
         {
-            if (transport != null) transport.close();
-            transport = null;
-            openLinks.clear();
             int peersBits = NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH | NativeLmp.MODE_RANDOM;
             core.setMode(mode & ~peersBits, 0, now);
             flushOutbound();
@@ -448,12 +719,15 @@ public final class LmpClientSession implements AutoCloseable
             transport = replacement;
             peerPort = port;
             core.setMode(mode, port, now);
+            modeDirty = !isWelcomed();
             drainAndService(now);
             return true;
         }
         catch (Throwable failure)
         {
             peerPortFailures++;
+            closeTransport();
+            peerPort = 0;
             return false;
         }
     }
@@ -476,6 +750,11 @@ public final class LmpClientSession implements AutoCloseable
     public long upstreamInvalid()
     {
         return upstreamInvalid;
+    }
+
+    public long upstreamIgnored()
+    {
+        return upstreamIgnored;
     }
 
     public long peerEvents()
@@ -550,29 +829,33 @@ public final class LmpClientSession implements AutoCloseable
         }
         openLinks.clear();
         peerPort = 0;
-        if (transport != null)
+        enabled = false;
+        modeDirty = false;
+        PeerTransport currentTransport = transport;
+        transport = null;
+        if (currentTransport != null)
         {
             try
             {
-                transport.close();
+                currentTransport.close();
             }
             catch (Throwable ignored)
             {
                 peerPortFailures++;
             }
-            transport = null;
         }
-        if (core != null)
+        CoreClient currentCore = core;
+        core = null;
+        if (currentCore != null)
         {
             try
             {
-                core.close();
+                currentCore.close();
             }
             catch (Throwable ignored)
             {
                 upstreamInvalid++;
             }
-            core = null;
         }
     }
 }

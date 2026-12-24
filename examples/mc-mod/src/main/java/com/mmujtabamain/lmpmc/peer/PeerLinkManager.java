@@ -1,6 +1,7 @@
 package com.mmujtabamain.lmpmc.peer;
 
 import com.mmujtabamain.lmpmc.capture.OwnedBytes;
+import com.mmujtabamain.lmpmc.net.DelayHandler;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.buffer.ByteBuf;
@@ -56,6 +57,8 @@ public final class PeerLinkManager implements AutoCloseable
     private static final Logger LOGGER = LoggerFactory.getLogger("lmp-mc-peer");
 
     private final EventLoopGroupHolder loops;
+    private final java.util.function.IntSupplier inboundDelayMs;
+    private final java.util.function.IntSupplier outboundDelayMs;
     private final PeerEventInbox inbox;
     private final ConcurrentHashMap<Integer, Link> links = new ConcurrentHashMap<>();
     private final AtomicInteger nextLinkId = new AtomicInteger(1);
@@ -97,8 +100,22 @@ public final class PeerLinkManager implements AutoCloseable
 
     public PeerLinkManager(EventLoopGroupHolder loops, int eventCapacity, Thread ownerThread)
     {
+        this(loops, eventCapacity, ownerThread, null, null);
+    }
+
+    public PeerLinkManager(EventLoopGroupHolder loops, int eventCapacity, Thread ownerThread,
+        java.util.function.IntSupplier inboundDelayMs,
+        java.util.function.IntSupplier outboundDelayMs)
+    {
         this.loops = Objects.requireNonNull(loops, "loops");
+        this.inboundDelayMs = inboundDelayMs;
+        this.outboundDelayMs = outboundDelayMs;
         this.inbox = new PeerEventInbox(eventCapacity, ownerThread);
+    }
+
+    public static EventLoopGroupHolder defaultLoops()
+    {
+        return EventLoopGroupHolder.remote(true);
     }
 
     /**
@@ -389,6 +406,15 @@ public final class PeerLinkManager implements AutoCloseable
                 emitClosed(link, false);
                 closeQuietly(channel);
                 return;
+            }
+            if (inboundDelayMs != null || outboundDelayMs != null)
+            {
+                DelayHandler.Direction inbound = inboundDelayMs == null ? null
+                    : new DelayHandler.Direction(inboundDelayMs);
+                DelayHandler.Direction outbound = outboundDelayMs == null ? null
+                    : new DelayHandler.Direction(outboundDelayMs);
+                channel.pipeline().addFirst(DelayHandler.NAME,
+                    new DelayHandler(inbound, outbound));
             }
             channel.pipeline()
                 .addLast("lmp-peer-splitter", new Varint21FrameDecoder(null))

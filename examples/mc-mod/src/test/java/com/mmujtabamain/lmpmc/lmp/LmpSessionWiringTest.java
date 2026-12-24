@@ -3,6 +3,7 @@ package com.mmujtabamain.lmpmc.lmp;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.mmujtabamain.lmpmc.capture.CaptureObservation;
@@ -26,6 +27,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -238,6 +240,245 @@ class LmpSessionWiringTest
         }
     }
 
+    @Test
+    void liveToggleDisablesRestoresPreviewsAndPeerLinksAndReenablesWithoutRejoin()
+    {
+        long now = 20_000_000L;
+        MutableClock clock = new MutableClock();
+        FakeNetwork network = new FakeNetwork();
+        FakeTransport transportA = new FakeTransport(network, 41000);
+        FakeTransport transportB = new FakeTransport(network, 41001);
+        TestEnvironment envA = new TestEnvironment();
+        TestEnvironment envB = new TestEnvironment();
+        envB.addRemotePlayer(101, 501,
+            new MovementState(1, 64, 2, 10, 5, 15, 1),
+            new StatusState(0, EncodedStack.ofPreview(new byte[] { 0 }),
+                EncodedStack.ofPreview(new byte[] { 0 })));
+
+        LmpClientSession[] clients = new LmpClientSession[2];
+        final boolean[] allowServerSink = { true };
+        LmpServerSession.OutboundSink sink = (connId, channel, record) ->
+        {
+            if (!allowServerSink[0]) return false;
+            LmpClientSession target = connId == 1 ? clients[0] : connId == 2 ? clients[1] : null;
+            if (target == null) return false;
+            target.onUpstreamRecord(channel, record, now);
+            return true;
+        };
+        LmpServerSession server = new LmpServerSession(LmpConfig.defaults(), 78L, sink);
+        final int[] nextPortB = { 41011 };
+        ArrayDeque<FakeTransport> pendingB = new ArrayDeque<>();
+        pendingB.add(transportB);
+        Supplier<PeerTransport> factoryB = () ->
+        {
+            FakeTransport existing = pendingB.poll();
+            return existing != null ? existing : new FakeTransport(network, nextPortB[0]++);
+        };
+        try
+        {
+            int connA = server.connect(101, "uuid-a", PEER_IPV4, 41000, now);
+            int connB = server.connect(102, "uuid-b", PEER_IPV4, 41001, now);
+            assertTrue(connA > 0 && connB > 0);
+            LmpClientSession.UpstreamSender senderA = new LmpClientSession.UpstreamSender()
+            {
+                @Override
+                public boolean sendUpstream(int channel, byte[] record)
+                {
+                    server.receiveLmp(connA, channel, record, now);
+                    return true;
+                }
+
+                @Override
+                public boolean sendSeq(int stream, long sequence, byte[] element)
+                {
+                    server.receiveSeq(connA, stream, sequence);
+                    return true;
+                }
+            };
+            LmpClientSession.UpstreamSender senderB = new LmpClientSession.UpstreamSender()
+            {
+                @Override
+                public boolean sendUpstream(int channel, byte[] record)
+                {
+                    server.receiveLmp(connB, channel, record, now);
+                    return true;
+                }
+
+                @Override
+                public boolean sendSeq(int stream, long sequence, byte[] element)
+                {
+                    server.receiveSeq(connB, stream, sequence);
+                    return true;
+                }
+            };
+            LmpClientSession a = new LmpClientSession(LmpConfig.defaults(),
+                NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, envA, clock, senderA,
+                () -> transportA);
+            LmpClientSession b = new LmpClientSession(LmpConfig.defaults(),
+                NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, envB, clock, senderB, factoryB);
+            clients[0] = a;
+            clients[1] = b;
+            assertTrue(a.start(0, now));
+            assertTrue(b.start(0, now));
+            server.onAddEntity(101, 102, now);
+            server.onAddEntity(102, 101, now);
+            for (int i = 0; i < 30; i++)
+            {
+                long step = now + i * 10_000L;
+                server.tick(step);
+                a.tick(step);
+                b.tick(step);
+                if (!a.core().grants().isEmpty() && !b.core().grants().isEmpty()
+                    && a.core().links().stream().anyMatch(row -> row.ready())
+                    && b.core().links().stream().anyMatch(row -> row.ready()))
+                {
+                    break;
+                }
+            }
+            assertTrue(!b.core().grants().isEmpty());
+            // Let the initial probe handshake finish so the server releases its introduction.
+            for (int i = 0; i < 12; i++)
+            {
+                long step = now + 300_000L + i * 10_000L;
+                server.tick(step);
+                a.tick(step);
+                b.tick(step);
+            }
+
+            CaptureObservation.Movement movement = new CaptureObservation.Movement(1.5, 64.5,
+                2.5, 20, 6, 25, true, true, false, false, false);
+            assertTrue(a.onObservation(movement, now + 400_000L));
+            b.tick(now + 400_001L);
+            assertEquals(1.5, envB.displayMovement.get(501).x());
+            assertTrue(envB.appliedMovement.size() >= 1);
+
+            long beforeRecords = b.upstreamRecords();
+            assertTrue(b.setEnabled(false, now + 500_000L));
+            assertFalse(b.isEnabled());
+            assertNull(b.policy());
+            assertTrue(transportB.isClosed());
+            assertEquals(0, b.peerPort());
+            assertEquals(0L, b.core().state()[NativeLmp.CS_MODE]);
+            assertEquals(0L, b.core().state()[NativeLmp.CS_GRANT_COUNT]);
+            assertEquals(new MovementState(1, 64, 2, 10, 5, 15, 1),
+                envB.displayMovement.get(501));
+            assertTrue(envB.restoredMovement.size() >= 1);
+            assertFalse(b.onObservation(movement, now + 510_000L));
+            b.onUpstreamRecord(3, new byte[] { 1, 0, 0, 0 }, now + 511_000L);
+            assertEquals(beforeRecords, b.upstreamRecords());
+            assertTrue(b.upstreamIgnored() >= 1);
+
+            // Peer links/listener are closed while off; a subsequent server tick clears grants.
+            assertEquals(0, b.peerPort());
+            server.tick(now + 520_000L);
+            int finalConnB = connB;
+            assertTrue(server.core().grants().stream().noneMatch(grant ->
+                grant.publisherConn() == connA && grant.subscriberConn() == finalConnB));
+            // The remote side observes the closed peer link on its next tick.
+            a.tick(now + 530_000L);
+
+            assertTrue(b.setEnabled(true, now + 4_000_000L));
+            assertTrue(b.isEnabled());
+            assertNotNull(b.policy());
+            assertTrue(b.peerPort() > 0);
+            assertEquals(NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH,
+                b.core().state()[NativeLmp.CS_MODE] & (NativeLmp.MODE_PEERS
+                    | NativeLmp.MODE_MESH));
+            for (int i = 0; i < 30; i++)
+            {
+                long step = now + 4_100_000L + i * 10_000L;
+                server.tick(step);
+                a.tick(step);
+                b.tick(step);
+                if (!b.core().grants().isEmpty()
+                    && a.core().links().stream().anyMatch(row -> row.ready())
+                    && b.core().links().stream().anyMatch(row -> row.ready()))
+                {
+                    break;
+                }
+            }
+            assertTrue(!b.core().grants().isEmpty());
+            assertTrue(a.core().links().stream().anyMatch(row -> row.ready()));
+            assertTrue(b.core().links().stream().anyMatch(row -> row.ready()));
+
+            CaptureObservation.Movement movement2 = new CaptureObservation.Movement(2.0, 64.0,
+                2.0, 15, 5, 20, true, false, false, false, false);
+            assertTrue(a.onObservation(movement2, now + 4_500_000L));
+            b.tick(now + 4_500_001L);
+            assertEquals(2.0, envB.displayMovement.get(501).x());
+
+            // Repeated toggles stay clean and never leak a listener.
+            assertTrue(b.setEnabled(false, now + 4_600_000L));
+            assertTrue(b.setEnabled(true, now + 4_700_000L));
+            assertTrue(b.setEnabled(false, now + 4_800_000L));
+            assertTrue(b.setEnabled(true, now + 4_900_000L));
+            assertTrue(b.isEnabled());
+            assertTrue(b.peerPort() > 0);
+            a.close();
+            b.close();
+            server.close();
+        }
+        finally
+        {
+            closeSafely(clients, server);
+        }
+    }
+
+    @Test
+    void startDisabledSkipsPeerListenerAndEnablesOnDemand()
+    {
+        MutableClock clock = new MutableClock();
+        TestEnvironment environment = new TestEnvironment();
+        FakeNetwork network = new FakeNetwork();
+        final int[] created = { 0 };
+        Supplier<PeerTransport> factory = () ->
+        {
+            created[0]++;
+            return new FakeTransport(network, 42000 + created[0]);
+        };
+        LmpClientSession session = new LmpClientSession(LmpConfig.defaults(),
+            NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, environment, clock,
+            new RecordingUpstream(), factory);
+        assertTrue(session.start(0, 1_000L, false));
+        assertTrue(session.isActive());
+        assertFalse(session.isEnabled());
+        assertNull(session.policy());
+        assertEquals(0, session.peerPort());
+        assertEquals(0, created[0], "disabled start must not open a peer listener");
+        assertEquals(0L, session.core().state()[NativeLmp.CS_MODE]);
+
+        assertTrue(session.setEnabled(true, 2_000L));
+        assertTrue(session.isEnabled());
+        assertNotNull(session.policy());
+        assertTrue(session.peerPort() > 0);
+        assertEquals(1, created[0]);
+        session.close();
+        assertFalse(session.isActive());
+    }
+
+    @Test
+    void serverSessionAppliesTimingInMicroseconds()
+    {
+        LmpServerSession server = new LmpServerSession(LmpConfig.defaults(), 91L,
+            (conn, channel, record) -> false);
+        try
+        {
+            server.applyTiming(40, false);
+            assertEquals(LmpServerSession.SERVER_WAIT_MICROS,
+                server.core().state()[NativeLmp.SS_SERVER_WAIT]);
+            assertEquals(40_000L, server.core().state()[NativeLmp.SS_PROCESSING_DELAY]);
+            assertEquals(40_000L, server.appliedProcessingDelayMicros());
+            server.applyTiming(0, true);
+            assertEquals(0L, server.core().state()[NativeLmp.SS_PROCESSING_DELAY]);
+            assertEquals(LmpServerSession.SERVER_WAIT_MICROS,
+                server.core().state()[NativeLmp.SS_SERVER_WAIT]);
+        }
+        finally
+        {
+            server.close();
+        }
+    }
+
     private static void closeSafely(LmpClientSession[] clients, LmpServerSession server)
     {
         for (LmpClientSession client : clients)
@@ -325,8 +566,8 @@ class LmpSessionWiringTest
             if (target == null) return 0;
             int linkFrom = nextLinkId++;
             int linkTo = nextLinkId++;
-            routes.put(linkFrom, new LinkRoute(target, linkTo));
-            routes.put(linkTo, new LinkRoute(from, linkFrom));
+            routes.put(linkFrom, new LinkRoute(from, target, linkTo));
+            routes.put(linkTo, new LinkRoute(target, from, linkFrom));
             from.enqueue(new PeerEvent.Connected(linkFrom, pair, ipv4, targetPort));
             // Accepted side does not know the pair until PEER_HELLO; ephemeral-looking endpoint.
             target.enqueue(new PeerEvent.Connected(linkTo, 0L, ipv4, 55555));
@@ -342,6 +583,26 @@ class LmpSessionWiringTest
             return true;
         }
 
+        void transportClosed(FakeTransport closed)
+        {
+            List<Integer> keys = new ArrayList<>(routes.keySet());
+            for (Integer key : keys)
+            {
+                LinkRoute route = routes.get(key);
+                if (route == null) continue;
+                if (route.owner == closed)
+                {
+                    routes.remove(key);
+                    route.target.enqueue(new PeerEvent.Closed(route.linkId, 0L, true));
+                }
+                else if (route.target == closed)
+                {
+                    routes.remove(key);
+                    route.owner.enqueue(new PeerEvent.Closed(key, 0L, true));
+                }
+            }
+        }
+
         boolean hangup(FakeTransport from, int link)
         {
             LinkRoute route = routes.remove(link);
@@ -353,7 +614,7 @@ class LmpSessionWiringTest
         }
     }
 
-    private record LinkRoute(FakeTransport target, int linkId) { }
+    private record LinkRoute(FakeTransport owner, FakeTransport target, int linkId) { }
 
     private static final class FakeTransport implements PeerTransport
     {
@@ -432,6 +693,7 @@ class LmpSessionWiringTest
             if (closed) return;
             closed = true;
             network.unregister(port, this);
+            network.transportClosed(this);
             events.clear();
         }
     }

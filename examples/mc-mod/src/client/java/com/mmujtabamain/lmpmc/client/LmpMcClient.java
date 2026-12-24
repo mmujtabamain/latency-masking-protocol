@@ -11,6 +11,8 @@ public class LmpMcClient implements ClientModInitializer
     {
         LmpMc.LOGGER.info("LMP MC initializing ...");
 
+        ClientSettingsHolder.init();
+
         // Cloth Config is optional at runtime (especially for dedicated servers); Mod Menu exposes
         // the config screen only when the dependency is present.
         if (FabricLoader.getInstance().isModLoaded("cloth-config"))
@@ -24,7 +26,9 @@ public class LmpMcClient implements ClientModInitializer
 
         // Read-only client capture seam; native core intake drains on the client thread.
         ClientCapture.init();
+        ClientConfigCommand.register();
         ClientLmp.register();
+        ServerHitboxRenderer.register();
         DemoWindowPlacement.register();
     }
 }

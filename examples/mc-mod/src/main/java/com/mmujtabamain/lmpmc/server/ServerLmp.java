@@ -8,8 +8,12 @@ import com.mmujtabamain.lmpmc.lmp.LmpPayload;
 import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
 import com.mmujtabamain.lmpmc.lmp.LmpServerSession;
 import com.mmujtabamain.lmpmc.lmp.LmpTime;
+import com.mmujtabamain.lmpmc.mixin.ConnectionAccessor;
+import com.mmujtabamain.lmpmc.mixin.ServerCommonPacketListenerImplAccessor;
 import com.mmujtabamain.lmpmc.natives.LmpConfig;
 import com.mmujtabamain.lmpmc.natives.NativeLoader;
+import com.mmujtabamain.lmpmc.net.DelayHandler;
+import io.netty.channel.Channel;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -17,8 +21,10 @@ import java.net.SocketAddress;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.Connection;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -43,9 +49,11 @@ public final class ServerLmp
     private static final AtomicLong outboundSendFailures = new AtomicLong();
     private static final AtomicLong tickFailures = new AtomicLong();
     private static final AtomicLong observerFailures = new AtomicLong();
+    private static final AtomicLong timingFailures = new AtomicLong();
 
     private static boolean registered;
     private static volatile LmpServerSession session;
+    private static volatile int appliedProcessingDelayMs;
     private static final Map<Integer, PlayerHandle> byEntityId = new HashMap<>();
     private static final Map<Integer, PlayerHandle> byConnId = new HashMap<>();
     private static final Map<Connection, PlayerHandle> byConnection = new HashMap<>();
@@ -73,6 +81,29 @@ public final class ServerLmp
         {
             // Intentionally empty: captured owner-thread snapshot path tracks upstream sequences.
         });
+        // Simulated processing delay is installed for every player independently of native
+        // availability and of the capture observer.
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> installDelay(handler));
+    }
+
+    private static void installDelay(ServerGamePacketListenerImpl handler)
+    {
+        try
+        {
+            Connection connection =
+                ((ServerCommonPacketListenerImplAccessor) handler).lmp$captureConnection();
+            if (connection == null || connection.isMemoryConnection()) return;
+            Channel channel = ((ConnectionAccessor) connection).lmp$channel();
+            if (channel == null || channel.pipeline().get(DelayHandler.NAME) != null) return;
+            channel.pipeline().addFirst(DelayHandler.NAME, new DelayHandler(
+                new DelayHandler.Direction(
+                    () -> ServerSettingsHolder.get().processingDelayMs), null));
+        }
+        catch (Throwable failure)
+        {
+            LmpMc.LOGGER.warn("LMP MC: could not install server processing delay: {}",
+                failure.toString());
+        }
     }
 
     private static final class Observer implements ServerCaptureObserver
@@ -94,7 +125,10 @@ public final class ServerLmp
                 LmpServerSession created = new LmpServerSession(LmpConfig.defaults(), run,
                     ServerLmp::sendOutbound);
                 session = created;
-                LmpMc.LOGGER.info("LMP server preview coordination started (run {})", run);
+                applyTiming(created, ServerSettingsHolder.get().processingDelayMs, false);
+                LmpMc.LOGGER.info(
+                    "LMP server preview coordination started (run {}, processing delay {} ms)",
+                    run, ServerSettingsHolder.get().processingDelayMs);
             }
             catch (Throwable failure)
             {
@@ -234,6 +268,11 @@ public final class ServerLmp
             if (!current.isOwnerThread()) return;
             try
             {
+                int configured = ServerSettingsHolder.get().processingDelayMs;
+                if (configured != appliedProcessingDelayMs)
+                {
+                    applyTiming(current, configured, true);
+                }
                 current.tick(LmpTime.monotonicMicros());
             }
             catch (Throwable failure)
@@ -244,6 +283,30 @@ public final class ServerLmp
                     LmpMc.LOGGER.warn("LMP server tick failed: {}", failure.toString());
                 }
             }
+        }
+    }
+
+    /** Called after a server config command changes a setting; applies timing immediately. */
+    public static void onSettingChanged(String name)
+    {
+        if (!"processingDelayMs".equalsIgnoreCase(name)) return;
+        LmpServerSession current = session;
+        if (current == null || current.isClosed() || !current.isOwnerThread()) return;
+        applyTiming(current, ServerSettingsHolder.get().processingDelayMs, true);
+    }
+
+    private static void applyTiming(LmpServerSession current, int processingDelayMs,
+        boolean advertise)
+    {
+        try
+        {
+            current.applyTiming(processingDelayMs, advertise);
+            appliedProcessingDelayMs = processingDelayMs;
+        }
+        catch (Throwable failure)
+        {
+            timingFailures.incrementAndGet();
+            LmpMc.LOGGER.warn("LMP server timing update failed: {}", failure.toString());
         }
     }
 
@@ -414,4 +477,6 @@ public final class ServerLmp
     public static long tickFailureCount() { return tickFailures.get(); }
 
     public static long observerFailureCount() { return observerFailures.get(); }
+
+    public static long timingFailureCount() { return timingFailures.get(); }
 }

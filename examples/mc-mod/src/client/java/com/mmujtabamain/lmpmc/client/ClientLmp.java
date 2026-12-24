@@ -7,11 +7,14 @@ import com.mmujtabamain.lmpmc.lmp.LmpClientSession;
 import com.mmujtabamain.lmpmc.lmp.LmpPayload;
 import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
 import com.mmujtabamain.lmpmc.lmp.LmpTime;
+import com.mmujtabamain.lmpmc.mixin.ConnectionAccessor;
 import com.mmujtabamain.lmpmc.natives.LmpConfig;
 import com.mmujtabamain.lmpmc.natives.NativeLmp;
 import com.mmujtabamain.lmpmc.natives.NativeLoader;
+import com.mmujtabamain.lmpmc.net.DelayHandler;
 import com.mmujtabamain.lmpmc.peer.PeerLinkManagerTransport;
 import com.mmujtabamain.lmpmc.preview.PreviewClock;
+import io.netty.channel.Channel;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -20,6 +23,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.network.Connection;
 
 /**
  * Client play-session lifecycle and transport wiring for the reduced LMP preview surface.
@@ -35,6 +39,7 @@ public final class ClientLmp
 
     private static boolean registered;
     private static volatile LmpClientSession session;
+    private static volatile boolean appliedLmp = true;
     private static volatile ClientCaptureSink installedSink;
     private static final ConcurrentLinkedQueue<PendingRecord> pendingInbound =
         new ConcurrentLinkedQueue<>();
@@ -93,7 +98,11 @@ public final class ClientLmp
         installedSink = captureSink;
         ClientCapture.setSink(captureSink);
 
-        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> startSession(client));
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) ->
+        {
+            installDelay(handler.getConnection());
+            startSession(client);
+        });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> stopSession("disconnect"));
 
         ClientPlayNetworking.registerGlobalReceiver(LmpPayload.TYPE, (payload, context) ->
@@ -163,10 +172,13 @@ public final class ClientLmp
             };
             LmpClientSession created = new LmpClientSession(LmpConfig.defaults(),
                 NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, environment, clock, upstream,
-                PeerLinkManagerTransport::create);
+                () -> PeerLinkManagerTransport.create(
+                    () -> ClientSettingsHolder.get().receivingDelayMs,
+                    () -> ClientSettingsHolder.get().sendingDelayMs));
             session = created;
             long now = LmpTime.monotonicMicros();
-            if (!created.start(0, now))
+            boolean startEnabled = ClientSettingsHolder.get().lmp;
+            if (!created.start(0, now, startEnabled))
             {
                 session = null;
                 sessionStartFailures.incrementAndGet();
@@ -174,7 +186,9 @@ public final class ClientLmp
                 created.close();
                 return;
             }
-            LmpMc.LOGGER.info("LMP preview session started (peer port {})", created.peerPort());
+            appliedLmp = startEnabled;
+            LmpMc.LOGGER.info("LMP preview session started (LMP {}, peer port {})",
+                startEnabled ? "on" : "off", created.peerPort());
         }
         catch (Throwable failure)
         {
@@ -188,6 +202,7 @@ public final class ClientLmp
     {
         LmpClientSession current = session;
         session = null;
+        appliedLmp = true;
         pendingInbound.clear();
         pendingInboundCount.set(0);
         consecutiveTickFailures.set(0);
@@ -269,6 +284,7 @@ public final class ClientLmp
         {
             long now = LmpTime.monotonicMicros();
             lastTickMicros.set(now);
+            applySettings(current, now);
             drainPendingInbound();
             current.tick(now);
             consecutiveTickFailures.set(0);
@@ -286,6 +302,59 @@ public final class ClientLmp
             {
                 stopSession("tick-failure");
             }
+        }
+    }
+
+    /** Applies a settings change immediately when called on the client owner thread. */
+    public static void onSettingsChanged()
+    {
+        try
+        {
+            LmpClientSession current = session;
+            if (current == null || !current.isActive() || !current.isOwnerThread()) return;
+            applySettings(current, LmpTime.monotonicMicros());
+        }
+        catch (Throwable failure)
+        {
+            tickFailures.incrementAndGet();
+        }
+    }
+
+    private static void applySettings(LmpClientSession current, long now)
+    {
+        boolean want = ClientSettingsHolder.get().lmp;
+        if (want == appliedLmp) return;
+        boolean ok = current.setEnabled(want, now);
+        if (ok)
+        {
+            appliedLmp = want;
+            LmpMc.LOGGER.info("LMP preview switched {} live", want ? "on" : "off");
+        }
+        else
+        {
+            appliedLmp = want;
+            LmpMc.LOGGER.warn("LMP preview failed to switch {} (staying fail-closed)",
+                want ? "on" : "off");
+        }
+    }
+
+    /** Installs the live simulated connection delay once at the head of the play connection. */
+    private static void installDelay(Connection connection)
+    {
+        try
+        {
+            if (connection == null || connection.isMemoryConnection()) return;
+            Channel channel = ((ConnectionAccessor) connection).lmp$channel();
+            if (channel == null) return;
+            if (channel.pipeline().get(DelayHandler.NAME) != null) return;
+            channel.pipeline().addFirst(DelayHandler.NAME, new DelayHandler(
+                new DelayHandler.Direction(() -> ClientSettingsHolder.get().receivingDelayMs),
+                new DelayHandler.Direction(() -> ClientSettingsHolder.get().sendingDelayMs)));
+        }
+        catch (Throwable failure)
+        {
+            LmpMc.LOGGER.warn("LMP MC: could not install simulated connection delay: {}",
+                failure.toString());
         }
     }
 
