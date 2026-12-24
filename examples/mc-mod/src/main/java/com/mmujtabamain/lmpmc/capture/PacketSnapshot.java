@@ -16,7 +16,13 @@ public sealed interface PacketSnapshot
         PacketSnapshot.ClientCommand, PacketSnapshot.BlockUpdate, PacketSnapshot.SectionBlocksUpdate,
         PacketSnapshot.BlockChangedAck, PacketSnapshot.BlockDestruction, PacketSnapshot.BlockEvent,
         PacketSnapshot.LevelEvent, PacketSnapshot.LevelParticles, PacketSnapshot.Sound,
-        PacketSnapshot.SoundEntity, PacketSnapshot.Explode, PacketSnapshot.Animate
+        PacketSnapshot.SoundEntity, PacketSnapshot.Explode, PacketSnapshot.Animate,
+        PacketSnapshot.SetCarriedItem, PacketSnapshot.EntityPositionSync, PacketSnapshot.MoveEntity,
+        PacketSnapshot.TeleportEntity, PacketSnapshot.RotateHead, PacketSnapshot.SetEntityData,
+        PacketSnapshot.SetEquipment, PacketSnapshot.AddEntity, PacketSnapshot.RemoveEntities,
+        PacketSnapshot.Respawn, PacketSnapshot.PlayerInfoUpdate, PacketSnapshot.PlayerInfoRemove,
+        PacketSnapshot.PlayerPosition, PacketSnapshot.PlayerRotation, PacketSnapshot.SetHeldSlot,
+        PacketSnapshot.SetEntityMotion
 {
     PlayerIdentity playerIdentity();
 
@@ -65,14 +71,32 @@ public sealed interface PacketSnapshot
     }
 
     record MoveVehicle(PlayerIdentity playerIdentity, long connectionId, long sequence, WireFlow flow,
-        String packetTypeId, double x, double y, double z, float yRot, float xRot, boolean onGround)
-        implements PacketSnapshot
+        String packetTypeId, double x, double y, double z, float yRot, float xRot, boolean onGround,
+        int entityId) implements PacketSnapshot
     {
+        /** Clientbound move-vehicle has no entity id on the wire; owner thread resolves it. */
+        public static final int UNKNOWN_ENTITY_ID = -1;
+
+        public MoveVehicle(PlayerIdentity playerIdentity, long connectionId, long sequence,
+            WireFlow flow, String packetTypeId, double x, double y, double z, float yRot,
+            float xRot, boolean onGround)
+        {
+            this(playerIdentity, connectionId, sequence, flow, packetTypeId, x, y, z, yRot, xRot,
+                onGround, UNKNOWN_ENTITY_ID);
+        }
+
         public MoveVehicle(long connectionId, long sequence, WireFlow flow, String packetTypeId,
             double x, double y, double z, float yRot, float xRot, boolean onGround)
         {
             this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, x, y, z, yRot,
-                xRot, onGround);
+                xRot, onGround, UNKNOWN_ENTITY_ID);
+        }
+
+        public MoveVehicle(long connectionId, long sequence, WireFlow flow, String packetTypeId,
+            double x, double y, double z, float yRot, float xRot, boolean onGround, int entityId)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, x, y, z, yRot,
+                xRot, onGround, entityId);
         }
     }
 
@@ -347,6 +371,206 @@ public sealed interface PacketSnapshot
             int entityId, int action)
         {
             this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, entityId, action);
+        }
+    }
+
+    record SetCarriedItem(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, int slot) implements PacketSnapshot
+    {
+        public SetCarriedItem(long connectionId, long sequence, WireFlow flow, String packetTypeId,
+            int slot)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, slot);
+        }
+    }
+
+    record EntityPositionSync(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, int entityId, double x, double y, double z, float yRot,
+        float xRot, float yHeadRot, boolean onGround, int stepCount, String pathType)
+        implements PacketSnapshot
+    {
+        public EntityPositionSync(long connectionId, long sequence, WireFlow flow,
+            String packetTypeId, int entityId, double x, double y, double z, float yRot,
+            float xRot, float yHeadRot, boolean onGround, int stepCount, String pathType)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, entityId, x, y,
+                z, yRot, xRot, yHeadRot, onGround, stepCount, pathType);
+        }
+    }
+
+    record MoveEntity(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, int entityId, int stepCount, boolean hasDeltaX,
+        boolean hasDeltaZ, OwnedBytes deltaBytes, boolean deltaTruncated, float yRot, float xRot,
+        boolean onGround, boolean hasPosition, boolean hasRotation) implements PacketSnapshot
+    {
+        public MoveEntity(long connectionId, long sequence, WireFlow flow, String packetTypeId,
+            int entityId, int stepCount, boolean hasDeltaX, boolean hasDeltaZ,
+            OwnedBytes deltaBytes, boolean deltaTruncated, float yRot, float xRot,
+            boolean onGround, boolean hasPosition, boolean hasRotation)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, entityId,
+                stepCount, hasDeltaX, hasDeltaZ, deltaBytes, deltaTruncated, yRot, xRot, onGround,
+                hasPosition, hasRotation);
+        }
+    }
+
+    record TeleportEntity(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, int entityId, double x, double y, double z,
+        double deltaX, double deltaY, double deltaZ, float yRot, float xRot, int relativesMask,
+        boolean onGround) implements PacketSnapshot
+    {
+        public TeleportEntity(long connectionId, long sequence, WireFlow flow,
+            String packetTypeId, int entityId, double x, double y, double z, double deltaX,
+            double deltaY, double deltaZ, float yRot, float xRot, int relativesMask,
+            boolean onGround)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, entityId, x, y,
+                z, deltaX, deltaY, deltaZ, yRot, xRot, relativesMask, onGround);
+        }
+    }
+
+    record RotateHead(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, int entityId, float yHeadRot)
+        implements PacketSnapshot
+    {
+        public RotateHead(long connectionId, long sequence, WireFlow flow, String packetTypeId,
+            int entityId, float yHeadRot)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, entityId,
+                yHeadRot);
+        }
+    }
+
+    record SetEntityData(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, int entityId, boolean hasSharedFlags,
+        byte sharedFlags, boolean hasPose, int poseId, boolean hasLivingFlags, byte livingFlags)
+        implements PacketSnapshot
+    {
+        public SetEntityData(long connectionId, long sequence, WireFlow flow,
+            String packetTypeId, int entityId, boolean hasSharedFlags, byte sharedFlags,
+            boolean hasPose, int poseId, boolean hasLivingFlags, byte livingFlags)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, entityId,
+                hasSharedFlags, sharedFlags, hasPose, poseId, hasLivingFlags, livingFlags);
+        }
+    }
+
+    record SetEquipment(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, int entityId, EquipmentUpdateBatch updates)
+        implements PacketSnapshot
+    {
+        public SetEquipment(long connectionId, long sequence, WireFlow flow,
+            String packetTypeId, int entityId, EquipmentUpdateBatch updates)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, entityId, updates);
+        }
+    }
+
+    record AddEntity(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, int entityId, String uuid, String entityTypeId,
+        boolean player, double x, double y, double z, float yRot, float xRot, float yHeadRot)
+        implements PacketSnapshot
+    {
+        public AddEntity(long connectionId, long sequence, WireFlow flow, String packetTypeId,
+            int entityId, String uuid, String entityTypeId, boolean player, double x, double y,
+            double z, float yRot, float xRot, float yHeadRot)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, entityId, uuid,
+                entityTypeId, player, x, y, z, yRot, xRot, yHeadRot);
+        }
+    }
+
+    record RemoveEntities(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, EntityIdBatch entityIds) implements PacketSnapshot
+    {
+        public RemoveEntities(long connectionId, long sequence, WireFlow flow,
+            String packetTypeId, EntityIdBatch entityIds)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, entityIds);
+        }
+    }
+
+    record Respawn(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, String dimension, String dimensionType,
+        String gameType, String previousGameType, boolean flat, int portalCooldown,
+        int seaLevel, byte dataToKeep) implements PacketSnapshot
+    {
+        public Respawn(long connectionId, long sequence, WireFlow flow, String packetTypeId,
+            String dimension, String dimensionType, String gameType, String previousGameType,
+            boolean flat, int portalCooldown, int seaLevel, byte dataToKeep)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, dimension,
+                dimensionType, gameType, previousGameType, flat, portalCooldown, seaLevel,
+                dataToKeep);
+        }
+    }
+
+    record PlayerInfoUpdate(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, boolean addPlayer, PlayerInfoBatch entries)
+        implements PacketSnapshot
+    {
+        public PlayerInfoUpdate(long connectionId, long sequence, WireFlow flow,
+            String packetTypeId, boolean addPlayer, PlayerInfoBatch entries)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, addPlayer,
+                entries);
+        }
+    }
+
+    record PlayerInfoRemove(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, OwnedStrings profileIds) implements PacketSnapshot
+    {
+        public PlayerInfoRemove(long connectionId, long sequence, WireFlow flow,
+            String packetTypeId, OwnedStrings profileIds)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, profileIds);
+        }
+    }
+
+    record PlayerPosition(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, int entityId, double x, double y, double z,
+        float yRot, float xRot, int relativesMask) implements PacketSnapshot
+    {
+        public PlayerPosition(long connectionId, long sequence, WireFlow flow,
+            String packetTypeId, int entityId, double x, double y, double z, float yRot,
+            float xRot, int relativesMask)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, entityId, x, y,
+                z, yRot, xRot, relativesMask);
+        }
+    }
+
+    record PlayerRotation(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, float yRot, boolean relativeY, float xRot,
+        boolean relativeX) implements PacketSnapshot
+    {
+        public PlayerRotation(long connectionId, long sequence, WireFlow flow,
+            String packetTypeId, float yRot, boolean relativeY, float xRot, boolean relativeX)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, yRot, relativeY,
+                xRot, relativeX);
+        }
+    }
+
+    record SetHeldSlot(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, int slot) implements PacketSnapshot
+    {
+        public SetHeldSlot(long connectionId, long sequence, WireFlow flow, String packetTypeId,
+            int slot)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, slot);
+        }
+    }
+
+    record SetEntityMotion(PlayerIdentity playerIdentity, long connectionId, long sequence,
+        WireFlow flow, String packetTypeId, int entityId, double deltaX, double deltaY,
+        double deltaZ) implements PacketSnapshot
+    {
+        public SetEntityMotion(long connectionId, long sequence, WireFlow flow,
+            String packetTypeId, int entityId, double deltaX, double deltaY, double deltaZ)
+        {
+            this(PlayerIdentity.NONE, connectionId, sequence, flow, packetTypeId, entityId,
+                deltaX, deltaY, deltaZ);
         }
     }
 }

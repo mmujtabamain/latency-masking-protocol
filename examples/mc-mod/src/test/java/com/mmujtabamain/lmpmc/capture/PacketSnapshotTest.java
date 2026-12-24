@@ -1,5 +1,6 @@
 package com.mmujtabamain.lmpmc.capture;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -28,7 +29,11 @@ class PacketSnapshotTest
                     || componentType == WireFlow.class
                     || componentType == PlayerIdentity.class
                     || componentType == OwnedBytes.class
-                    || componentType == BlockUpdateBatch.class;
+                    || componentType == BlockUpdateBatch.class
+                    || componentType == EquipmentUpdateBatch.class
+                    || componentType == EntityIdBatch.class
+                    || componentType == PlayerInfoBatch.class
+                    || componentType == OwnedStrings.class;
                 assertTrue(owned, type.getSimpleName() + "." + component.getName()
                     + " retains non-owned type " + componentType.getName());
                 assertFalse(componentType.isArray());
@@ -54,6 +59,29 @@ class PacketSnapshotTest
         assertEquals(10L, batch.get(0).blockPos());
         assertEquals(2, batch.get(0).blockStateId());
         assertEquals(1, batch.size());
+    }
+
+    @Test
+    void immutableBatchesAndStringsDoNotTrackSourceMutation()
+    {
+        int[] ids = { 4, 5 };
+        EntityIdBatch entityIds = new EntityIdBatch(ids);
+        ids[0] = 99;
+        assertEquals(4, entityIds.get(0));
+        assertArrayEquals(new int[] { 4, 5 }, entityIds.toIntArray());
+
+        PlayerInfoEntry[] entries = { new PlayerInfoEntry("uuid-a", "Alice") };
+        PlayerInfoBatch info = new PlayerInfoBatch(entries);
+        entries[0] = null;
+        assertEquals("Alice", info.get(0).name());
+
+        String[] strings = { "a", "b" };
+        OwnedStrings owned = new OwnedStrings(strings);
+        strings[0] = "mutated";
+        assertEquals("a", owned.get(0));
+        var list = owned.toList();
+        list.set(0, "changed");
+        assertEquals("a", owned.get(0));
     }
 
     @Test
