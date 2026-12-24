@@ -44,8 +44,44 @@ dependencies {
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.10.0"
 }
 
+def lmpHostPlatform = {
+	def os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT)
+	def arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT)
+	def archKey = (arch == "aarch64" || arch == "arm64") ? "aarch64"
+		: (arch == "x86_64" || arch == "amd64") ? "x86_64" : arch
+	if (os.contains("mac") || os.contains("darwin")) return "macos-" + archKey
+	if (os.contains("win")) return "windows-" + archKey
+	return "linux-" + archKey
+}
+
+tasks.register("buildNative") {
+	group = "build"
+	description = "Build and stage the host liblmpjni into build/native/<platform>"
+	doLast {
+		def platform = project.hasProperty("lmpNativePlatform")
+			? project.property("lmpNativePlatform").toString() : lmpHostPlatform()
+		def script = file("../../protocol/ffi/build_native.sh")
+		if (!script.exists()) {
+			throw new GradleException("Missing native build script: ${script}")
+		}
+		def outRoot = layout.buildDirectory.dir("native").get().asFile
+		outRoot.mkdirs()
+		def process = new ProcessBuilder("bash", script.absolutePath, outRoot.absolutePath, platform)
+			.inheritIO()
+			.start()
+		def status = process.waitFor()
+		if (status != 0) {
+			throw new GradleException("protocol/ffi/build_native.sh failed with exit code ${status}")
+		}
+	}
+}
+
 test {
 	useJUnitPlatform()
+	def nativeDir = project.hasProperty("lmpNativeDir") ? project.property("lmpNativeDir") : null
+	if (nativeDir != null) {
+		systemProperty "lmp.native.dir", nativeDir.toString()
+	}
 }
 
 processResources {

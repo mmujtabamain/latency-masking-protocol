@@ -91,6 +91,24 @@ public final class PreviewPolicy
         return metrics;
     }
 
+    /** Snapshot of all block positions currently tracked by the overlay (active/pending/barrier). */
+    public List<Long> previewedBlockPositions()
+    {
+        List<Long> positions = new ArrayList<>();
+        for (Entry entry : blocks.entries())
+        {
+            positions.add(entry.blockPos);
+        }
+        return positions;
+    }
+
+    /** Currently cached confirmed movement state for an entity, or null if none is cached. */
+    public MovementState confirmedMovementState(int entityId)
+    {
+        PlayerEntry entry = overlay.player(entityId);
+        return entry == null || !entry.movement.hasConfirmed ? null : entry.movement.confirmed;
+    }
+
     // ---------------------------------------------------------------------
     // Incoming previews
     // ---------------------------------------------------------------------

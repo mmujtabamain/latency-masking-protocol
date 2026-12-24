@@ -10,6 +10,7 @@ import com.mmujtabamain.lmpmc.capture.OwnerThreadCapturePump;
 import com.mmujtabamain.lmpmc.capture.OwnerThreadIntake;
 import com.mmujtabamain.lmpmc.capture.PacketSnapshot;
 import com.mmujtabamain.lmpmc.capture.PreHandleGate;
+import com.mmujtabamain.lmpmc.capture.SnapshotPolicyGates;
 import com.mmujtabamain.lmpmc.capture.mc.ClientMovementObserver;
 import com.mmujtabamain.lmpmc.capture.mc.ClientPredictionObserver;
 import com.mmujtabamain.lmpmc.capture.mc.ClientStatusObserver;
@@ -47,6 +48,8 @@ public final class ClientCapture
     private static ClientPredictionObserver predictionObserver;
     private static ClientLevel observedLevel;
     private static boolean movementBaselinePending;
+    private static volatile ClientCaptureSink sink;
+    private static long sinkFailures;
 
     private ClientCapture() { }
 
@@ -56,9 +59,9 @@ public final class ClientCapture
 
         OwnerThreadIntake ownerIntake = new OwnerThreadIntake(OWNER_INTAKE_CAPACITY, Thread.currentThread());
         // Policy gates belong to the owner-thread pump, never to the packet tap.
+        SnapshotPolicyGates gates = new SnapshotPolicyGates();
         OwnerThreadCapturePump ownerPump = new OwnerThreadCapturePump(ownerIntake,
-            DuplicateGate.NONE, PreHandleGate.NONE,
-            ClientCapture::acceptOwnerSnapshot);
+            gates, gates, ClientCapture::acceptOwnerSnapshot);
         CaptureMiddleware capture = new CaptureMiddleware(ownerIntake::offer,
             CONNECTION_QUEUE_CAPACITY, "lmp-capture-worker", true);
 
@@ -94,6 +97,18 @@ public final class ClientCapture
                 ownerPump.drain(DRAIN_BUDGET_PER_TICK);
                 tickObservers(client);
                 observations.drain(DRAIN_BUDGET_PER_TICK, ClientCapture::acceptOwnerObservation);
+                ClientCaptureSink currentSink = sink;
+                if (currentSink != null)
+                {
+                    try
+                    {
+                        currentSink.onTickEnd(client);
+                    }
+                    catch (Throwable ignored)
+                    {
+                        sinkFailures++;
+                    }
+                }
             }
             catch (Throwable ignored)
             {
@@ -110,6 +125,16 @@ public final class ClientCapture
     public static void detach(Connection connection)
     {
         ConnectionCaptureHooks.detach(connection);
+    }
+
+    public static void setSink(ClientCaptureSink newSink)
+    {
+        sink = newSink;
+    }
+
+    public static long sinkFailureCount()
+    {
+        return sinkFailures;
     }
 
     public static boolean isCaptureEnabled()
@@ -256,12 +281,33 @@ public final class ClientCapture
         {
             resetClientObservers(true);
         }
+        ClientCaptureSink currentSink = sink;
+        if (currentSink != null)
+        {
+            try
+            {
+                currentSink.onSnapshot(snapshot);
+            }
+            catch (Throwable ignored)
+            {
+                sinkFailures++;
+            }
+        }
     }
 
-    /** Owner-thread observation sink extension point for the future LMP policy layer. */
+    /** Owner-thread observation sink extension point for the LMP client session. */
     private static void acceptOwnerObservation(CaptureObservation observation)
     {
-        // Placeholder only: preview policy/native wiring is intentionally outside this branch.
+        ClientCaptureSink currentSink = sink;
+        if (currentSink == null) return;
+        try
+        {
+            currentSink.onObservation(observation);
+        }
+        catch (Throwable ignored)
+        {
+            sinkFailures++;
+        }
     }
 
     static CaptureMiddleware middleware()

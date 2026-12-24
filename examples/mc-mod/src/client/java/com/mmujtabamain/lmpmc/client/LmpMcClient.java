@@ -22,9 +22,8 @@ public class LmpMcClient implements ClientModInitializer
             LmpMc.LOGGER.warn("Cloth Config is not installed; LMP MC client config screen is disabled");
         }
 
-        // Read-only client outgoing capture seam; native core intake drains on the client thread.
+        // Read-only client capture seam; native core intake drains on the client thread.
         ClientCapture.init();
-
-        // TODO: register your events, HUD renderers, mixins, particles, etc. here.
+        ClientLmp.register();
     }
 }
