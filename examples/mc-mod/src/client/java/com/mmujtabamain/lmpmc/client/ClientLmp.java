@@ -164,15 +164,16 @@ public final class ClientLmp
             LmpClientSession created = new LmpClientSession(LmpConfig.defaults(),
                 NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, environment, clock, upstream,
                 PeerLinkManagerTransport::create);
+            session = created;
             long now = LmpTime.monotonicMicros();
             if (!created.start(0, now))
             {
+                session = null;
                 sessionStartFailures.incrementAndGet();
                 LmpMc.LOGGER.warn("LMP preview disabled: peer listener or native client could not start");
                 created.close();
                 return;
             }
-            session = created;
             LmpMc.LOGGER.info("LMP preview session started (peer port {})", created.peerPort());
         }
         catch (Throwable failure)
