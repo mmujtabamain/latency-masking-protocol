@@ -2,7 +2,7 @@ package com.mmujtabamain.lmpnetplay.speculative;
 
 import com.mmujtabamain.lmpnetplay.Trace;
 import com.mmujtabamain.lmpnetplay.action.Results;
-import com.mmujtabamain.lmpnetplay.lmp.Operations;
+import com.mmujtabamain.lmpnetplay.lmp.CoreClient;
 import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.HashMap;
@@ -25,7 +25,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * hidden server, and what that gives off is shown at once. When the real server's results come,
  * those already shown are skipped and its blocks stand. Everything here is on the client thread.
  */
-public final class Speculation implements Operations.Handler {
+public final class Speculation implements CoreClient.OperationsHandler {
 	/** This client's game, as far as an action needs it. */
 	public interface Game {
 		/** Runs on the client thread, soon. */
@@ -174,11 +174,11 @@ public final class Speculation implements Operations.Handler {
 	}
 
 	@Override
-	public void settle(long publisher, long sequence, Operations.Outcome outcome) {
+	public void settle(long publisher, long sequence, CoreClient.OperationOutcome outcome) {
 		Trace.log("client-settle", outcome.toString(), publisher, sequence);
 		Op op = new Op(publisher, sequence);
 		undecided.remove(op);
-		if (outcome == Operations.Outcome.ACCEPTED) results.arriving(op);
+		if (outcome == CoreClient.OperationOutcome.ACCEPTED) results.arriving(op);
 		else finish(op);
 	}
 

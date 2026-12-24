@@ -1,7 +1,7 @@
 package com.mmujtabamain.lmpnetplay.client;
 
 import com.mmujtabamain.lmpnetplay.action.Action;
-import com.mmujtabamain.lmpnetplay.lmp.LmpClient;
+import com.mmujtabamain.lmpnetplay.lmp.CoreClient;
 import com.mmujtabamain.lmpnetplay.speculative.Actor;
 import com.mmujtabamain.lmpnetplay.speculative.Speculation;
 import com.mmujtabamain.lmpnetplay.speculative.SpeculativeServer;
@@ -31,12 +31,12 @@ import net.minecraft.world.level.block.state.BlockState;
 /** The running Minecraft client, as {@link Speculation} sees it. Client thread only. */
 public final class ClientGame implements Speculation.Game {
 	private static final double NEAR = 48; // blocks: whose actions the hidden server is kept ready for
-	private final LmpClient core;
+	private final CoreClient core;
 	private final Minecraft mc = Minecraft.getInstance();
 	private static boolean dispatching;
 	private static boolean swung;
 
-	ClientGame(LmpClient core) {
+	ClientGame(CoreClient core) {
 		this.core = core;
 	}
 
@@ -64,7 +64,7 @@ public final class ClientGame implements Speculation.Game {
 	public Actor player(long publisher) {
 		RemotePlayer p = remote(publisher);
 		if (p == null) return null;
-		LmpClient.Publisher known = core.publisher(publisher);
+		CoreClient.Publisher known = core.publisher(publisher);
 		Action newest = known == null ? null : Action.decode(known.elementAt(known.newest));
 		// Their own newest place and look, as long as it is near where the real server has them.
 		if (newest != null && p.getPositionCodec().getBase().distanceToSqr(newest.x(), newest.y(), newest.z()) > 16 * 16) newest = null;
@@ -74,7 +74,7 @@ public final class ClientGame implements Speculation.Game {
 	@Override
 	public Collection<Actor> others() {
 		List<Actor> all = new ArrayList<>();
-		for (LmpClient.Publisher known : core.publishers()) {
+		for (CoreClient.Publisher known : core.publishers()) {
 			RemotePlayer p = remote(known.session);
 			if (p != null && p.distanceToSqr(mc.player) < NEAR * NEAR) all.add(actor(p, Action.decode(known.elementAt(known.newest)), false));
 		}

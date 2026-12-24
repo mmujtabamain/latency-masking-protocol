@@ -2,9 +2,8 @@ package com.mmujtabamain.lmpnetplay.bot;
 
 import com.mmujtabamain.lmpnetplay.action.Action;
 import com.mmujtabamain.lmpnetplay.speculative.Carried;
-import com.mmujtabamain.lmpnetplay.lmp.Operations;
 import com.mmujtabamain.lmpnetplay.lmp.Lmp;
-import com.mmujtabamain.lmpnetplay.lmp.LmpClient;
+import com.mmujtabamain.lmpnetplay.lmp.CoreClient;
 import com.mmujtabamain.lmpnetplay.lmp.LmpConfig;
 import com.mmujtabamain.lmpnetplay.net.LmpPayload;
 import com.mmujtabamain.lmpnetplay.net.PeerNet;
@@ -53,7 +52,7 @@ public final class LmpBot {
 	final LmpConfig config = new LmpConfig();
 	final ConcurrentLinkedQueue<Runnable> tasks = new ConcurrentLinkedQueue<>();
 	final PeerNet peers;
-	final LmpClient lmp;
+	final CoreClient lmp;
 	Channel channel;
 	int compressionThreshold = -1;
 	volatile Phase phase = Phase.LOGIN;
@@ -71,7 +70,7 @@ public final class LmpBot {
 	/** Actions of the other bot seen here (spec 9.8), by outcome, and vanilla swings. */
 	int shown, accepted, rejected, expired, completed, swings;
 	/** This bot's screen, when it runs a hidden server (BotScreen). */
-	Operations.Handler screen;
+	CoreClient.OperationsHandler screen;
 	java.util.function.Consumer<ByteBuf> game;
 	int entity;
 	long serverRtt = 2_000;
@@ -120,7 +119,7 @@ public final class LmpBot {
 			}
 		});
 		int port = peers.listen(0);
-		this.lmp = new LmpClient(config, new LmpClient.Host() {
+		this.lmp = new CoreClient(config, new CoreClient.Host() {
 			public void sendUpstream(int ch, byte[] record) {
 				sendPayload("lmp-netplay:lmp", out -> LmpPayload.CODEC.encode(out, new LmpPayload(ch, record)));
 			}
@@ -138,13 +137,13 @@ public final class LmpBot {
 			}
 		}, port != 0 ? mode : mode & ~Lmp.MODE_PEERS);
 		this.peerPort = port;
-		lmp.operations(new Operations.Handler() {
+		lmp.operations(new CoreClient.OperationsHandler() {
 			public void preview(long publisher, long sequence, byte[] payload) {
 				shown++;
 				if (screen != null) screen.preview(publisher, sequence, payload);
 			}
 
-			public void settle(long publisher, long sequence, Operations.Outcome outcome) {
+			public void settle(long publisher, long sequence, CoreClient.OperationOutcome outcome) {
 				switch (outcome) {
 					case ACCEPTED -> accepted++;
 					case REJECTED -> rejected++;
@@ -438,6 +437,7 @@ public final class LmpBot {
 	}
 
 	void close() {
+		lmp.close();
 		peers.close();
 		if (channel != null) channel.close();
 	}

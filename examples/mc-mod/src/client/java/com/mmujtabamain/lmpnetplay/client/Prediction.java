@@ -2,7 +2,9 @@ package com.mmujtabamain.lmpnetplay.client;
 
 import com.mmujtabamain.lmpnetplay.Trace;
 import com.mmujtabamain.lmpnetplay.action.Action;
-import com.mmujtabamain.lmpnetplay.lmp.LmpClient;
+import com.mmujtabamain.lmpnetplay.lmp.CoreClient;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.WeakHashMap;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.world.entity.Entity;
@@ -14,16 +16,16 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class Prediction {
 	private static final WeakHashMap<RemotePlayer, Prediction> active = new WeakHashMap<>();
-	private static final WeakHashMap<LmpClient.Publisher, Long> teleported = new WeakHashMap<>();
-	private final LmpClient.Publisher publisher;
+	private static final Map<Long, Long> teleported = new HashMap<>();
+	private final long publisherSession;
 	private long sequence;
 	private Action shown;
 	private Vec3 position;
 	private float yaw, pitch, head;
 	private boolean sneak, sprint, swim;
 
-	private Prediction(RemotePlayer player, LmpClient.Publisher publisher) {
-		this.publisher = publisher;
+	private Prediction(RemotePlayer player, long publisherSession) {
+		this.publisherSession = publisherSession;
 		var target = player.isInterpolating() ? player.getInterpolation().target() : null;
 		position = player.getPositionCodec().getBase();
 		yaw = target != null ? target.yRot() : player.getYRot();
@@ -38,9 +40,9 @@ public final class Prediction {
 		swim = player.isSwimming();
 	}
 
-	static void show(RemotePlayer player, LmpClient.Publisher publisher, Action action) {
-		if (publisher.newest <= teleported.getOrDefault(publisher, 0L)) return;
-		Prediction state = active.computeIfAbsent(player, p -> new Prediction(p, publisher));
+	static void show(RemotePlayer player, CoreClient.Publisher publisher, Action action) {
+		if (publisher.newest <= teleported.getOrDefault(publisher.session, 0L)) return;
+		Prediction state = active.computeIfAbsent(player, p -> new Prediction(p, publisher.session));
 		if (state.sequence >= publisher.newest) return;
 		state.sequence = publisher.newest;
 		Trace.log("client-apply", "state", publisher.session, publisher.newest);
@@ -76,12 +78,12 @@ public final class Prediction {
 		return true;
 	}
 
-	static void reconcile(LmpClient core, long now) {
+	static void reconcile(CoreClient core, long now) {
 		active.entrySet().removeIf(entry -> {
 			Prediction state = entry.getValue();
 			RemotePlayer player = entry.getKey();
-			if (core != null && core.publisher(state.publisher.session) == state.publisher
-				&& state.publisher.latest(now, core.config.expiry) != null && !player.isRemoved()) return false;
+			CoreClient.Publisher current = core == null ? null : core.publisher(state.publisherSession);
+			if (current != null && current.latest(now, core.config.expiry) != null && !player.isRemoved()) return false;
 			if (!player.isRemoved()) state.restore(player);
 			return true;
 		});
@@ -100,7 +102,7 @@ public final class Prediction {
 	public static void teleport(Entity entity) {
 		Prediction state = active.remove(entity);
 		if (state != null && entity instanceof RemotePlayer player) {
-			teleported.put(state.publisher, state.sequence);
+			teleported.put(state.publisherSession, state.sequence);
 			state.restore(player);
 		}
 	}

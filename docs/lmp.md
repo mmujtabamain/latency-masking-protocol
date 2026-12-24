@@ -26,11 +26,14 @@ through the server alone.
 | `protocol/src/receiver.c3` | Ordered receivers for SPECULATIVE, AUTHORITATIVE and LATEST_STATE streams |
 | `protocol/src/covered.c3` | The COVERED receiver: previews settled by checkpoint coverage (movement) |
 | `protocol/src/membership.c3` | Dense per-group publisher and subscriber arrays with swap-delete and generations |
-| `protocol/src/server.c3` | `ServerCore`: sessions, streams, decisions, baselines, grants, relay mode, timing |
-| `protocol/src/discovery.c3` | Server-side bounded sampling, paired introductions and directional admission |
-| `protocol/src/client.c3` | `ClientCore`: subscriptions, publishing, preview authorization, reports |
-| `protocol/src/peers.c3` | Client-side discovery: candidates, cooldowns, links, Peer hello, probes |
-| `protocol/src/selection.c3` | Adaptive selection: estimates, usefulness, hysteresis, replacement |
+| `protocol/src/server.c3` | `ServerCore`: sessions, streams, decisions, baselines, grants, relay mode, timing, shared introductions |
+| `protocol/src/client.c3` | `ClientCore`: subscriptions, publishing, preview authorization, covered/operations receivers |
+| `protocol/src/link.c3` | Shared client peer-link mechanics: dial/hangup, Peer hello, probes, RTT |
+| `protocol/src/direct.c3` | Direct-preview profile in core: stream-2 operations, interest/membership, direct grants, coverage, relay, pause |
+| `protocol/src/full/discovery.c3` | `lmp_full` server policy: bounded sampling, paired introductions, directional admission |
+| `protocol/src/full/peers.c3` | `lmp_full` client policy: candidates, cooldowns, links, Peer hello, probes |
+| `protocol/src/full/selection.c3` | `lmp_full` adaptive selection: estimates, usefulness, hysteresis, replacement |
+| `protocol/ffi/` | Core-only flat C ABI, JNI shim and host native build (`lmp_full` is not linked) |
 | `protocol/src/sim.c3` | Seeded in-memory network used by the deterministic tests |
 | `examples/netplay/src/game/session.c3` | The ENet adapter: upstream and peer hosts, upstream-first servicing, modes |
 | `examples/netplay/src/game/remote.c3` | Remote rendering: replay of previewed inputs above coverage, smoothing, fallback |
@@ -40,9 +43,11 @@ The core never touches sockets or clocks: adapters feed it bytes and microsecond
 drain its outbox. That is what lets the same code run in the deterministic tests, the headless
 bot, the GUI client and the server.
 
-The wire format is specified in [spec/lmp.md](spec/lmp.md). `examples/mc-mod` implements it
-again in Java for a Minecraft mod (direct-preview profile, spec 9.7), checked against the same
-vectors ([spec/vectors.json](spec/vectors.json)).
+The wire format is specified in [spec/lmp.md](spec/lmp.md). `examples/mc-mod` is the
+direct-preview profile (spec 9.7): it calls the same C3 core through the JNI bridge in
+`protocol/ffi/`, while Java supplies only Minecraft's direct-preview policy (entity-tracking
+interest, introductions and grant rules). The full discovery policy lives in `lmp_full` and is
+used by `examples/netplay`; the mod does not link it.
 
 ## Delivery policies
 
