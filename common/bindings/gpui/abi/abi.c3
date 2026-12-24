@@ -70,19 +70,21 @@ fn GpuiDotnetApiV3* load_host_default()
 			String[] candidates = {
 				"./libgpui_dotnet.so",
 				"libgpui_dotnet.so",
+				"common/native/prebuilt/linux-x86_64/libgpui_dotnet.so",
 				"native/prebuilt/linux-x86_64/libgpui_dotnet.so",
-				"vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.so",
-				"../../native/prebuilt/linux-x86_64/libgpui_dotnet.so",
-				"../../vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.so",
+				"common/vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.so",
+				"../../common/native/prebuilt/linux-x86_64/libgpui_dotnet.so",
+				"../../common/vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.so",
 			};
 		$default:
 			String[] candidates = {
 				"./libgpui_dotnet.dylib",
 				"libgpui_dotnet.dylib",
+				"common/native/prebuilt/macos-aarch64/libgpui_dotnet.dylib",
 				"native/prebuilt/macos-aarch64/libgpui_dotnet.dylib",
-				"vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.dylib",
-				"../../native/prebuilt/macos-aarch64/libgpui_dotnet.dylib",
-				"../../vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.dylib",
+				"common/vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.dylib",
+				"../../common/native/prebuilt/macos-aarch64/libgpui_dotnet.dylib",
+				"../../common/vendor/gpui-dotnet/crates/gpui-dotnet/target/release/libgpui_dotnet.dylib",
 			};
 	$endswitch
 	foreach (candidate : candidates)

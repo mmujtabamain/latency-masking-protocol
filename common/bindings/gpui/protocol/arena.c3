@@ -42,6 +42,9 @@ fn void dispose()
 	mem::free(g_ops);
 	mem::free(g_children);
 	mem::free(g_utf8);
+	mem::free(g_seen);
+	g_seen = null;
+	g_seen_capacity = 0;
 	g_nodes = null;
 	g_ops = null;
 	g_children = null;
@@ -220,6 +223,35 @@ fn void append_child(Element parent, Element child)
 	ensure_children(g_child_length + 1);
 	g_children[g_child_length] = { .parent = parent.id, .child = child.id };
 	g_child_length++;
+}
+
+// Nodes of this frame that are neither `root` nor anybody's child. The host rejects a frame that
+// holds any (status -13: an element was built and then not attached, e.g. a panel built while
+// hidden). Writes the first one's index to `first` when given.
+char* g_seen;
+int g_seen_capacity;
+
+fn int detached(uint root, uint* first = null)
+{
+	if (g_seen_capacity < g_node_length)
+	{
+		g_seen = mem::realloc(g_seen, (usz)g_node_length);
+		g_seen_capacity = g_node_length;
+	}
+	if (g_node_length) mem::set(g_seen, 0, (usz)g_node_length);
+	for (int c = 0; c < g_child_length; c++)
+	{
+		uint child = g_children[c].child;
+		if (child < (uint)g_node_length) g_seen[child] = 1;
+	}
+	int count;
+	for (uint id = 0; id < (uint)g_node_length; id++)
+	{
+		if (id == root || g_seen[id]) continue;
+		if (!count && first) *first = id;
+		count++;
+	}
+	return count;
 }
 
 fn void finalize(abi::RenderArena* arena, ulong* revision)
