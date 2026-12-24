@@ -323,7 +323,7 @@ class CoreNativeTest
                 NativeLmp.STATUS_STREAM);
             assertEquals(NativeLmp.STATUS_ELEMENT, statusPreview.element());
             assertArrayEquals(status, statusPreview.payload());
-            long later = now + 1_500_000L;
+            long later = now + 5_500_000L;
             a.service(now);
             b.service(later);
             CoreClient.Event expire = pollEvent(b, NativeLmp.EVENT_EXPIRE,

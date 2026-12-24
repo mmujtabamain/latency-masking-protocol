@@ -140,6 +140,20 @@ public abstract class ClientPacketListenerPreviewMixin
         }
     }
 
+    @Inject(method = "handleSetEntityData(Lnet/minecraft/network/protocol/game/ClientboundSetEntityDataPacket;)V",
+        at = @At("TAIL"))
+    private void lmp$previewSetEntityDataTail(ClientboundSetEntityDataPacket packet,
+        CallbackInfo ci)
+    {
+        try
+        {
+            ClientPreviewHooks.onSetEntityDataTail((ClientPacketListener) (Object) this, packet);
+        }
+        catch (Throwable ignored)
+        {
+        }
+    }
+
     @Inject(method = "handleSetEquipment(Lnet/minecraft/network/protocol/game/ClientboundSetEquipmentPacket;)V",
         at = @At("HEAD"))
     private void lmp$previewSetEquipment(ClientboundSetEquipmentPacket packet, CallbackInfo ci)

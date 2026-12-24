@@ -527,11 +527,21 @@ public final class PreviewPolicy
     static boolean sameMovementData(MovementState a, MovementState b)
     {
         if (a == null || b == null) return false;
+        return samePosition(a, b) && sameRotation(a, b);
+    }
+
+    static boolean samePosition(MovementState a, MovementState b)
+    {
+        if (a == null || b == null) return false;
         return Math.abs(a.x() - b.x()) <= MOVEMENT_POSITION_EPSILON
             && Math.abs(a.y() - b.y()) <= MOVEMENT_POSITION_EPSILON
-            && Math.abs(a.z() - b.z()) <= MOVEMENT_POSITION_EPSILON
-            && angleClose(a.yRot(), b.yRot())
-            && angleClose(a.xRot(), b.xRot());
+            && Math.abs(a.z() - b.z()) <= MOVEMENT_POSITION_EPSILON;
+    }
+
+    static boolean sameRotation(MovementState a, MovementState b)
+    {
+        if (a == null || b == null) return false;
+        return angleClose(a.yRot(), b.yRot()) && angleClose(a.xRot(), b.xRot());
     }
 
     private static boolean angleClose(float a, float b)
@@ -601,9 +611,17 @@ public final class PreviewPolicy
 
         if (!hadOverlay)
         {
+            boolean positionChanged = update.hasPosition() && !samePosition(base, merged);
             slot.confirmed = merged;
             slot.hasConfirmed = true;
-            raiseBarrier(slot, PreviewElements.STREAM_MOVEMENT, droppedPublisher, now);
+            entry.movementHistory.clear();
+            // Stationary periodic syncs and flags/rotation-only vanilla updates do not conflict
+            // with a fresh preview arriving after idle; only a real position authority update
+            // raises a barrier until coverage settles it. Existing barriers are left untouched.
+            if (positionChanged)
+            {
+                raiseBarrier(slot, PreviewElements.STREAM_MOVEMENT, droppedPublisher, now);
+            }
             return AuthoritativeMovementDecision.PASS_THROUGH;
         }
 
@@ -613,20 +631,32 @@ public final class PreviewPolicy
         {
             slot.confirmed = merged;
             slot.hasConfirmed = true;
+            // A rotation-only packet can confirm an in-place preview once the server matches it.
+            if (update.hasRotation() && activeBefore != null
+                && samePosition(activeBefore.value, merged)
+                && sameRotation(activeBefore.value, merged))
+            {
+                slot.active = null;
+                slot.pending = null;
+                entry.movementHistory.clear();
+                metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_CONFIRMED);
+                return AuthoritativeMovementDecision.CONFIRMED_PREVIEW;
+            }
             metrics.increment(PreviewMetrics.Counter.STALE_AUTHORITATIVE_SKIPPED);
             return AuthoritativeMovementDecision.STALE_KEPT_PREVIEW;
         }
 
         if (activeBefore != null && sameMovementData(activeBefore.value, merged))
         {
+            // The server confirmed the active preview. Keep the already displayed/interpolated
+            // pose (no snap or animation reset); later authoritative packets handle vanilla.
             slot.confirmed = merged;
             slot.hasConfirmed = true;
             slot.active = null;
             slot.pending = null;
-            boolean applied = applyAuthoritativeMovement(entityId, merged);
+            entry.movementHistory.clear();
             metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_CONFIRMED);
-            return applied ? AuthoritativeMovementDecision.CONFIRMED_PREVIEW
-                : AuthoritativeMovementDecision.STALE_KEPT_PREVIEW;
+            return AuthoritativeMovementDecision.CONFIRMED_PREVIEW;
         }
 
         if (pendingBefore != null && sameMovementData(pendingBefore.value, merged))
@@ -635,15 +665,16 @@ public final class PreviewPolicy
             slot.hasConfirmed = true;
             slot.active = null;
             slot.pending = null;
+            entry.movementHistory.clear();
             boolean applied = applyAuthoritativeMovement(entityId, merged);
             metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_CONFIRMED);
             return applied ? AuthoritativeMovementDecision.CONFIRMED_PREVIEW
                 : AuthoritativeMovementDecision.STALE_KEPT_PREVIEW;
         }
 
-        long activeSequence = activeBefore != null ? activeBefore.sequence : Long.MAX_VALUE;
-        if (sameMovementData(base, merged)
-            || matchesOlderPrediction(entry, merged, activeSequence))
+        long referenceSequence = activeBefore != null ? activeBefore.sequence
+            : pendingBefore != null ? pendingBefore.sequence : Long.MAX_VALUE;
+        if (consumeOlderPrediction(entry, merged, referenceSequence))
         {
             // The server is still catching up through positions we already predicted and
             // displayed ahead of it. Advance only the confirmed base/box, keep the preview pose.
@@ -653,11 +684,13 @@ public final class PreviewPolicy
             return AuthoritativeMovementDecision.STALE_KEPT_PREVIEW;
         }
 
-        // Content differs from every recent predicted state: a real authoritative correction.
+        // Content differs from every unconsumed recent predicted state: a real authoritative
+        // correction. Replace directly and suppress stale previews behind the barrier.
         slot.confirmed = merged;
         slot.hasConfirmed = true;
         slot.active = null;
         slot.pending = null;
+        entry.movementHistory.clear();
         boolean applied = false;
         try
         {
@@ -689,17 +722,41 @@ public final class PreviewPolicy
         }
     }
 
-    private static boolean matchesOlderPrediction(PlayerEntry entry, MovementState merged,
-        long activeSequence)
+    /**
+     * Consumes the oldest unconsumed predictions (in publisher sequence order) up to and
+     * including the first one whose content matches the server state. Ordered consumption keeps
+     * a correction that returns to an already-consumed pose from being mistaken for a stale
+     * duplicate, while still tolerating server broadcasts that skip intermediate predictions.
+     */
+    private static boolean consumeOlderPrediction(PlayerEntry entry, MovementState merged,
+        long referenceSequence)
     {
-        for (MovementRecord record : entry.movementHistory)
+        while (!entry.movementHistory.isEmpty())
         {
-            if (record.sequence() < activeSequence && sameMovementData(record.state(), merged))
-            {
-                return true;
-            }
+            MovementRecord head = entry.movementHistory.peekFirst();
+            if (head.sequence() >= referenceSequence) break;
+            entry.movementHistory.removeFirst();
+            if (sameMovementData(head.state(), merged)) return true;
         }
         return false;
+    }
+
+    /**
+     * Re-applies the active preview's movement pose/flags to the entity after vanilla applied a
+     * delayed shared-flags/pose entity-data update. Position interpolation is left untouched.
+     */
+    public void reapplyActiveMovementPose(int entityId)
+    {
+        PlayerEntry entry = overlay.player(entityId);
+        if (entry == null || entry.movement.active == null) return;
+        try
+        {
+            environment.applyMovementPoseDirect(entityId, entry.movement.active.value);
+        }
+        catch (Throwable failure)
+        {
+            recordFailure("reapply movement pose", failure);
+        }
     }
 
     public boolean onAuthoritativeMovementFlags(int entityId, int flags)
@@ -890,6 +947,10 @@ public final class PreviewPolicy
                     publisherId, threshold, now,
                     (id, value) -> environment.restoreMovementDirect(id, value),
                     (id, value) -> environment.applyMovementDirect(id, value), false);
+                if (entry.movement.active == null && entry.movement.pending == null)
+                {
+                    entry.movementHistory.clear();
+                }
             }
         }
         else if (stream == PreviewElements.STREAM_STATUS)
@@ -1349,6 +1410,7 @@ public final class PreviewPolicy
         {
             slot.barrier = null;
         }
+        entry.movementHistory.clear();
     }
 
     private void restoreStatusForPublisher(PlayerEntry entry, int publisherId)
@@ -1514,6 +1576,7 @@ public final class PreviewPolicy
                 (id, value) -> environment.restoreHandDirect(id, Hand.OFF_HAND, value.bytes()),
                 reason);
             entry.movement.clearAll();
+            entry.movementHistory.clear();
             entry.livingFlags.clearAll();
             entry.mainHand.clearAll();
             entry.offHand.clearAll();
@@ -1776,6 +1839,7 @@ public final class PreviewPolicy
             }
         }
         slot.active = null;
+        entry.movementHistory.clear();
     }
 
     private <T> void restoreFieldActive(int entityId, Slot<T> slot, StreamAction<T> restoreAction,

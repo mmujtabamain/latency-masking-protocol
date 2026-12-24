@@ -873,6 +873,13 @@ class LmpSessionWiringTest
             appliedMovement.add(state);
             displayMovement.put(entityId, state);
         }
+        @Override public void applyMovementPoseDirect(int entityId, MovementState state)
+        {
+            MovementState current = displayMovement.get(entityId);
+            if (current == null) displayMovement.put(entityId, state);
+            else displayMovement.put(entityId, new MovementState(current.x(), current.y(),
+                current.z(), current.yRot(), current.xRot(), state.headYaw(), state.flags()));
+        }
         @Override public void restoreMovementDirect(int entityId, MovementState state)
         {
             restoredMovement.add(state);

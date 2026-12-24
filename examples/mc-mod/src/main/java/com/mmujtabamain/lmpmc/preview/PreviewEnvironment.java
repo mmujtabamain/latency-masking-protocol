@@ -41,8 +41,13 @@ public interface PreviewEnvironment
     /** Read the current confirmed block state id at a loaded position, or -1 if unavailable. */
     int confirmedBlockState(long blockPos);
 
-    // Direct movement application/replacement/restoration: no interpolation path.
+    // Direct movement application/replacement/restoration: no interpolation path for
+    // authoritative/restore states. Preview application uses vanilla's own smooth remote-player
+    // interpolation path so walking animation and tick-to-render interpolation stay natural.
     void applyMovementDirect(int entityId, MovementState state);
+
+    /** Applies only previewed pose/shared flags/on-ground state, leaving position interpolation. */
+    void applyMovementPoseDirect(int entityId, MovementState state);
 
     void restoreMovementDirect(int entityId, MovementState confirmedState);
 

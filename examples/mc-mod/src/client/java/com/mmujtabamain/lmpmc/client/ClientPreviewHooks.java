@@ -343,6 +343,23 @@ public final class ClientPreviewHooks
         }
     }
 
+    public static void onSetEntityDataTail(ClientPacketListener listener,
+        ClientboundSetEntityDataPacket packet)
+    {
+        PreviewPolicy policy = policy();
+        if (policy == null || listener.getLevel() == null) return;
+        try
+        {
+            Entity entity = listener.getLevel().getEntity(packet.id());
+            if (!isRemotePlayer(entity)) return;
+            policy.reapplyActiveMovementPose(entity.getId());
+        }
+        catch (Throwable ignored)
+        {
+            // Preview pose restoration must stay isolated from vanilla packet handling.
+        }
+    }
+
     private static Pose poseById(int id)
     {
         for (Pose pose : Pose.values())

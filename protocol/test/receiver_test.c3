@@ -309,6 +309,24 @@ fn void covered_gap_stops_replay_until_filled() @test
 	assert(rx.contiguous(A) == 5);
 }
 
+fn void direct_covered_profile_does_not_suspend_on_missing_checkpoints() @test
+{
+	Recorder r;
+	CoveredRx rx;
+	rx.init(STREAM, lmp::SEC, { &record, &r });
+	rx.direct = true;
+	defer rx.free();
+	char[1] one = { 1 };
+	assert(rx.on_batch(A, 1, 1, one[..], 0) == 1);
+	// No checkpoint arrives for several expiry windows; direct preview keeps accepting.
+	rx.service(3 * lmp::SEC);
+	assert(rx.metrics.suspended == 0);
+	assert(rx.on_batch(A, 2, 1, one[..], 3 * lmp::SEC + 1) == 1);
+	assert(r.count_of(EventType.DISCARD) == 0);
+	rx.on_checkpoint(A, 2, 3 * lmp::SEC + 2);
+	assert(rx.metrics.suspended == 0);
+}
+
 fn void covered_expiry_and_missing_checkpoints_suspend() @test
 {
 	Recorder r;

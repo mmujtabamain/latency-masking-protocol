@@ -22,17 +22,25 @@ Fabric mod integration for the reduced LMP client-preview surface.
   HELLO, publishes local movement/status/predicted-block observations (streams 1/3/4) through
   `publish_covered` plus upstream `lmp-netplay:seq`, drains peer events/dials/hangups on the
   client thread, and maps core events into `PreviewPolicy`.
-- **Client apply:** `ClientPreviewHooks` and the client mixins implement direct remote movement
-  snap/head/flags, literal block apply (`UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE` only), status
-  living-flags/hand-stack setters, authoritative replacement barriers, and coverage/expiry/route
-  loss restoration. Local player state is never written.
+- **Client apply:** `ClientPreviewHooks` and the client mixins apply remote movement previews
+  through the player's vanilla interpolation handler (smooth render interpolation, walking/body/head
+  animation) with direct pose/flags/on-ground application; genuine authoritative replacements and
+  coverage/expiry/route-loss restores cancel interpolation and snap directly. Literal block apply
+  (`UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE` only), status living-flags/hand-stack setters, and
+  authoritative replacement barriers/coverage/expiry/restore are direct. Local player state is
+  never written. A tail hook re-applies the active preview's pose/shared flags after delayed
+  entity-data updates so pose doesn't flicker back.
 - **Stale-server-movement verification:** recent movement previews are retained with their
   stream sequence id and predicted pose. Incoming authoritative movement is matched by its
-  **content** (position/rotation within quantization tolerance), not by arrival order or id
-  alone: matching the active preview confirms it without a jump; matching an older predicted
-  state advances the server-confirmed base/cyan box while keeping the newer preview displayed;
-  only content matching no recent prediction is a real correction and replaces directly. This
-  prevents delayed server updates from rubber-banding the previewed player.
+  **content** (position/rotation within quantization tolerance) in publisher sequence order, not
+  by arrival order or id alone: matching the active preview confirms it without a jump or snap;
+  matching an older unconsumed predicted state advances the server-confirmed base/cyan box while
+  keeping the newer preview displayed; only content matching no unconsumed recent prediction is a
+  real correction and replaces directly. Consumed predictions are retired so a correction that
+  returns to an old pose cannot be mistaken for a stale update. This prevents delayed server
+  updates from rubber-banding the previewed player. Direct-preview receivers also never suspend or
+  discard previews because checkpoints are sparse across idle periods or delayed by the simulated
+  server processing delay; the policy owns preview TTLs.
 - **Server:** `ServerLmp` / `LmpServerSession` run one `CoreServer` per server run, connect and
   disconnect players, feed upstream LMP records from captured snapshots on the server thread,
   derive player tracking interest from Fabric's `EntityTrackingEvents` (clientbound player spawn
@@ -147,10 +155,12 @@ or reorders packets. Because the delay stage sits at the pipeline head:
 Minecraft's per-tick `Gizmos` to draw cyan (`0xFF00E5FF`, stroke `2f`) boxes for tracked remote
 players that are not local and not invisible to the local player. The box is placed at the
 server-confirmed pose using `player.getPositionCodec().getBase()` offset from the displayed
-position/bounding box, via the pure `ServerHitboxGeometry` helper. While a preview moves the
-display ahead, the box stays on the authoritative server position; authoritative movement
-replacement (including `onMoveVehicle`) keeps the position-codec base in sync. This works with
-LMP on or off and with native unavailable, and never throws into the tick loop.
+position via the pure `ServerHitboxGeometry` helper, and uses the server-confirmed pose
+dimensions when a preview policy is active so a previewed crouch/swim does not resize the
+server box early. While a preview moves the display ahead, the box stays on the authoritative
+server position; authoritative movement replacement (including `onMoveVehicle`) keeps the
+position-codec base in sync. This works with LMP on or off and with native unavailable, and never
+throws into the tick loop.
 
 ## LMP on/off toggle (`lmp`)
 

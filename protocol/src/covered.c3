@@ -118,7 +118,11 @@ fn int CoveredRx.on_batch(&self, ulong session, ulong newest, int element, char[
 	if (newest < count) return 0;
 	CoveredPublisher* p = self.publisher(session, false);
 	if (!p && self.direct) p = self.publisher(session, true);
-	if (!p || (!p.known && !self.direct) || p.suspended)
+	// Direct-preview accepts previews before the first checkpoint and does not suspend a
+	// publisher when checkpoints are sparse or delayed by the server (idle gaps, simulated
+	// processing delay): the display layer owns preview deadlines. The full profile keeps its
+	// checkpoint-gated suspension.
+	if (!p || (!p.known && !self.direct) || (!self.direct && p.suspended))
 	{
 		self.metrics.refused++;
 		return 0;
@@ -258,8 +262,9 @@ fn void CoveredRx.discard(&self, ulong session)
 	self.sink.emit(&e);
 }
 
-// Expiry: stored operations past their deadline are dropped. Without a checkpoint for the whole
-// expiry window, the publisher's previews are suspended until the next checkpoint arrives.
+// Expiry: stored operations past their deadline are dropped. In the full profile,
+// without a checkpoint for the whole expiry window, the publisher's previews are suspended
+// until the next checkpoint arrives. Direct preview never suspends on sparse checkpoints.
 fn void CoveredRx.service(&self, long now)
 {
 	for (int i = 0; i < self.publisher_count; i++)
@@ -277,7 +282,7 @@ fn void CoveredRx.service(&self, long now)
 			any_expired = true;
 			self.sink.emit(&e);
 		}
-		if (p.known && !p.suspended && now - p.last_checkpoint > self.expiry)
+		if (!self.direct && p.known && !p.suspended && now - p.last_checkpoint > self.expiry)
 		{
 			p.suspended = true;
 			self.metrics.suspended++;

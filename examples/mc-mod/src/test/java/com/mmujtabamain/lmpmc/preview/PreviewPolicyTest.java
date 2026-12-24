@@ -297,11 +297,63 @@ class PreviewPolicyTest
         assertEquals(1, policy.metrics().get(Counter.AUTHORITATIVE_CONFIRMED));
         assertEquals(0, policy.metrics().get(Counter.AUTHORITATIVE_REPLACEMENTS));
 
-        // Once no preview is active, unknown authoritative movement is plain vanilla handling.
+        // Even when no preview is active, a changed authoritative position raises a barrier
+        // until coverage so late stale previews cannot rewind it.
+        AuthoritativeMovement moved = fullMove(12.0, 64.0, 2.0, 10.0F, 5.0F, 15.0F, true, 1);
+        assertEquals(PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH,
+            policy.onAuthoritativeMovementChecked(ENTITY, moved));
+        environment.simulateVanillaMovement(ENTITY,
+            new MovementState(12.0, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1));
+        assertEquals(Outcome.QUEUED, policy.onPreview(PUBLISHER, 1, 20,
+            movementBytes(12.5, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1)));
+        policy.onCoverage(PUBLISHER, 1, 19);
+        assertEquals(12.5, environment.displayMovement.get(ENTITY).x());
+        policy.onCoverage(PUBLISHER, 1, 20);
+        assertFalse(policy.overlay().hasActiveMovement(ENTITY));
+        assertEquals(12.0, environment.displayMovement.get(ENTITY).x());
+
+        // A stationary periodic sync with no overlay does not block the next preview after idle.
         assertEquals(PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH,
             policy.onAuthoritativeMovementChecked(ENTITY,
-                fullMove(9.0, 65.0, 2.5, 20.0F, 6.0F, 25.0F, true, 1)));
+                fullMove(12.0, 64.0, 2.0, 10.0F, 5.0F, 15.0F, true, 1)));
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 21,
+            movementBytes(13.0, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1)));
+        assertTrue(policy.overlay().hasActiveMovement(ENTITY));
+    }
+
+    @Test
+    void rotationOnlyAuthoritativeMatchConfirmsInPlacePreviewWithoutSnap()
+    {
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 5,
+            movementBytes(1.0, 64.0, 2.0, 90.0F, 10.0F, 95.0F, 1)));
+        AuthoritativeMovement rotation = new AuthoritativeMovement(false, 0, 0, 0, true,
+            91.0F, 10.0F, false, 0.0F, false, false, false, 0);
+        assertEquals(PreviewPolicy.AuthoritativeMovementDecision.CONFIRMED_PREVIEW,
+            policy.onAuthoritativeMovementChecked(ENTITY, rotation));
         assertFalse(policy.overlay().hasActiveMovement(ENTITY));
+        assertEquals(90.0F, environment.displayMovement.get(ENTITY).yRot());
+        assertEquals(0, environment.authoritativeMovement.size());
+        assertEquals(1, policy.metrics().get(Counter.AUTHORITATIVE_CONFIRMED));
+    }
+
+    @Test
+    void correctionBackToPreviouslyConsumedPoseIsNotMistakenForStale()
+    {
+        byte[] first = movementBytes(1.5, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1);
+        byte[] second = movementBytes(2.5, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1);
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 5, first));
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 6, second));
+        assertEquals(PreviewPolicy.AuthoritativeMovementDecision.STALE_KEPT_PREVIEW,
+            policy.onAuthoritativeMovementChecked(ENTITY,
+                fullMove(1.5, 64.0, 2.0, 10.0F, 5.0F, 15.0F, true, 1)));
+        assertEquals(2.5, environment.displayMovement.get(ENTITY).x());
+        // Returning to the already-consumed pose is a real correction, not a new prediction.
+        assertEquals(PreviewPolicy.AuthoritativeMovementDecision.REPLACED,
+            policy.onAuthoritativeMovementChecked(ENTITY,
+                fullMove(1.5, 64.0, 2.0, 10.0F, 5.0F, 15.0F, true, 1)));
+        assertEquals(1.5, environment.displayMovement.get(ENTITY).x());
+        assertEquals(List.of(new MovementState(1.5, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1)),
+            environment.authoritativeMovement);
     }
 
     @Test

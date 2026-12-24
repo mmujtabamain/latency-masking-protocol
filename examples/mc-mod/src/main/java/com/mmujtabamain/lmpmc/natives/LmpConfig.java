@@ -10,7 +10,7 @@ public record LmpConfig(int outgoingCap, int incomingCap, int physicalCap, int p
 
     public static final LmpConfig DEFAULT = new LmpConfig(4, 4, 8, 2, 10 * MILLIS,
         3 * SECOND, 100 * MILLIS, 30 * SECOND, 30 * SECOND, 10 * SECOND, 30 * SECOND,
-        1 * SECOND, 5 * SECOND);
+        5 * SECOND, 5 * SECOND);
 
     public LmpConfig
     {

@@ -194,6 +194,16 @@ final class FakePreviewEnvironment implements PreviewEnvironment
     }
 
     @Override
+    public void applyMovementPoseDirect(int entityId, MovementState state)
+    {
+        maybeFail("applyMovementPose");
+        MovementState current = displayMovement.get(entityId);
+        if (current == null) displayMovement.put(entityId, state);
+        else displayMovement.put(entityId, new MovementState(current.x(), current.y(),
+            current.z(), current.yRot(), current.xRot(), state.headYaw(), state.flags()));
+    }
+
+    @Override
     public void restoreMovementDirect(int entityId, MovementState confirmedState)
     {
         maybeFail("restoreMovement");

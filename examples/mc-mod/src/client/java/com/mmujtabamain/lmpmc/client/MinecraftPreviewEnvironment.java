@@ -25,10 +25,13 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Minecraft client adapter for the pure {@code PreviewPolicy}. All methods run on the client
- * owner thread and use direct vanilla paths only: no interpolation, smoothing, neighbor shape
+ * owner thread. Authoritative/restore movement and block/status writes use direct vanilla paths
+ * with no tween or smoothing; preview movement uses vanilla's own remote-player interpolation
+ * handler so walking animation and tick-to-render interpolation stay natural. No neighbor shape
  * updates, redstone, sounds, particles, block events, block entities or local-player writes.
  */
 final class MinecraftPreviewEnvironment implements PreviewEnvironment
@@ -173,21 +176,30 @@ final class MinecraftPreviewEnvironment implements PreviewEnvironment
     public void applyMovementDirect(int entityId, MovementState state)
     {
         Player player = requireRemotePlayer(entityId);
-        applyMovement(player, state);
+        applyMovementPreview(player, state);
+    }
+
+    @Override
+    public void applyMovementPoseDirect(int entityId, MovementState state)
+    {
+        Player player = requireRemotePlayer(entityId);
+        if (state == null) throw new IllegalArgumentException("null movement state");
+        player.setOnGround(state.onGround());
+        applyPoseFlags(player, state);
     }
 
     @Override
     public void restoreMovementDirect(int entityId, MovementState confirmedState)
     {
         Player player = requireRemotePlayer(entityId);
-        applyMovement(player, confirmedState);
+        applyMovementSnapped(player, confirmedState);
     }
 
     @Override
     public void applyMovementAuthoritativeDirect(int entityId, MovementState authoritativeState)
     {
         Player player = requireRemotePlayer(entityId);
-        applyMovement(player, authoritativeState);
+        applyMovementSnapped(player, authoritativeState);
         // Authoritative movement is a direct snap: old position/rotation/head snap together.
         player.setOldPosAndRot();
     }
@@ -199,7 +211,32 @@ final class MinecraftPreviewEnvironment implements PreviewEnvironment
         return player;
     }
 
-    private static void applyMovement(Player player, MovementState state)
+    /**
+     * Preview movement goes through the player's vanilla interpolation handler exactly like a
+     * vanilla remote movement packet: no snap, queued steps advance on the entity tick, render
+     * interpolation uses old/new position and rotation, and RemotePlayer's tick sees a nonzero
+     * displacement so the walk animation/body turn run normally.
+     */
+    private static void applyMovementPreview(Player player, MovementState state)
+    {
+        if (state == null) throw new IllegalArgumentException("null movement state");
+        if (player.position().distanceToSqr(state.x(), state.y(), state.z()) > 4096.0)
+        {
+            applyMovementSnapped(player, state);
+            return;
+        }
+        player.moveOrInterpolateTo(new Vec3(state.x(), state.y(), state.z()), state.yRot(),
+            state.xRot());
+        player.lerpHeadTo(state.headYaw());
+        player.setOnGround(state.onGround());
+        applyPoseFlags(player, state);
+    }
+
+    /**
+     * Direct/authoritative/restore movement: cancel vanilla interpolation and snap position,
+     * body rotation, old position and head rotation together so no tween or smoothing occurs.
+     */
+    private static void applyMovementSnapped(Player player, MovementState state)
     {
         if (state == null) throw new IllegalArgumentException("null movement state");
         player.getInterpolation().cancel();
@@ -208,6 +245,12 @@ final class MinecraftPreviewEnvironment implements PreviewEnvironment
         player.yHeadRotO = state.headYaw();
         ((LivingEntityAccessor) (Object) player).lmp$setLerpHeadSteps(0);
         player.setOnGround(state.onGround());
+        applyPoseFlags(player, state);
+        player.setOldPosAndRot();
+    }
+
+    private static void applyPoseFlags(Player player, MovementState state)
+    {
         boolean sneaking = (state.flags() & MovementElement.FLAG_SNEAKING) != 0;
         boolean sprinting = (state.flags() & MovementElement.FLAG_SPRINTING) != 0;
         boolean swimming = (state.flags() & MovementElement.FLAG_SWIMMING) != 0;
@@ -222,7 +265,6 @@ final class MinecraftPreviewEnvironment implements PreviewEnvironment
             : sneaking ? Pose.CROUCHING
             : Pose.STANDING;
         player.setPose(pose);
-        player.setOldPosAndRot();
     }
 
     @Override
