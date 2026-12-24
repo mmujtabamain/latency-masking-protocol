@@ -1,10 +1,8 @@
 package com.mmujtabamain.lmpmc.client;
 
 import com.mmujtabamain.lmpmc.LmpMc;
-import com.mmujtabamain.lmpmc.client.config.ModConfig;
-import me.shedaniel.autoconfig.AutoConfig;
-import me.shedaniel.autoconfig.serializer.Toml4jConfigSerializer;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.loader.api.FabricLoader;
 
 public class LmpMcClient implements ClientModInitializer
 {
@@ -13,8 +11,16 @@ public class LmpMcClient implements ClientModInitializer
     {
         LmpMc.LOGGER.info("LMP MC initializing ...");
 
-        // Cloth Config (AutoConfig). Its screen is exposed through Mod Menu — see ModMenuIntegration.
-        AutoConfig.register(ModConfig.class, Toml4jConfigSerializer::new);
+        // Cloth Config is optional at runtime (especially for dedicated servers); Mod Menu exposes
+        // the config screen only when the dependency is present.
+        if (FabricLoader.getInstance().isModLoaded("cloth-config"))
+        {
+            ClientConfig.register();
+        }
+        else
+        {
+            LmpMc.LOGGER.warn("Cloth Config is not installed; LMP MC client config screen is disabled");
+        }
 
         // Read-only client outgoing capture seam; native core intake drains on the client thread.
         ClientCapture.init();
