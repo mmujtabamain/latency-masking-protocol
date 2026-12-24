@@ -262,30 +262,79 @@ class PreviewPolicyTest
     }
 
     @Test
-    void partialAuthoritativeMovementAndFlagsMergeOverConfirmedBase()
+    void staleServerPositionsAdvanceConfirmedBaseButKeepNewerPreviewDisplayed()
     {
-        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 5,
-            movementBytes(1.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, 3)));
+        byte[] first = movementBytes(1.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, 3);
+        byte[] second = movementBytes(2.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, 3);
+        byte[] third = movementBytes(3.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, 3);
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 5, first));
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 6, second));
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 7, third));
+
+        assertEquals(PreviewPolicy.AuthoritativeMovementDecision.STALE_KEPT_PREVIEW,
+            policy.onAuthoritativeMovementChecked(ENTITY,
+                fullMove(1.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, false, 3)));
+        assertEquals(3.5, environment.displayMovement.get(ENTITY).x());
+        assertEquals(1.5, policy.confirmedMovementState(ENTITY).x());
+        assertTrue(policy.overlay().hasActiveMovement(ENTITY));
+
+        assertEquals(PreviewPolicy.AuthoritativeMovementDecision.STALE_KEPT_PREVIEW,
+            policy.onAuthoritativeMovementChecked(ENTITY,
+                fullMove(2.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, false, 3)));
+        assertEquals(3.5, environment.displayMovement.get(ENTITY).x());
+        assertEquals(2.5, policy.confirmedMovementState(ENTITY).x());
+        assertTrue(policy.overlay().hasActiveMovement(ENTITY));
+        assertEquals(0, environment.authoritativeMovement.size());
+        assertEquals(2, policy.metrics().get(Counter.STALE_AUTHORITATIVE_SKIPPED));
+
+        // Quantized server rotation within tolerance matches active preview content -> confirm, no jump.
+        assertEquals(PreviewPolicy.AuthoritativeMovementDecision.CONFIRMED_PREVIEW,
+            policy.onAuthoritativeMovementChecked(ENTITY,
+                fullMove(3.5, 64.5, 2.5, 21.0F, 6.0F, 25.0F, false, 3)));
+        assertEquals(3.5, environment.displayMovement.get(ENTITY).x());
+        assertFalse(policy.overlay().hasActiveMovement(ENTITY));
+        assertEquals(3.5, policy.confirmedMovementState(ENTITY).x());
+        assertEquals(1, policy.metrics().get(Counter.AUTHORITATIVE_CONFIRMED));
+        assertEquals(0, policy.metrics().get(Counter.AUTHORITATIVE_REPLACEMENTS));
+
+        // Once no preview is active, unknown authoritative movement is plain vanilla handling.
+        assertEquals(PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH,
+            policy.onAuthoritativeMovementChecked(ENTITY,
+                fullMove(9.0, 65.0, 2.5, 20.0F, 6.0F, 25.0F, true, 1)));
+        assertFalse(policy.overlay().hasActiveMovement(ENTITY));
+    }
+
+    @Test
+    void partialAuthoritativeMovementAndFlagsDoNotRewindActivePreviewPosition()
+    {
+        byte[] preview = movementBytes(1.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, 3);
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 5, preview));
         AuthoritativeMovement headOnly = new AuthoritativeMovement(false, 0, 0, 0, false, 0, 0,
             true, 22.0F, false, false, false, 0);
         assertTrue(policy.onAuthoritativeMovement(ENTITY, headOnly));
-        MovementState expected = new MovementState(1.0, 64.0, 2.0, 10.0F, 5.0F, 22.0F,
+        // Head-only server update advances confirmed metadata, but location stays on the preview.
+        MovementState expectedConfirmed = new MovementState(1.0, 64.0, 2.0, 10.0F, 5.0F, 22.0F,
             MovementElement.FLAG_ON_GROUND);
-        assertEquals(expected, environment.displayMovement.get(ENTITY));
-        assertEquals(List.of(expected), environment.authoritativeMovement);
+        assertEquals(new MovementState(1.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, 3),
+            environment.displayMovement.get(ENTITY));
+        assertEquals(expectedConfirmed, policy.confirmedMovementState(ENTITY));
+        assertEquals(0, environment.authoritativeMovement.size());
 
         policy.onCoverage(PUBLISHER, 1, 5);
+        assertEquals(expectedConfirmed, environment.displayMovement.get(ENTITY));
+        assertEquals(List.of(expectedConfirmed), environment.restoredMovement);
+
         assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 6,
             movementBytes(3.0, 64.0, 2.0, 10.0F, 5.0F, 22.0F, 1)));
         assertTrue(policy.onAuthoritativeMovementFlags(ENTITY,
             MovementElement.FLAG_ON_GROUND | MovementElement.FLAG_SPRINTING));
+        assertEquals(3.0, environment.displayMovement.get(ENTITY).x());
+        assertEquals(2, policy.metrics().get(Counter.STALE_AUTHORITATIVE_SKIPPED));
+        policy.onCoverage(PUBLISHER, 1, 6);
         MovementState flagsState = new MovementState(1.0, 64.0, 2.0, 10.0F, 5.0F, 22.0F,
             MovementElement.FLAG_ON_GROUND | MovementElement.FLAG_SPRINTING);
         assertEquals(flagsState, environment.displayMovement.get(ENTITY));
-        assertEquals(2, policy.metrics().get(Counter.AUTHORITATIVE_MOVEMENT));
-        policy.onCoverage(PUBLISHER, 1, 6);
-        assertEquals(flagsState, environment.displayMovement.get(ENTITY));
-        assertEquals(0, policy.metrics().get(Counter.RESTORED_MOVEMENT));
+        assertEquals(0, policy.metrics().get(Counter.AUTHORITATIVE_MOVEMENT));
     }
 
     @Test

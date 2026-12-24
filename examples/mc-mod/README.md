@@ -26,6 +26,13 @@ Fabric mod integration for the reduced LMP client-preview surface.
   snap/head/flags, literal block apply (`UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE` only), status
   living-flags/hand-stack setters, authoritative replacement barriers, and coverage/expiry/route
   loss restoration. Local player state is never written.
+- **Stale-server-movement verification:** recent movement previews are retained with their
+  stream sequence id and predicted pose. Incoming authoritative movement is matched by its
+  **content** (position/rotation within quantization tolerance), not by arrival order or id
+  alone: matching the active preview confirms it without a jump; matching an older predicted
+  state advances the server-confirmed base/cyan box while keeping the newer preview displayed;
+  only content matching no recent prediction is a real correction and replaces directly. This
+  prevents delayed server updates from rubber-banding the previewed player.
 - **Server:** `ServerLmp` / `LmpServerSession` run one `CoreServer` per server run, connect and
   disconnect players, feed upstream LMP records from captured snapshots on the server thread,
   derive player tracking interest from Fabric's `EntityTrackingEvents` (clientbound player spawn

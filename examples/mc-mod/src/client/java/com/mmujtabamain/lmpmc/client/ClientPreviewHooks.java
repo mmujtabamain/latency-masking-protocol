@@ -94,12 +94,14 @@ public final class ClientPreviewHooks
             float xRot = hasRotation ? packet.getXRot() : 0.0F;
             AuthoritativeMovement update = new AuthoritativeMovement(hasPosition, x, y, z,
                 hasRotation, yRot, xRot, false, 0.0F, true, packet.isOnGround(), false, 0);
-            boolean replaced = policy.onAuthoritativeMovement(entityId, update);
-            if (replaced && path != null)
+            PreviewPolicy.AuthoritativeMovementDecision decision =
+                policy.onAuthoritativeMovementChecked(entityId, update);
+            if (decision == PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH) return false;
+            if (path != null)
             {
                 entity.getPositionCodec().setBase(path.path().endPosition());
             }
-            return replaced;
+            return true;
         }
         catch (Throwable failure)
         {
@@ -122,12 +124,11 @@ public final class ClientPreviewHooks
             AuthoritativeMovement update = new AuthoritativeMovement(true, end.x, end.y, end.z,
                 true, packet.yRot(), packet.xRot(), true, packet.yHeadRot(), true,
                 packet.onGround(), false, 0);
-            boolean replaced = policy.onAuthoritativeMovement(entity.getId(), update);
-            if (replaced)
-            {
-                entity.getPositionCodec().setBase(end);
-            }
-            return replaced;
+            PreviewPolicy.AuthoritativeMovementDecision decision =
+                policy.onAuthoritativeMovementChecked(entity.getId(), update);
+            if (decision == PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH) return false;
+            entity.getPositionCodec().setBase(end);
+            return true;
         }
         catch (Throwable failure)
         {
@@ -151,13 +152,12 @@ public final class ClientPreviewHooks
             AuthoritativeMovement update = new AuthoritativeMovement(true, pos.x, pos.y, pos.z,
                 true, absolute.yRot(), absolute.xRot(), false, 0.0F, true, packet.onGround(),
                 false, 0);
-            boolean replaced = policy.onAuthoritativeMovement(entity.getId(), update);
-            if (replaced)
-            {
-                entity.setDeltaMovement(absolute.deltaMovement());
-                entity.getPositionCodec().setBase(pos);
-            }
-            return replaced;
+            PreviewPolicy.AuthoritativeMovementDecision decision =
+                policy.onAuthoritativeMovementChecked(entity.getId(), update);
+            if (decision == PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH) return false;
+            entity.setDeltaMovement(absolute.deltaMovement());
+            entity.getPositionCodec().setBase(pos);
+            return true;
         }
         catch (Throwable failure)
         {
@@ -175,7 +175,7 @@ public final class ClientPreviewHooks
             if (!isRemotePlayer(entity)) return false;
             AuthoritativeMovement update = new AuthoritativeMovement(false, 0.0, 0.0, 0.0, false,
                 0.0F, 0.0F, true, packet.getYHeadRot(), false, false, false, 0);
-            return policy.onAuthoritativeMovement(entity.getId(), update);
+            return policy.onAuthoritativeMovementChecked(entity.getId(), update).handled();
         }
         catch (Throwable failure)
         {
@@ -197,12 +197,11 @@ public final class ClientPreviewHooks
             Vec3 pos = movingTo.position();
             AuthoritativeMovement update = new AuthoritativeMovement(true, pos.x, pos.y, pos.z,
                 true, movingTo.yRot(), movingTo.xRot(), false, 0.0F, false, false, false, 0);
-            boolean replaced = policy.onAuthoritativeMovement(vehicle.getId(), update);
-            if (replaced)
-            {
-                vehicle.getPositionCodec().setBase(pos);
-            }
-            return replaced;
+            PreviewPolicy.AuthoritativeMovementDecision decision =
+                policy.onAuthoritativeMovementChecked(vehicle.getId(), update);
+            if (decision == PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH) return false;
+            vehicle.getPositionCodec().setBase(pos);
+            return true;
         }
         catch (Throwable failure)
         {

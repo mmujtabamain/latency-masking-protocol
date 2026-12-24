@@ -2,6 +2,7 @@ package com.mmujtabamain.lmpmc.preview;
 
 import com.mmujtabamain.lmpmc.preview.PreviewElements.EncodedStack;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.MovementState;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -123,6 +124,7 @@ public final class RemotePreviewOverlay
     {
         final int entityId;
         final Slot<MovementState> movement = new Slot<>();
+        final ArrayDeque<MovementRecord> movementHistory = new ArrayDeque<>();
         final Slot<Integer> livingFlags = new Slot<>();
         final Slot<EncodedStack> mainHand = new Slot<>();
         final Slot<EncodedStack> offHand = new Slot<>();
@@ -136,6 +138,18 @@ public final class RemotePreviewOverlay
         {
             return hand == PreviewElements.Hand.MAIN_HAND ? mainHand : offHand;
         }
+
+        void recordMovement(long sequence, MovementState state)
+        {
+            movementHistory.addLast(new MovementRecord(sequence, state));
+            while (movementHistory.size() > MAX_MOVEMENT_HISTORY) movementHistory.removeFirst();
+        }
+    }
+
+    static final int MAX_MOVEMENT_HISTORY = 256;
+
+    record MovementRecord(long sequence, MovementState state)
+    {
     }
 
     static final class Slot<T>

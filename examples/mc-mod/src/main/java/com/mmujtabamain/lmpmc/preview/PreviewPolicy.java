@@ -11,6 +11,7 @@ import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.MovementState;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.StatusState;
 import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.Active;
 import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.Barrier;
+import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.MovementRecord;
 import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.Pending;
 import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.PlayerEntry;
 import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.Slot;
@@ -46,6 +47,27 @@ public final class PreviewPolicy
         DROPPED_BOUNDS,
         DROPPED_BARRIER,
         DROPPED_FAILURE
+    }
+
+    /**
+     * Result of an authoritative movement update after content-verification against the recent
+     * predicted movement history. The packet hook cancels vanilla handling for every non-pass
+     * result and only advances the position-codec base when {@link #handled()} is true.
+     */
+    public enum AuthoritativeMovementDecision
+    {
+        PASS_THROUGH,
+        /** Content matched an older predicted state; keep showing the newer preview, advance confirmed. */
+        STALE_KEPT_PREVIEW,
+        /** Content matched the active/pending preview; preview is now confirmed, no visual jump. */
+        CONFIRMED_PREVIEW,
+        /** Content matched no prediction; authoritative correction replaces the display directly. */
+        REPLACED;
+
+        public boolean handled()
+        {
+            return this != PASS_THROUGH;
+        }
     }
 
     public static final long DEFAULT_PREVIEW_TTL_MILLIS = 5_000L;
@@ -203,6 +225,7 @@ public final class PreviewPolicy
                 return Outcome.DROPPED_BARRIER;
             }
             queuePendingUnchecked(slot, new Pending<>(sequence, publisherId, state, now));
+            entry.recordMovement(sequence, state);
             streamState.recordSeen(sequence);
             metrics.increment(PreviewMetrics.Counter.QUEUED);
             return Outcome.QUEUED;
@@ -217,6 +240,7 @@ public final class PreviewPolicy
             return Outcome.DROPPED_FAILURE;
         }
         slot.active = new Active<>(sequence, publisherId, state, now);
+        entry.recordMovement(sequence, state);
         streamState.recordSeen(sequence);
         metrics.increment(PreviewMetrics.Counter.APPLIED);
         metrics.increment(PreviewMetrics.Counter.APPLIED_MOVEMENT);
@@ -492,23 +516,62 @@ public final class PreviewPolicy
     // Authoritative replacements (direct, no interpolation/smoothing)
     // ---------------------------------------------------------------------
 
+    private static final double MOVEMENT_POSITION_EPSILON = 0.02;
+    private static final float MOVEMENT_ROTATION_EPSILON = 2.0F;
+
+    /**
+     * Content check for one predicted movement state. Server movement deltas/rotations are
+     * quantized, so compare position/rotation within small tolerances; flags and head yaw are
+     * carried separately and are not part of the movement-packet identity.
+     */
+    static boolean sameMovementData(MovementState a, MovementState b)
+    {
+        if (a == null || b == null) return false;
+        return Math.abs(a.x() - b.x()) <= MOVEMENT_POSITION_EPSILON
+            && Math.abs(a.y() - b.y()) <= MOVEMENT_POSITION_EPSILON
+            && Math.abs(a.z() - b.z()) <= MOVEMENT_POSITION_EPSILON
+            && angleClose(a.yRot(), b.yRot())
+            && angleClose(a.xRot(), b.xRot());
+    }
+
+    private static boolean angleClose(float a, float b)
+    {
+        double diff = Math.abs(a - b) % 360.0;
+        if (diff > 180.0) diff = 360.0 - diff;
+        return diff <= MOVEMENT_ROTATION_EPSILON;
+    }
+
     public boolean onAuthoritativeMovement(int entityId, AuthoritativeMovement update)
+    {
+        return onAuthoritativeMovementChecked(entityId, update).handled();
+    }
+
+    /**
+     * Authoritative movement with content verification. Recent preview states are kept with their
+     * stream sequence ids: incoming server data is matched by its contents (position/rotation),
+     * not merely assumed correct from coverage or arrival order. A match for an older prediction
+     * advances the server-confirmed base/box but keeps the newer preview displayed; a match for
+     * the active preview confirms it without a visual jump; only unrecognised data performs a
+     * direct authoritative correction.
+     */
+    public AuthoritativeMovementDecision onAuthoritativeMovementChecked(int entityId,
+        AuthoritativeMovement update)
     {
         if (entityId < 0 || update == null)
         {
-            return false;
+            return AuthoritativeMovementDecision.PASS_THROUGH;
         }
         PlayerEntry entry = overlay.getOrCreatePlayer(entityId);
         if (entry == null)
         {
             metrics.increment(PreviewMetrics.Counter.DROPPED_PLAYER_BOUNDS);
-            return false;
+            return AuthoritativeMovementDecision.PASS_THROUGH;
         }
         Slot<MovementState> slot = entry.movement;
         Load load = ensureMovementConfirmed(entry, entityId);
         if (load == Load.FAILED)
         {
-            return false;
+            return AuthoritativeMovementDecision.PASS_THROUGH;
         }
         MovementState base = load == Load.OK ? slot.confirmed : null;
         if (base == null && isCompleteMovement(update))
@@ -523,7 +586,7 @@ public final class PreviewPolicy
         if (base == null)
         {
             raiseBarrier(slot, PreviewElements.STREAM_MOVEMENT, droppedPublisher, now);
-            return false;
+            return AuthoritativeMovementDecision.PASS_THROUGH;
         }
         MovementState merged;
         try
@@ -533,30 +596,109 @@ public final class PreviewPolicy
         catch (Throwable failure)
         {
             recordFailure("merge authoritative movement", failure);
-            return false;
+            return AuthoritativeMovementDecision.PASS_THROUGH;
         }
+
+        if (!hadOverlay)
+        {
+            slot.confirmed = merged;
+            slot.hasConfirmed = true;
+            raiseBarrier(slot, PreviewElements.STREAM_MOVEMENT, droppedPublisher, now);
+            return AuthoritativeMovementDecision.PASS_THROUGH;
+        }
+
+        // Rotation/head/flags-only updates carry no new position identity: advance the
+        // server-confirmed fields during an active preview, but never rewind the previewed pose.
+        if (!update.hasPosition())
+        {
+            slot.confirmed = merged;
+            slot.hasConfirmed = true;
+            metrics.increment(PreviewMetrics.Counter.STALE_AUTHORITATIVE_SKIPPED);
+            return AuthoritativeMovementDecision.STALE_KEPT_PREVIEW;
+        }
+
+        if (activeBefore != null && sameMovementData(activeBefore.value, merged))
+        {
+            slot.confirmed = merged;
+            slot.hasConfirmed = true;
+            slot.active = null;
+            slot.pending = null;
+            boolean applied = applyAuthoritativeMovement(entityId, merged);
+            metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_CONFIRMED);
+            return applied ? AuthoritativeMovementDecision.CONFIRMED_PREVIEW
+                : AuthoritativeMovementDecision.STALE_KEPT_PREVIEW;
+        }
+
+        if (pendingBefore != null && sameMovementData(pendingBefore.value, merged))
+        {
+            slot.confirmed = merged;
+            slot.hasConfirmed = true;
+            slot.active = null;
+            slot.pending = null;
+            boolean applied = applyAuthoritativeMovement(entityId, merged);
+            metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_CONFIRMED);
+            return applied ? AuthoritativeMovementDecision.CONFIRMED_PREVIEW
+                : AuthoritativeMovementDecision.STALE_KEPT_PREVIEW;
+        }
+
+        long activeSequence = activeBefore != null ? activeBefore.sequence : Long.MAX_VALUE;
+        if (sameMovementData(base, merged)
+            || matchesOlderPrediction(entry, merged, activeSequence))
+        {
+            // The server is still catching up through positions we already predicted and
+            // displayed ahead of it. Advance only the confirmed base/box, keep the preview pose.
+            slot.confirmed = merged;
+            slot.hasConfirmed = true;
+            metrics.increment(PreviewMetrics.Counter.STALE_AUTHORITATIVE_SKIPPED);
+            return AuthoritativeMovementDecision.STALE_KEPT_PREVIEW;
+        }
+
+        // Content differs from every recent predicted state: a real authoritative correction.
         slot.confirmed = merged;
         slot.hasConfirmed = true;
         slot.active = null;
         slot.pending = null;
-        if (hadOverlay)
+        boolean applied = false;
+        try
         {
-            boolean applied = false;
-            try
-            {
-                environment.applyMovementAuthoritativeDirect(entityId, merged);
-                applied = true;
-            }
-            catch (Throwable failure)
-            {
-                recordFailure("authoritative movement", failure);
-            }
-            raiseBarrier(slot, PreviewElements.STREAM_MOVEMENT, droppedPublisher, now);
-            metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_REPLACEMENTS);
-            metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_MOVEMENT);
-            return applied;
+            environment.applyMovementAuthoritativeDirect(entityId, merged);
+            applied = true;
+        }
+        catch (Throwable failure)
+        {
+            recordFailure("authoritative movement", failure);
         }
         raiseBarrier(slot, PreviewElements.STREAM_MOVEMENT, droppedPublisher, now);
+        metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_REPLACEMENTS);
+        metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_MOVEMENT);
+        return applied ? AuthoritativeMovementDecision.REPLACED
+            : AuthoritativeMovementDecision.PASS_THROUGH;
+    }
+
+    private boolean applyAuthoritativeMovement(int entityId, MovementState merged)
+    {
+        try
+        {
+            environment.applyMovementAuthoritativeDirect(entityId, merged);
+            return true;
+        }
+        catch (Throwable failure)
+        {
+            recordFailure("confirm authoritative movement", failure);
+            return false;
+        }
+    }
+
+    private static boolean matchesOlderPrediction(PlayerEntry entry, MovementState merged,
+        long activeSequence)
+    {
+        for (MovementRecord record : entry.movementHistory)
+        {
+            if (record.sequence() < activeSequence && sameMovementData(record.state(), merged))
+            {
+                return true;
+            }
+        }
         return false;
     }
 
