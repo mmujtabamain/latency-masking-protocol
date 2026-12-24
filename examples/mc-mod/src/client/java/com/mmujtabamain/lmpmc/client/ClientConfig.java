@@ -1,9 +1,6 @@
 package com.mmujtabamain.lmpmc.client;
 
 import com.mmujtabamain.lmpmc.client.config.ModConfig;
-import me.shedaniel.autoconfig.AutoConfig;
-import me.shedaniel.autoconfig.AutoConfigClient;
-import me.shedaniel.autoconfig.serializer.Toml4jConfigSerializer;
 import net.minecraft.client.gui.screens.Screen;
 
 /** Isolates the optional Cloth Config classes from the client entrypoint on bare clients. */
@@ -13,11 +10,12 @@ final class ClientConfig
 
     static void register()
     {
-        AutoConfig.register(ModConfig.class, Toml4jConfigSerializer::new);
+        // Persistence is owned by ClientSettingsHolder (config/lmp-mc/client.json); the Cloth
+        // Config screen is built on demand by Mod Menu when Cloth Config is present.
     }
 
     static Screen createScreen(Screen parent)
     {
-        return AutoConfigClient.getConfigScreen(ModConfig.class, parent).get();
+        return ModConfig.createScreen(parent);
     }
 }

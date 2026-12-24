@@ -1,5 +1,11 @@
 {
   "text.autoconfig.lmp-mc.title": "LMP MC",
-  "text.autoconfig.lmp-mc.option.exampleToggle": "Example Toggle",
-  "text.autoconfig.lmp-mc.option.exampleToggle.@Tooltip": "An example Cloth Config option. Replace with your own."
+  "text.autoconfig.lmp-mc.option.lmp": "Enable LMP previews",
+  "text.autoconfig.lmp-mc.option.lmp.@Tooltip": "Turn direct peer previews on or off live without rejoining. Off leaves the server authoritative.",
+  "text.autoconfig.lmp-mc.option.showServerHitboxes": "Show server hitboxes",
+  "text.autoconfig.lmp-mc.option.showServerHitboxes.@Tooltip": "Draw cyan boxes at each remote player's server-confirmed position.",
+  "text.autoconfig.lmp-mc.option.sendingDelayMs": "Sending delay (ms)",
+  "text.autoconfig.lmp-mc.option.sendingDelayMs.@Tooltip": "Hold everything this client sends (server and peers) for 0-2000 ms.",
+  "text.autoconfig.lmp-mc.option.receivingDelayMs": "Receiving delay (ms)",
+  "text.autoconfig.lmp-mc.option.receivingDelayMs.@Tooltip": "Hold everything this client receives (server and peers) for 0-2000 ms."
 }

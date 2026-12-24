@@ -197,7 +197,12 @@ public final class ClientPreviewHooks
             Vec3 pos = movingTo.position();
             AuthoritativeMovement update = new AuthoritativeMovement(true, pos.x, pos.y, pos.z,
                 true, movingTo.yRot(), movingTo.xRot(), false, 0.0F, false, false, false, 0);
-            return policy.onAuthoritativeMovement(vehicle.getId(), update);
+            boolean replaced = policy.onAuthoritativeMovement(vehicle.getId(), update);
+            if (replaced)
+            {
+                vehicle.getPositionCodec().setBase(pos);
+            }
+            return replaced;
         }
         catch (Throwable failure)
         {

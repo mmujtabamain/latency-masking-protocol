@@ -143,6 +143,24 @@ public final class CoreServer implements AutoCloseable
         NativeLmpException.check(status, "serverService");
     }
 
+    /** Sets server wait and processing delay (both in microseconds). */
+    public void setTiming(long serverWaitMicros, long processingDelayMicros)
+    {
+        requireOwner();
+        int status = NativeLmp.serverSetTiming(handle, serverWaitMicros, processingDelayMicros);
+        afterMutation();
+        NativeLmpException.check(status, "serverSetTiming");
+    }
+
+    /** Advertises the currently configured timing to every connected session. */
+    public void advertiseTiming()
+    {
+        requireOwner();
+        int status = NativeLmp.serverAdvertiseTiming(handle);
+        afterMutation();
+        NativeLmpException.check(status, "serverAdvertiseTiming");
+    }
+
     public long[] state()
     {
         requireOwner();

@@ -213,6 +213,33 @@ class PreviewPolicyTest
     }
 
     @Test
+    void modeChangeRestoresAllActivePreviewsAndClearsOverlay()
+    {
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 5,
+            movementBytes(1.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, 3)));
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 3, 5, blockBytes(100L, 20)));
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 4, 5,
+            statusBytes(1, FakePreviewEnvironment.bytes(1, 2),
+                FakePreviewEnvironment.bytes(0))));
+        assertEquals(20, environment.displayBlocks.get(100L));
+        assertEquals(1, environment.displayLivingFlags.get(ENTITY));
+
+        policy.onModeChange();
+
+        assertEquals(CONFIRMED_MOVE, environment.displayMovement.get(ENTITY));
+        assertEquals(10, environment.displayBlocks.get(100L));
+        assertEquals(0, environment.displayLivingFlags.get(ENTITY));
+        assertFalse(policy.overlay().hasActiveMovement(ENTITY));
+        assertTrue(policy.previewedBlockPositions().isEmpty());
+        assertEquals(CONFIRMED_MOVE, environment.displayMovement.get(ENTITY));
+
+        // A fresh preview after re-enable applies normally.
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 6,
+            movementBytes(4.0, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1)));
+        assertEquals(4.0, environment.displayMovement.get(ENTITY).x());
+    }
+
+    @Test
     void coveredDuplicateAndLateSequencesAreSuppressed()
     {
         policy.onCoverage(PUBLISHER, 1, 5);

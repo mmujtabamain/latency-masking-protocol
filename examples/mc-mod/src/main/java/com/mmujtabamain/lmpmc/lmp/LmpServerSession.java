@@ -28,6 +28,7 @@ public final class LmpServerSession implements AutoCloseable
     }
 
     public static final long INTRODUCE_RETRY_MICROS = 250_000L;
+    public static final long SERVER_WAIT_MICROS = 50_000L;
     private static final long[] COVERED_STREAMS = { NativeLmp.MOVEMENT_STREAM,
         NativeLmp.BLOCK_STREAM, NativeLmp.STATUS_STREAM };
     private static final int MAX_STREAMS_INDEX = 5;
@@ -41,6 +42,7 @@ public final class LmpServerSession implements AutoCloseable
     private final HashMap<Long, Long> lastIntroduceAttempt = new HashMap<>();
     private int nextConn = 1;
     private boolean closed;
+    private long appliedProcessingDelayMicros;
 
     private long connects;
     private long disconnects;
@@ -104,6 +106,29 @@ public final class LmpServerSession implements AutoCloseable
     public CoreServer core()
     {
         return core;
+    }
+
+    public long appliedProcessingDelayMicros()
+    {
+        return appliedProcessingDelayMicros;
+    }
+
+    /**
+     * Applies server timing on the owner thread: server wait ~50ms, processing delay ms*1000us.
+     * When {@code advertise} is true the updated timing is sent to all current sessions.
+     */
+    public void applyTiming(int processingDelayMs, boolean advertise)
+    {
+        requireOwner();
+        int clamped = Math.max(0, Math.min(2000, processingDelayMs));
+        long processing = clamped * 1_000L;
+        core.setTiming(SERVER_WAIT_MICROS, processing);
+        appliedProcessingDelayMicros = processing;
+        if (advertise)
+        {
+            core.advertiseTiming();
+            flushOutbound();
+        }
     }
 
     private void requireOwner()

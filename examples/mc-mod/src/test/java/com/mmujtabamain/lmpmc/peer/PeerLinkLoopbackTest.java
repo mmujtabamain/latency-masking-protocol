@@ -83,6 +83,54 @@ class PeerLinkLoopbackTest
     }
 
     @Test
+    void peerLinksApplyLiveInboundAndOutboundDelayStage() throws Exception
+    {
+        java.util.concurrent.atomic.AtomicInteger inbound =
+            new java.util.concurrent.atomic.AtomicInteger(70);
+        java.util.concurrent.atomic.AtomicInteger outbound =
+            new java.util.concurrent.atomic.AtomicInteger(70);
+        PeerLinkManager acceptor = new PeerLinkManager(PeerLinkManager.defaultLoops(), 16,
+            Thread.currentThread(), inbound::get, outbound::get);
+        PeerLinkManager dialer = new PeerLinkManager();
+        try
+        {
+            int port = acceptor.listen(0, "127.0.0.1");
+            assertTrue(port > 0);
+            int linkId = dialer.dial(21L, 0x7f000001, port);
+            List<PeerEvent> dialerEvents = new ArrayList<>();
+            List<PeerEvent> acceptorEvents = new ArrayList<>();
+            awaitEvent(dialer, dialerEvents, PeerEvent.Connected.class,
+                event -> event.linkId() == linkId);
+            PeerEvent.Connected accepted = awaitEvent(acceptor, acceptorEvents,
+                PeerEvent.Connected.class, event -> true);
+
+            assertTrue(dialer.send(linkId, 2, new byte[] { 1, 0, 0, 0 }));
+            Thread.sleep(20);
+            acceptor.drain(16, acceptorEvents::add);
+            assertTrue(acceptorEvents.stream().noneMatch(e -> e instanceof PeerEvent.Received),
+                "inbound peer frame was not delayed");
+            PeerEvent.Received received = awaitEvent(acceptor, acceptorEvents,
+                PeerEvent.Received.class, event -> event.channel() == 2);
+            assertArrayEquals(new byte[] { 1, 0, 0, 0 }, received.recordBytes());
+
+            inbound.set(0);
+            outbound.set(0);
+            acceptorEvents.clear();
+            assertTrue(dialer.send(linkId, 3, new byte[] { 1, 0, 0, 0 }));
+            awaitEvent(acceptor, acceptorEvents, PeerEvent.Received.class,
+                event -> event.channel() == 3);
+            assertTrue(acceptor.send(accepted.linkId(), 4, new byte[] { 1, 0, 0, 0 }));
+            awaitEvent(dialer, dialerEvents, PeerEvent.Received.class,
+                event -> event.channel() == 4);
+        }
+        finally
+        {
+            dialer.close();
+            acceptor.close();
+        }
+    }
+
+    @Test
     void rawVarint21HandshakeRejectsBadVersionAndLengthThenAcceptsFrames() throws Exception
     {
         PeerLinkManager acceptor = new PeerLinkManager();
