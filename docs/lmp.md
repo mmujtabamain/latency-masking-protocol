@@ -43,11 +43,10 @@ The core never touches sockets or clocks: adapters feed it bytes and microsecond
 drain its outbox. That is what lets the same code run in the deterministic tests, the headless
 bot, the GUI client and the server.
 
-The wire format is specified in [spec/lmp.md](spec/lmp.md). `examples/mc-mod` is the
-direct-preview profile (spec 9.7): it calls the same C3 core through the JNI bridge in
-`protocol/ffi/`, while Java supplies only Minecraft's direct-preview policy (entity-tracking
-interest, introductions and grant rules). The full discovery policy lives in `lmp_full` and is
-used by `examples/netplay`; the mod does not link it.
+The wire format is specified in [spec/lmp.md](spec/lmp.md). The full discovery policy lives
+in `lmp_full` and is used by `examples/netplay`. `protocol/ffi/` exposes the core through a
+flat C ABI and JNI bridge for the Minecraft integration, which is being rebuilt and is not
+currently present in this tree.
 
 ## Delivery policies
 

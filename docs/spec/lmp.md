@@ -2,10 +2,10 @@
 
 This is the normative description of the Latency Masking Protocol (LMP) on the wire: what a
 conforming implementation sends, accepts and refuses. The design and its reasoning are in
-[../plan/plan.lmp.md](../plan/plan.lmp.md); the working guide is [../lmp.md](../lmp.md). There are two
-implementations: the reference one in C3 (`protocol/src`, used by `examples/netplay`) and a
-pure-Java one (`examples/mc-mod/src/main/java/com/mmujtabamain/lmpnetplay/lmp`, used by the
-Minecraft example). Both are checked against the same vectors (section 12).
+[../plan/plan.lmp.md](../plan/plan.lmp.md); the working guide is [../lmp.md](../lmp.md). The
+implementation lives in C3 under `protocol/src`: the profile-neutral core (`lmp`), the full
+discovery profile (`lmp_full`, in `protocol/src/full`) and the direct-preview profile used by
+the Minecraft integration. Conformance vectors (section 12) are generated from the C3 codec.
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
@@ -276,9 +276,9 @@ of the two is shown; a preview older than what the server has confirmed is never
 
 ### 9.7 Profiles
 
-- **Full (reference, `protocol/src`)**: everything in this document, including discovery
+- **Full (reference, `protocol/src` + `protocol/src/full`)**: everything in this document, including discovery
   (DISCOVER, CANDIDATES, PROBE_ASK), admission rounds, adaptive selection and REPORTs.
-- **Direct-preview (Minecraft example)**: the server decides interest (the application tells it
+- **Direct-preview (core profile, `protocol/src/direct.c3`)**: the server decides interest (the application tells it
   who is relevant to whom), introduces relevant pairs itself and grants without an admission
   round. Each publisher has one group whose id is its session; STREAM lists no groups. The
   COVERED movement stream (id 1) always exists; stream 2 carries decided operations (9.8). The subscriber's HELLO mode picks the grant rule: peers alone
@@ -412,4 +412,4 @@ common/c3/c3c compile protocol/src/*.c3 tools/spec/vectors.c3 --build-dir build/
 - `invalid`: records every decoder MUST reject (bad length, unknown type, wrong channel, trailing
   data, oversized payload, oversized list, truncated field).
 
-The Java implementation passes them in `CodecVectorsTest` (`examples/mc-mod/tools-test-lmp.sh`).
+The C3 codec generates them with `tools/spec/vectors.c3`; every implementation MUST pass them.
