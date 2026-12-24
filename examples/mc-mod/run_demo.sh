@@ -25,6 +25,25 @@ if (exec 3<>/dev/tcp/127.0.0.1/25565) 2>/dev/null; then
     exit 1
 fi
 
+# The two demo clips are operators so /lmp-config server works from either client;
+# offline UUIDs are UUID.nameUUIDFromBytes("OfflinePlayer:" + name) for the fixed usernames.
+cat > run/server/ops.json <<'OPS'
+[
+  {
+    "uuid": "10920508-d5d8-3eed-93d2-92f193afe7d7",
+    "name": "Alice",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  },
+  {
+    "uuid": "faa5dca3-c3d4-354b-ae1b-dde9e5a14b3b",
+    "name": "Bob",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  }
+]
+OPS
+
 flags=(--console=plain -PtileDemo)
 trace=
 for arg in "$@"; do

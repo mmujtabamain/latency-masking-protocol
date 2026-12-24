@@ -223,6 +223,8 @@ on the primary display. Press Ctrl+C to stop; logs are under `run/demo/`.
 - `./run_demo.sh --cached` runs Gradle offline and skips asset downloads.
 - `./run_demo.sh --trace` packs the server and both client logs into
   `run/demo/lmp-trace.tar.gz` on exit.
+- Alice and Bob are written to `run/server/ops.json` as level-4 operators on launch, so
+  `/lmp-config server …` works from either client's chat.
 
 Individual runs are also available: `./gradlew runServer`, `./gradlew runClientAlice`,
 `./gradlew runClientBob` (accept the EULA in `run/server/eula.txt` first).
