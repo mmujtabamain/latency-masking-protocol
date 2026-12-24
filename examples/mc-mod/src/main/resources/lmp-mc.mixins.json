@@ -2,7 +2,9 @@
   "required": true,
   "package": "com.mmujtabamain.lmpmc.mixin",
   "compatibilityLevel": "JAVA_25",
-  "mixins": [],
+  "mixins": [
+    "ConnectionCaptureMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   },
