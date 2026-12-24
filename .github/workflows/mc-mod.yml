@@ -78,7 +78,7 @@ jobs:
           echo "C3C=$(cd "$(dirname "$compiler")" && pwd)/$(basename "$compiler")" >> "$GITHUB_ENV"
 
       - name: Run C3 core and full-profile tests
-        run: ./tools/test_protocol.sh
+        run: sh tools/test_protocol.sh
 
       - name: Build core-only native library
         run: bash protocol/ffi/build_native.sh build/native "$PLATFORM"
