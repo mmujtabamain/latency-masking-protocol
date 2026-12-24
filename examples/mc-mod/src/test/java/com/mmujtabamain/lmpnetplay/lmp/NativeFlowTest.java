@@ -222,6 +222,59 @@ class NativeFlowTest {
 		}
 	}
 
+
+	@Test
+	void javaPolicyHonoursModeSavingAndCaps() {
+		World adaptive = new World();
+		try {
+			adaptive.server.serverWait = 0;
+			adaptive.serverRtt = 1_000;
+			adaptive.join(1, Lmp.MODE_PEERS | Lmp.MODE_OPERATIONS, null);
+			adaptive.join(2, Lmp.MODE_PEERS | Lmp.MODE_OPERATIONS, null);
+			adaptive.run(100_000);
+			adaptive.server.interest(1, 2, true, adaptive.now);
+			adaptive.pump();
+			adaptive.run(1_200_000);
+			assertTrue(adaptive.server.grants().isEmpty(), "adaptive saving below threshold must not grant");
+		} finally {
+			adaptive.close();
+		}
+		World random = new World();
+		try {
+			random.server.serverWait = 0;
+			random.serverRtt = 1_000;
+			random.config.incomingCap = 1;
+			random.join(1, Lmp.MODE_PEERS | Lmp.MODE_OPERATIONS, null);
+			random.join(2, Lmp.MODE_PEERS | Lmp.MODE_OPERATIONS, null);
+			random.join(3, Lmp.MODE_PEERS | Lmp.MODE_RANDOM | Lmp.MODE_OPERATIONS, null);
+			random.run(100_000);
+			random.server.interest(1, 3, true, random.now);
+			random.server.interest(2, 3, true, random.now);
+			random.pump();
+			random.run(1_200_000);
+			assertEquals(1, random.server.grants().size(), "random grants without saving but within the incoming cap");
+		} finally {
+			random.close();
+		}
+		World mesh = new World();
+		try {
+			mesh.server.serverWait = 0;
+			mesh.serverRtt = 1_000;
+			mesh.config.incomingCap = 1;
+			mesh.join(1, Lmp.MODE_PEERS | Lmp.MODE_OPERATIONS, null);
+			mesh.join(2, Lmp.MODE_PEERS | Lmp.MODE_OPERATIONS, null);
+			mesh.join(3, Lmp.MODE_PEERS | Lmp.MODE_MESH | Lmp.MODE_OPERATIONS, null);
+			mesh.run(100_000);
+			mesh.server.interest(1, 3, true, mesh.now);
+			mesh.server.interest(2, 3, true, mesh.now);
+			mesh.pump();
+			mesh.run(1_200_000);
+			assertEquals(2, mesh.server.grants().size(), "mesh grants every reachable peer regardless of caps");
+		} finally {
+			mesh.close();
+		}
+	}
+
 	@Test
 	void handlesAreCleanAcrossRepeatedStarts() {
 		for (int i = 0; i < 3; i++) {
