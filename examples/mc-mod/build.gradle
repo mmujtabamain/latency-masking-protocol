@@ -58,10 +58,20 @@ dependencies {
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
 	// Loom 1.17 on MC 26.x no longer remaps mods (Mojang mappings ship deobfuscated),
-	// so mod deps use plain compileOnly — there is no modImplementation/modApi.
+	// so mod deps use plain configurations — there is no modImplementation/modApi.
 	// Both are optional at runtime and client-only: dedicated servers load without them.
+	// Keep them compile-only for the mod jar, and add them only to the dev client runtime
+	// classpath (run_demo) so the Mod Menu config screen is available there.
 	compileOnly "me.shedaniel.cloth:cloth-config-fabric:${project.cloth_config_version}"
 	compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
+	clientRuntimeOnly("me.shedaniel.cloth:cloth-config-fabric:${project.cloth_config_version}") {
+		exclude group: "net.fabricmc.fabric-api"
+		exclude group: "net.fabricmc", module: "fabric-loader"
+	}
+	clientRuntimeOnly("com.terraformersmc:modmenu:${project.modmenu_version}") {
+		exclude group: "net.fabricmc.fabric-api"
+		exclude group: "net.fabricmc", module: "fabric-loader"
+	}
 
 	// Plain JUnit 5 for Minecraft-free unit tests (these never load Minecraft).
 	testImplementation "org.junit.jupiter:junit-jupiter-api:5.10.0"
