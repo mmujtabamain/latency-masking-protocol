@@ -12,25 +12,25 @@ This extension provides:
 - LLDB/GDB debugging through the contributed `c3` debugger type.
 
 The fork adds workspace-aware path resolution and prefers the repository-local
-binaries in `.c3/`:
+binaries in `common/c3/`:
 
 | Setting | Repository default |
 | --- | --- |
-| `c3.lsp.path` | `${workspaceFolder}/.c3/c3_ls` |
-| `c3.lsp.compilerPath` | `${workspaceFolder}/.c3/c3c` |
-| `c3.format.path` | `${workspaceFolder}/.c3/c3fmt` |
+| `c3.lsp.path` | `${workspaceFolder}/common/c3/c3_ls` |
+| `c3.lsp.compilerPath` | `${workspaceFolder}/common/c3/c3c` |
+| `c3.format.path` | `${workspaceFolder}/common/c3/c3fmt` |
 | `c3.stdlib-path` | unset; `c3_ls` finds it from the compiler |
 
 Paths support `${workspaceFolder}`, `${workspaceRoot}`, a leading `~`, and
 relative paths resolved against the first workspace folder. When a path setting
-is empty, the extension uses the matching binary in `<workspace>/.c3/` if it
+is empty, the extension uses the matching binary in `<workspace>/common/c3/` if it
 exists, then falls back to the binary it downloads and manages. The managed
 fallback keeps the extension usable outside this repository.
 
 ## Repository setup
 
-1. From the repository root, run `./setup.sh` so `.c3/c3c`, `.c3/c3fmt`, and
-   `.c3/c3_ls` exist.
+1. From the repository root, run `./setup.sh` so `common/c3/c3c`, `common/c3/c3fmt`, and
+   `common/c3/c3_ls` exist.
 2. Build and install the extension:
 
    ```sh

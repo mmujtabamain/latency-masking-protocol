@@ -103,7 +103,7 @@
             "type": "string",
             "default": null,
             "scope": "window",
-            "markdownDescription": "The path to the **c3_ls** binary. Supports `${workspaceFolder}`, `${workspaceRoot}`, `~`, and paths relative to the first workspace folder.\n\nWhen empty, the extension uses `<workspace>/.c3/c3_ls` if it exists, then the server it downloads and manages. Set this to use a custom build. To disable the language server entirely, turn off `#c3.lsp.enable#`."
+            "markdownDescription": "The path to the **c3_ls** binary. Supports `${workspaceFolder}`, `${workspaceRoot}`, `~`, and paths relative to the first workspace folder.\n\nWhen empty, the extension uses `<workspace>/common/c3/c3_ls` if it exists, then the server it downloads and manages. Set this to use a custom build. To disable the language server entirely, turn off `#c3.lsp.enable#`."
           },
           "c3.lsp.sendCrashReports": {
             "type": "boolean",
@@ -129,7 +129,7 @@
             "type": "string",
             "default": "c3c",
             "scope": "window",
-            "markdownDescription": "Path to the `c3c` compiler binary, used for diagnostics. Supports `${workspaceFolder}`, `${workspaceRoot}`, `~`, and paths relative to the first workspace folder.\n\nWhen left at the default `c3c`, the extension uses `<workspace>/.c3/c3c` if it exists, otherwise `c3c` found via PATH."
+            "markdownDescription": "Path to the `c3c` compiler binary, used for diagnostics. Supports `${workspaceFolder}`, `${workspaceRoot}`, `~`, and paths relative to the first workspace folder.\n\nWhen left at the default `c3c`, the extension uses `<workspace>/common/c3/c3c` if it exists, otherwise `c3c` found via PATH."
           },
           "c3.debug.backend": {
             "type": "string",
@@ -161,7 +161,7 @@
             "type": "string",
             "default": null,
             "scope": "window",
-            "markdownDescription": "The path to the `c3fmt` binary. Supports `${workspaceFolder}`, `${workspaceRoot}`, `~`, and paths relative to the first workspace folder.\n\nWhen empty, the extension uses `<workspace>/.c3/c3fmt` if it exists, then the formatter it downloads and manages. Set this to use a custom build. To disable formatting entirely, turn off `#c3.format.enable#`."
+            "markdownDescription": "The path to the `c3fmt` binary. Supports `${workspaceFolder}`, `${workspaceRoot}`, `~`, and paths relative to the first workspace folder.\n\nWhen empty, the extension uses `<workspace>/common/c3/c3fmt` if it exists, then the formatter it downloads and manages. Set this to use a custom build. To disable formatting entirely, turn off `#c3.format.enable#`."
           }
         }
       },

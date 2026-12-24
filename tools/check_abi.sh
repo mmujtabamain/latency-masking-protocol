@@ -3,8 +3,8 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-constants="$root/bindings/gpui/abi/generated/constants.c3"
-style_ops="$root/bindings/gpui/api/generated/style_ops.c3"
+constants="$root/common/bindings/gpui/abi/generated/constants.c3"
+style_ops="$root/common/bindings/gpui/api/generated/style_ops.c3"
 scratch=$(mktemp -d)
 
 cp "$constants" "$scratch/constants.c3"
@@ -23,8 +23,8 @@ if ! cmp -s "$scratch/style_ops.c3" "$style_ops"; then
 fi
 rm -rf "$scratch"
 
-"$root/.c3/c3fmt" --check "$root/src" "$root/bindings" "$root/test" "$root/examples" "$root/tools/bench"
+"$root/common/c3/c3fmt" --check "$root/protocol" "$root/common/bindings" "$root/common/test" "$root/examples" "$root/tools/scale" "$root/tools/bench"
 python3 "$root/tools/check_semantics.py"
-"$root/.c3/c3c" test
+"$root/common/c3/c3c" test
 
 echo "ABI and protocol checks passed"

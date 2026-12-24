@@ -6,7 +6,7 @@ host is shipped separately under `native/prebuilt/<platform>/`.
 Build the host and assemble the package locally:
 
 ```sh
-./native/build_host.sh
+./common/native/build_host.sh
 ./tools/package.sh
 ```
 
