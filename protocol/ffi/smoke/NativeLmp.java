@@ -18,7 +18,7 @@ public final class NativeLmp {
 	static {
 		String path = System.getProperty("lmp.native.path");
 		if (path == null || path.isEmpty()) throw new IllegalStateException("missing -Dlmp.native.path");
-		System.load(path);
+		System.load(java.nio.file.Paths.get(path).toAbsolutePath().normalize().toString());
 	}
 
 	static native int abiVersion();
