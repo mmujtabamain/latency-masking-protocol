@@ -2,7 +2,9 @@
   "required": true,
   "package": "com.mmujtabamain.lmpmc.client.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": [],
+  "client": [
+    "ClientLevelPredictionMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   },
