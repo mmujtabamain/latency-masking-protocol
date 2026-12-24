@@ -181,7 +181,8 @@ incomplete).
 
 ### 7.2 COVERED
 
-For small, frequent operations (movement). There is no per-operation decision.
+For small, frequent operations (movement, block-state deltas and player status). There is no
+per-operation decision.
 
 - The publisher sends each operation upstream (the binding defines how) and, on each grant,
   a COVERED PREVIEW batch with the newest elements (the reference sends the newest 3).
@@ -280,8 +281,14 @@ of the two is shown; a preview older than what the server has confirmed is never
   (DISCOVER, CANDIDATES, PROBE_ASK), admission rounds, adaptive selection and REPORTs.
 - **Direct-preview (core profile, `protocol/src/direct.c3`)**: the server decides interest (the application tells it
   who is relevant to whom), introduces relevant pairs itself and grants without an admission
-  round. Each publisher has one group whose id is its session; STREAM lists no groups. The
-  COVERED movement stream (id 1) always exists; stream 2 carries decided operations (9.8). The subscriber's HELLO mode picks the grant rule: peers alone
+  round. Each publisher has one group whose id is its session; STREAM lists no groups.
+  COVERED streams are registered with a fixed element size and payload bound; the Minecraft
+  binding registers streams 1 (movement), 3 (single block-state delta) and 4 (player status),
+  with their element layouts in 10.3. Stream 2 carries decided operations (9.8) and exists only
+  when both sides offer it; the Minecraft binding neither registers nor offers stream 2. The
+  server is matchmaker and authority only: it authorizes membership and interest, introduces
+  pairs, issues and revokes routes, tracks COVERED coverage and emits COVERAGE, and never
+  simulates gameplay or computes previewed states. The subscriber's HELLO mode picks the grant rule: peers alone
   (adaptive) needs the saving of 9.4; with bit 8 (random) any reachable pair is granted within
   the caps; with bit 4 (mesh) every reachable pair is granted, caps aside. With bit 1 (relay) the
   server forwards each publisher's action element to the subscriber as RELAY (flags as in 4.2)
@@ -334,21 +341,35 @@ receives it. There is no baseline and no RECOVERY: an operation is an event, not
 - **Upstream**: a custom payload `lmp-netplay:lmp` in the play phase, both directions,
   holding one channel byte then the record bytes (at most 1200). The game connection is TCP,
   so every channel is reliable and ordered.
-- **Operations**: vanilla packets carry gameplay operations. A serverbound
-  payload `lmp-netplay:seq` (varlong sequence, then the action element as a varint-prefixed byte
-  array) follows the triggering packet and gives the sequence and element to relay. The
-  server's coverage for a player is the highest sequence it had received when vanilla last
-  evaluated that player for its viewers (every second tick, not every tick), sent after that
-  update. A decided operation's SUBMIT goes right before its vanilla packet instead.
+- **Streams**: the Minecraft binding registers COVERED streams 1 (movement, element size 40,
+  payload bound 3 × 40), 3 (single block-state delta, element size 12, payload bound 3 × 12)
+  and 4 (player status, element size 123, payload bound 3 × 123). It does not register or offer
+  stream 2; clients omit HELLO bit 16 (`MODE_OPERATIONS`) and servers omit PLAYER bit 2
+  (`PRESENT_OPERATIONS`).
+- **Operations**: vanilla packets carry gameplay operations. For a COVERED state change the
+  triggering vanilla packet goes upstream first. A serverbound payload `lmp-netplay:seq`
+  follows it and gives the stream id, sequence and element to relay:
+  `stream id (u8) | sequence (varlong) | element length (varint, 1..127) | element bytes`
+  (at most 1+10+1+127 bytes). The server associates it with the publisher session and stream; it
+  does not decode or simulate the element. The server's coverage for a player and stream is the
+  highest sequence it had received for that stream when vanilla last evaluated that player for
+  its viewers (every second tick, not every tick), sent after that update. A decided operation's
+  SUBMIT goes right before its vanilla packet instead.
 - **Peer links**: TCP on the game's own Netty event loops, framed with the game's varint-21
   length prefix. The dialer first sends the 4-byte `PEER_VERSION`; the acceptor MUST close a
   link that starts with anything else. Each later frame is one channel byte then one record.
 - **Relevance**: the server's entity tracking. When player A starts tracking player B, A becomes
   B's subscriber; when tracking stops, the subscription and any grant go.
 
-### 10.3 Minecraft action element
+### 10.3 Minecraft COVERED elements
 
-The Minecraft COVERED element starts with a 40-byte big-endian prefix.
+Streams 1, 3 and 4 have fixed element sizes. A receiver MUST drop an element whose size does not
+match its stream and shorter elements. Stream 1 additionally rejects non-finite coordinates or
+angles.
+
+#### Stream 1: movement (40 bytes)
+
+The Minecraft movement COVERED element starts with a 40-byte big-endian prefix.
 
 | Offset | Field | Type |
 | --- | --- | --- |
@@ -360,6 +381,36 @@ The Minecraft COVERED element starts with a 40-byte big-endian prefix.
 
 A receiver MUST drop shorter elements and non-finite coordinates or angles, and ignore any bytes
 after the prefix (older clients put predicted blocks there).
+
+#### Stream 3: block-state delta (12 bytes)
+
+One literal block-state change at one block position; no neighbour updates, block entity data,
+events, sounds or particles.
+
+| Offset | Field | Type |
+| --- | --- | --- |
+| 0 | block position (`BlockPos.asLong`) | u64 |
+| 8 | block-state registry id (`Block.getId(state)`) | u32 |
+
+The receiver validates the block-state registry id against its registry and drops invalid or
+unknown ids. Block states with block entities are excluded on both publish and receive.
+
+#### Stream 4: player status (123 bytes)
+
+Minimal remote display status: using-item flags and the two hand stacks.
+
+| Offset | Field | Type |
+| --- | --- | --- |
+| 0 | living flags (bit 0 using item, bit 1 offhand using) | u8 |
+| 1 | main-hand length `n` (0 = no preview, 1..60 = following bytes) | u8 |
+| 2 | main-hand `ItemStack.OPTIONAL_STREAM_CODEC` bytes | 60, padded/unused after `n` |
+| 62 | off-hand length `n` (0 = no preview, 1..60 = following bytes) | u8 |
+| 63 | off-hand `ItemStack.OPTIONAL_STREAM_CODEC` bytes | 60, padded/unused after `n` |
+
+A stack whose encoded length exceeds 60 bytes is omitted for that hand (length 0), never
+truncated; an empty hand is a valid 1-byte empty stack and can be previewed. A receiver ignores
+a hand with length 0 (keeping the confirmed/vanilla stack) and rejects trailing or oversized
+bytes.
 
 ### 10.4 Minecraft operation kinds
 
