@@ -7,7 +7,7 @@
           "command": "/bin/sh",
           "arguments": [
             "-c",
-            "buffer=$1; dir=${buffer:-$PWD}; [ -d \"$dir\" ] || dir=$(dirname \"$dir\"); while [ \"$dir\" != \"/\" ] && [ ! -x \"$dir/.c3/c3fmt\" ]; do dir=$(dirname \"$dir\"); done; if [ ! -x \"$dir/.c3/c3fmt\" ]; then echo \".c3/c3fmt not found for $buffer; run ./setup.sh\" >&2; exit 1; fi; if [ -n \"$buffer\" ]; then exec \"$dir/.c3/c3fmt\" --stdin --stdout --stdin-filepath=\"$buffer\"; else exec \"$dir/.c3/c3fmt\" --stdin --stdout; fi",
+            "buffer=$1; dir=${buffer:-$PWD}; [ -d \"$dir\" ] || dir=$(dirname \"$dir\"); while [ \"$dir\" != \"/\" ] && [ ! -x \"$dir/common/c3/c3fmt\" ]; do dir=$(dirname \"$dir\"); done; if [ ! -x \"$dir/common/c3/c3fmt\" ]; then echo \"common/c3/c3fmt not found for $buffer; run ./setup.sh\" >&2; exit 1; fi; if [ -n \"$buffer\" ]; then exec \"$dir/common/c3/c3fmt\" --stdin --stdout --stdin-filepath=\"$buffer\"; else exec \"$dir/common/c3/c3fmt\" --stdin --stdout; fi",
             "c3fmt",
             "{buffer_path}"
           ]

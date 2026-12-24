@@ -1,5 +1,6 @@
 #!/usr/bin/env swift
 import Foundation
+import Darwin
 import CoreGraphics
 import AppKit
 import ApplicationServices
@@ -53,7 +54,7 @@ func listWindows(includeAll: Bool = false) -> [WindowInfo] {
             return nil
         }
 
-        // GPUI's macOS windows report CGWindowSharingNone even though they can
+        // Some macOS windows report CGWindowSharingNone even though they can
         // be captured and driven. Only skip that state when the caller did not
         // ask for all windows.
         if !includeAll,
@@ -82,17 +83,44 @@ func listWindows(includeAll: Bool = false) -> [WindowInfo] {
 func captureStill(windowID: Int, output: String, keepShadow: Bool) -> Int32 {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-    var args = ["-x"]
+    let destination = URL(fileURLWithPath: output)
+    let staged: URL
+    do {
+        staged = try makeStagingDirectory(for: destination)
+    } catch {
+        err("Cannot stage screenshot: \(error.localizedDescription)")
+        return 1
+    }
+    defer { try? FileManager.default.removeItem(at: staged) }
+    let png = staged.appendingPathComponent("capture.png")
+    var args = ["-x", "-t", "png"]
     if !keepShadow { args.append("-o") }
-    args += ["-l", "\(windowID)", output]
+    args += ["-l", "\(windowID)", png.path]
     task.arguments = args
     do {
         try task.run()
         task.waitUntilExit()
-        return task.terminationStatus
+        guard task.terminationStatus == 0 else { return task.terminationStatus }
+        try publish(png, to: destination)
+        return 0
     } catch {
         err("Failed to execute screencapture: \(error)")
         return 1
+    }
+}
+
+// Create the temporary output on the same volume as the destination.
+func makeStagingDirectory(for destination: URL) throws -> URL {
+    let directory = destination.deletingLastPathComponent()
+        .appendingPathComponent(".winshot-" + UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                            attributes: [.posixPermissions: 0o700])
+    return directory
+}
+
+func publish(_ staged: URL, to destination: URL) throws {
+    guard rename(staged.path, destination.path) == 0 else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }
 }
 
@@ -552,6 +580,11 @@ func resolvePoint(x: Double, y: Double, space: String, captureRect: CGRect) -> C
     }
 }
 
+func resolvePoint(x: Double?, y: Double?, fallback: CGPoint, space: String, captureRect: CGRect) -> CGPoint {
+    let supplied = resolvePoint(x: x ?? 0, y: y ?? 0, space: space, captureRect: captureRect)
+    return CGPoint(x: x == nil ? fallback.x : supplied.x, y: y == nil ? fallback.y : supplied.y)
+}
+
 func compileSchedule(script: DriveScript, captureRect: CGRect) -> ([ResolvedAction], Double) {
     let space = script.coordSpace ?? "window"
     var resolved: [ResolvedAction] = []
@@ -580,9 +613,7 @@ func compileSchedule(script: DriveScript, captureRect: CGRect) -> ([ResolvedActi
         switch inferredType {
         case "move":
             let targetPt = resolvePoint(
-                x: action.x ?? Double(lastCursorPt.x),
-                y: action.y ?? Double(lastCursorPt.y),
-                space: space, captureRect: captureRect
+                x: action.x, y: action.y, fallback: lastCursorPt, space: space, captureRect: captureRect
             )
             if let dur = action.duration {
                 let s = explicitT ?? startFromPrev
@@ -616,9 +647,7 @@ func compileSchedule(script: DriveScript, captureRect: CGRect) -> ([ResolvedActi
                 fromPt = lastCursorPt
             }
             let toPt = resolvePoint(
-                x: action.x ?? Double(fromPt.x),
-                y: action.y ?? Double(fromPt.y),
-                space: space, captureRect: captureRect
+                x: action.x, y: action.y, fallback: fromPt, space: space, captureRect: captureRect
             )
             let e = s + dur
             resolved.append(ResolvedAction(type: "drag", startT: s, endT: e, raw: action, resolvedFrom: fromPt, resolvedTo: toPt))
@@ -873,6 +902,8 @@ final class InputDriver {
             return
         }
 
+        let clickStart = ProcessInfo.processInfo.systemUptime
+        func sampleTime() -> Double { t + ProcessInfo.processInfo.systemUptime - clickStart }
         for c in 1...max(1, count) {
             pressedButton = btn
             if let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: g, mouseButton: btn) {
@@ -880,7 +911,7 @@ final class InputDriver {
                 down.flags = flags
                 post(down)
             }
-            timeline.addCursor(t: t, pt: local, pressed: true, style: cursorStyle)
+            timeline.addCursor(t: sampleTime(), pt: local, pressed: true, style: cursorStyle)
             if hold > 0 { Thread.sleep(forTimeInterval: hold) }
             pressedButton = nil
             if let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: g, mouseButton: btn) {
@@ -888,7 +919,7 @@ final class InputDriver {
                 up.flags = flags
                 post(up)
             }
-            timeline.addCursor(t: t + hold, pt: local, pressed: false, style: cursorStyle)
+            timeline.addCursor(t: sampleTime(), pt: local, pressed: false, style: cursorStyle)
             if c < count { Thread.sleep(forTimeInterval: 0.05) }
         }
     }
@@ -907,7 +938,7 @@ final class InputDriver {
     func sendKey(key: String?, combo: String?, modifiers: [String]?, downOnly: Bool = false, upOnly: Bool = false, hold: Double = 0.03, t: Double) {
         let (spec, flags, tokens) = parseKeyCombo(key: key, combo: combo, modifiers: modifiers)
         guard let keySpec = spec else {
-            err("Warning: unknown key '\(key ?? combo ?? "")'")
+            err("Warning: unknown key.")
             return
         }
         if !upOnly {
@@ -1040,8 +1071,19 @@ final class FrameCollector: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         }
     }
 
+    private var stopped = false
+
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        err("SCStream stopped with error: \(error.localizedDescription)")
+        lock.lock()
+        stopped = true
+        lock.unlock()
+        err("Capture stream stopped unexpectedly.")
+    }
+
+    var stoppedUnexpectedly: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
     }
 
     func currentBuffer() -> CVPixelBuffer? {
@@ -1423,6 +1465,9 @@ func makeVideoWriter(url: URL, width: Int, height: Int, fps: Int, codec: AVVideo
         kCVPixelBufferHeightKey as String: height
     ]
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: attrs)
+    guard writer.canAdd(input) else {
+        throw NSError(domain: "winshot", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unsupported video writer settings"])
+    }
     writer.add(input)
     guard writer.startWriting() else {
         throw writer.error ?? NSError(domain: "winshot", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to start AVAssetWriter"])
@@ -1435,9 +1480,22 @@ func finishWriter(_ writer: AVAssetWriter, input: AVAssetWriterInput) throws {
     input.markAsFinished()
     let sem = DispatchSemaphore(value: 0)
     writer.finishWriting { sem.signal() }
-    sem.wait()
-    if writer.status == .failed {
+    guard sem.wait(timeout: .now() + 10) == .success else {
+        throw NSError(domain: "winshot", code: 5, userInfo: [NSLocalizedDescriptionKey: "Timed out finalizing video"])
+    }
+    if writer.status != .completed {
         throw writer.error ?? NSError(domain: "winshot", code: 2, userInfo: [NSLocalizedDescriptionKey: "AVAssetWriter failed"])
+    }
+}
+
+func waitForWriter(_ writer: AVAssetWriter, input: AVAssetWriterInput) throws {
+    let deadline = ProcessInfo.processInfo.systemUptime + 10
+    while !input.isReadyForMoreMediaData {
+        guard writer.status == .writing, ProcessInfo.processInfo.systemUptime < deadline else {
+            throw writer.error ?? NSError(domain: "winshot", code: 6,
+                                          userInfo: [NSLocalizedDescriptionKey: "Video writer did not become ready"])
+        }
+        Thread.sleep(forTimeInterval: 0.002)
     }
 }
 
@@ -1449,7 +1507,7 @@ func renderOverlayVideo(url: URL, pixelWidth: Int, pixelHeight: Int, frameCount:
     let scale = CGFloat(telemetry.scale)
 
     for frameIdx in 0..<frameCount {
-        while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }
+        try waitForWriter(writer, input: input)
         guard let pool = adaptor.pixelBufferPool else {
             throw NSError(domain: "winshot", code: 3, userInfo: [NSLocalizedDescriptionKey: "Overlay pixelBufferPool unavailable (try --overlay-codec prores4444)"])
         }
@@ -1470,7 +1528,9 @@ func renderOverlayVideo(url: URL, pixelWidth: Int, pixelHeight: Int, frameCount:
         CVPixelBufferUnlockBaseAddress(pb, [])
 
         let pts = CMTime(value: CMTimeValue(frameIdx), timescale: CMTimeScale(fps))
-        adaptor.append(pb, withPresentationTime: pts)
+        guard adaptor.append(pb, withPresentationTime: pts) else {
+            throw writer.error ?? NSError(domain: "winshot", code: 7)
+        }
     }
 
     try finishWriter(writer, input: input)
@@ -1488,7 +1548,7 @@ func compositeOverlayOntoVideo(appURL: URL, outputURL: URL, pixelWidth: Int, pix
     ]
     let trackOutput = AVAssetReaderTrackOutput(track: track, outputSettings: outputSettings)
     reader.add(trackOutput)
-    reader.startReading()
+    guard reader.startReading() else { throw reader.error ?? NSError(domain: "winshot", code: 8) }
 
     let (writer, input, adaptor) = try makeVideoWriter(url: outputURL, width: pixelWidth, height: pixelHeight, fps: fps, codec: .h264, isAlpha: false, realTime: false)
 
@@ -1499,7 +1559,7 @@ func compositeOverlayOntoVideo(appURL: URL, outputURL: URL, pixelWidth: Int, pix
     while let sample = trackOutput.copyNextSampleBuffer() {
         guard let srcBuf = CMSampleBufferGetImageBuffer(sample) else { continue }
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
-        while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }
+        try waitForWriter(writer, input: input)
         guard let pool = adaptor.pixelBufferPool else { continue }
         var dstOpt: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &dstOpt)
@@ -1517,13 +1577,30 @@ func compositeOverlayOntoVideo(appURL: URL, outputURL: URL, pixelWidth: Int, pix
         }
         CVPixelBufferUnlockBaseAddress(dstBuf, [])
 
-        adaptor.append(dstBuf, withPresentationTime: pts)
+        guard adaptor.append(dstBuf, withPresentationTime: pts) else {
+            throw writer.error ?? NSError(domain: "winshot", code: 7)
+        }
     }
+    guard reader.status == .completed else { throw reader.error ?? NSError(domain: "winshot", code: 8) }
 
     try finishWriter(writer, input: input)
 }
 
 // MARK: - Drive & Record Orchestrator
+
+final class FrameWriteStatus: @unchecked Sendable {
+    // The frame worker is the only writer. Its DispatchGroup joins before the read.
+    private(set) var written = 0
+    private(set) var failed = false
+
+    func recordAppend() {
+        written += 1
+    }
+
+    func recordFailure() {
+        failed = true
+    }
+}
 
 struct RecordOptions {
     let outputPath: String
@@ -1542,6 +1619,37 @@ struct RecordOptions {
     let allowShell: Bool
     let dryRun: Bool
     let keepShadow: Bool
+}
+
+func planError(_ script: DriveScript) -> String? {
+    let types: Set<String> = ["move", "drag", "click", "doubleclick", "rightclick", "mousedown", "mouseup",
+                              "scroll", "type", "annotation", "caption", "wait", "key", "hotkey", "shortcut",
+                              "keydown", "keyup", "clipboard", "focus", "resize", "windowmove",
+                              "cursorstyle", "screenshot", "shell"]
+    if let space = script.coordSpace?.lowercased(), !["window", "screen", "normalized"].contains(space) {
+        return "unknown coordinate space"
+    }
+    if script.actions.count > 10_000 { return "at most 10000 actions are supported" }
+    for (index, action) in script.actions.enumerated() {
+        if let type = action.type?.lowercased(), !types.contains(type) {
+            return "unknown action at index \(index)"
+        }
+        let offsets = [action.t, action.dt]
+        let timeFields = [action.duration, action.hold, action.interval, action.jitter]
+        let coordinates = [action.x, action.y, action.fromX, action.fromY, action.arc, action.dx, action.dy,
+                           action.width, action.height]
+        if offsets.compactMap({ $0 }).contains(where: { abs($0) > 3600 }) ||
+            timeFields.compactMap({ $0 }).contains(where: { !(0...3600).contains($0) }) ||
+            coordinates.compactMap({ $0 }).contains(where: { abs($0) > 1_000_000 }) ||
+            (action.text?.count ?? 0) > 10_000 ||
+            !(1...100).contains(action.count ?? 1) {
+            return "action at index \(index) exceeds supported limits"
+        }
+    }
+    if [script.duration, script.padding].compactMap({ $0 }).contains(where: { !(0...3600).contains($0) }) {
+        return "duration and padding must be between 0 and 3600 seconds"
+    }
+    return nil
 }
 
 @available(macOS 12.3, *)
@@ -1563,9 +1671,13 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
         return 1
     }
 
+    if let message = planError(script) {
+        err("Invalid script: \(message)")
+        return 1
+    }
     // 2. Apply initial window setup (resize/move works headlessly via Accessibility; focus only in --foreground)
     var activeWindow = opts.targetWindow
-    if let win = activeWindow, !opts.dryRun {
+    if let win = activeWindow, !opts.dryRun, !opts.virtualOnly {
         if !opts.headless {
             focusWindow(win)
             Thread.sleep(forTimeInterval: 0.15)
@@ -1579,6 +1691,8 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
         }
     }
 
+    let filter: SCContentFilter
+    let captureRect: CGRect
     // 3. Query ScreenCaptureKit content
     var scContent: SCShareableContent?
     var scError: Error?
@@ -1588,7 +1702,10 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
         scError = error
         sem.signal()
     }
-    sem.wait()
+    guard sem.wait(timeout: .now() + 10) == .success else {
+        err("Timed out retrieving shareable content.")
+        return 1
+    }
 
     if let e = scError {
         err("ScreenCaptureKit error (check Screen Recording permission): \(e.localizedDescription)")
@@ -1598,9 +1715,6 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
         err("Unable to retrieve shareable content.")
         return 1
     }
-
-    let filter: SCContentFilter
-    let captureRect: CGRect
 
     if let displayIdx = opts.screenIndex {
         guard displayIdx >= 0 && displayIdx < content.displays.count else {
@@ -1625,12 +1739,20 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
     let fps = max(1, min(120, opts.fpsOverride ?? script.fps ?? 60))
     let defaultScale = Double(NSScreen.main?.backingScaleFactor ?? 2.0)
     let scale = max(1.0, opts.scaleOverride ?? defaultScale)
+    guard scale.isFinite, captureRect.width * scale <= 8192, captureRect.height * scale <= 8192 else {
+        err("Scaled dimensions must be finite and at most 8192 pixels per side.")
+        return 1
+    }
     let pixelWidth = max(2, (Int((captureRect.width * scale).rounded()) / 2) * 2)
     let pixelHeight = max(2, (Int((captureRect.height * scale).rounded()) / 2) * 2)
 
     let (schedule, totalDuration) = compileSchedule(script: script, captureRect: captureRect)
 
     // Never allow --screen mode to move the real cursor unless --foreground was explicitly passed
+    guard totalDuration <= 3600 else {
+        err("Resolved recording exceeds 3600 seconds.")
+        return 1
+    }
     var effectiveVirtualOnly = opts.virtualOnly
     if opts.headless && activeWindow == nil && !effectiveVirtualOnly {
         log("Headless mode requires a target window for background input; recording screen with virtual cursor overlay only (pass --foreground to drive a whole display).")
@@ -1666,7 +1788,6 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
     let collector = FrameCollector(width: pixelWidth, height: pixelHeight)
     let captureQueue = DispatchQueue(label: "winshot.capture", qos: .userInteractive)
     let stream = SCStream(filter: filter, configuration: streamCfg, delegate: collector)
-
     do {
         try stream.addStreamOutput(collector, type: .screen, sampleHandlerQueue: captureQueue)
     } catch {
@@ -1676,7 +1797,17 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
 
     // 5. Resolve output paths
     let outURL = URL(fileURLWithPath: opts.outputPath)
-    let baseNoExt = outURL.deletingPathExtension().path
+    let stage: URL
+    do {
+        stage = try makeStagingDirectory(for: outURL)
+    } catch {
+        err("Cannot stage recording: \(error.localizedDescription)")
+        return 1
+    }
+    defer { try? FileManager.default.removeItem(at: stage) }
+    let finalBase = outURL.deletingPathExtension().path
+    let stageOutput = stage.appendingPathComponent(outURL.lastPathComponent)
+    let baseNoExt = stageOutput.deletingPathExtension().path
     let appURL: URL
     let overlayURL = URL(fileURLWithPath: baseNoExt + "_overlay.mov")
     let telemetryURL = URL(fileURLWithPath: baseNoExt + "_telemetry.json")
@@ -1685,7 +1816,7 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
     if opts.separateLayers {
         appURL = URL(fileURLWithPath: baseNoExt + "_app.mov")
     } else if opts.noOverlay {
-        appURL = outURL
+        appURL = stageOutput
     } else {
         let tmp = URL(fileURLWithPath: baseNoExt + "._winshot_tmp_app.mov")
         tempAppURL = tmp
@@ -1711,13 +1842,20 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
         startErr = error
         startSem.signal()
     }
-    startSem.wait()
+    guard startSem.wait(timeout: .now() + 10) == .success else {
+        err("Timed out starting capture.")
+        return 1
+    }
     if let e = startErr {
         err("Failed to start capture: \(e.localizedDescription)")
         return 1
     }
+    guard collector.firstFrameSem.wait(timeout: .now() + 3) == .success else {
+        stream.stopCapture { _ in }
+        err("Timed out waiting for the first capture frame.")
+        return 1
+    }
 
-    _ = collector.firstFrameSem.wait(timeout: .now() + 1.0)
     let modeLabel = effectiveVirtualOnly ? "virtual-only" : (opts.headless ? "headless" : "foreground")
     log(String(format: "Recording [%@] %dx%d @ %d fps for %.2fs (%d actions)...", modeLabel, pixelWidth, pixelHeight, fps, totalDuration, schedule.count))
 
@@ -1735,19 +1873,21 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
     )
 
     let totalFrames = max(1, Int((totalDuration * Double(fps)).rounded()))
-    let t0 = CFAbsoluteTimeGetCurrent()
+    let t0 = ProcessInfo.processInfo.systemUptime
     let group = DispatchGroup()
 
+    let writeStatus = FrameWriteStatus()
     // Thread A: Write fixed-FPS frames to app layer
     group.enter()
     DispatchQueue(label: "winshot.appwriter", qos: .userInteractive).async {
         defer { group.leave() }
         for frameIdx in 0..<totalFrames {
             let targetTime = t0 + Double(frameIdx) / Double(fps)
-            let waitSec = targetTime - CFAbsoluteTimeGetCurrent()
+            let waitSec = targetTime - ProcessInfo.processInfo.systemUptime
             if waitSec > 0.0005 {
                 Thread.sleep(forTimeInterval: waitSec)
             }
+            if collector.stoppedUnexpectedly { return }
             if let srcBuf = collector.currentBuffer(), appInput.isReadyForMoreMediaData,
                let pool = appAdaptor.pixelBufferPool {
                 var dstOpt: CVPixelBuffer?
@@ -1755,7 +1895,11 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
                 if let dstBuf = dstOpt {
                     copyPixelBuffer(from: srcBuf, to: dstBuf)
                     let pts = CMTime(value: CMTimeValue(frameIdx), timescale: CMTimeScale(fps))
-                    appAdaptor.append(dstBuf, withPresentationTime: pts)
+                    guard appAdaptor.append(dstBuf, withPresentationTime: pts) else {
+                        writeStatus.recordFailure()
+                        return
+                    }
+                    writeStatus.recordAppend()
                 }
             }
         }
@@ -1765,9 +1909,9 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
     group.enter()
     DispatchQueue(label: "winshot.driver", qos: .userInteractive).async {
         defer { group.leave() }
-        func nowRel() -> Double { CFAbsoluteTimeGetCurrent() - t0 }
+        func nowRel() -> Double { ProcessInfo.processInfo.systemUptime - t0 }
         func sleepUntil(_ relT: Double) {
-            let rem = (t0 + relT) - CFAbsoluteTimeGetCurrent()
+            let rem = (t0 + relT) - ProcessInfo.processInfo.systemUptime
             if rem > 0.0005 { Thread.sleep(forTimeInterval: rem) }
         }
 
@@ -1786,6 +1930,7 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
 
         for act in sorted {
             sleepUntil(act.startT)
+            if collector.stoppedUnexpectedly { return }
             let curT = nowRel()
 
             switch act.type {
@@ -1893,12 +2038,12 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
 
             case "clipboard":
                 if let text = act.raw.text {
-                    if opts.headless && !opts.allowClipboard {
+                    if effectiveVirtualOnly || !opts.allowClipboard {
                         // Do not clobber the user's real clipboard while they work in the background
                         if act.raw.paste == true {
                             driver.injectTextHeadless(text, t: nowRel())
                         } else {
-                            log("Skipped mutating system clipboard in headless mode (pass --allow-clipboard to enable).")
+                            log("Skipped mutating system clipboard (pass --allow-clipboard to enable).")
                         }
                     } else {
                         let pb = NSPasteboard.general
@@ -1911,14 +2056,14 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
                 }
 
             case "focus":
-                if opts.headless {
-                    log("Skipped 'focus' action in headless mode (pass --foreground to allow focus changes).")
+                if effectiveVirtualOnly || opts.headless {
+                    log("Skipped 'focus' action outside foreground input mode.")
                 } else if let win = activeWindow {
                     focusWindow(win)
                 }
 
             case "resize", "windowmove":
-                if let win = activeWindow {
+                if !effectiveVirtualOnly, let win = activeWindow {
                     setWindowFrame(pid: win.pid, title: win.title, x: act.raw.x, y: act.raw.y,
                                    width: act.raw.width, height: act.raw.height)
                     driver.updateCaptureOrigin(x: act.raw.x, y: act.raw.y)
@@ -1928,19 +2073,19 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
                 if let st = act.raw.style { driver.setCursorStyle(st, t: curT) }
 
             case "screenshot":
-                if let win = activeWindow, let out = act.raw.output {
+                if !effectiveVirtualOnly, let win = activeWindow, let out = act.raw.output {
                     _ = captureStill(windowID: win.id, output: out, keepShadow: opts.keepShadow)
                 }
 
             case "shell":
                 if let cmd = act.raw.command {
-                    if opts.allowShell {
+                    if !effectiveVirtualOnly && opts.allowShell {
                         let p = Process()
                         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
                         p.arguments = ["-c", cmd]
                         try? p.run()
                     } else {
-                        err("Skipped 'shell' action (pass --allow-shell to enable): \(cmd)")
+                        err("Skipped disabled shell action.")
                     }
                 }
 
@@ -1954,10 +2099,22 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
     group.wait()
 
     // 8. Stop capture & finalize app layer
+    guard !collector.stoppedUnexpectedly else { return 1 }
     let stopSem = DispatchSemaphore(value: 0)
-    stream.stopCapture { _ in stopSem.signal() }
-    stopSem.wait()
+    var stopFailed = false
+    stream.stopCapture { error in
+        stopFailed = error != nil
+        stopSem.signal()
+    }
+    guard stopSem.wait(timeout: .now() + 10) == .success, !stopFailed else {
+        err("Capture did not stop successfully.")
+        return 1
+    }
 
+    guard writeStatus.written > 0, !writeStatus.failed, appWriter.status == .writing else {
+        err("App video contains no frames or its writer failed.")
+        return 1
+    }
     do {
         try finishWriter(appWriter, input: appInput)
     } catch {
@@ -1985,28 +2142,37 @@ func runDriveAndRecord(_ opts: RecordOptions) -> Int32 {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let json = try encoder.encode(telemetry)
             try json.write(to: telemetryURL)
+            try publish(appURL, to: URL(fileURLWithPath: finalBase + "_app.mov"))
+            try publish(overlayURL, to: URL(fileURLWithPath: finalBase + "_overlay.mov"))
+            try publish(telemetryURL, to: URL(fileURLWithPath: finalBase + "_telemetry.json"))
         } catch {
             err("Failed to render overlay layer: \(error.localizedDescription)")
             return 1
         }
-        print("App layer:     \(appURL.path)")
-        print("Overlay layer: \(overlayURL.path)")
-        print("Telemetry:     \(telemetryURL.path)")
+        print("App layer:     \(finalBase)_app.mov")
+        print("Overlay layer: \(finalBase)_overlay.mov")
+        print("Telemetry:     \(finalBase)_telemetry.json")
     } else if !opts.noOverlay, let tmp = tempAppURL {
         log("Compositing cursor & keyboard overlay...")
         do {
             try compositeOverlayOntoVideo(
-                appURL: tmp, outputURL: outURL, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
+                appURL: tmp, outputURL: stageOutput, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
                 fps: fps, telemetry: telemetry, style: overlayStyle
             )
-            try? FileManager.default.removeItem(at: tmp)
+            try publish(stageOutput, to: outURL)
         } catch {
             err("Failed to composite overlay: \(error.localizedDescription)")
             return 1
         }
         print("Saved: \(outURL.path)")
     } else {
-        print("Saved: \(appURL.path)")
+        do {
+            try publish(appURL, to: outURL)
+        } catch {
+            err("Failed to publish video: \(error.localizedDescription)")
+            return 1
+        }
+        print("Saved: \(outURL.path)")
     }
 
     return 0
@@ -2036,7 +2202,7 @@ func printHelp() {
       - Target windows are NEVER focused or raised (just keep them unminimized/unhidden).
       - Input events use an isolated private CGEventSource posted directly to the target PID,
         so your live Cmd/Shift/Alt/Ctrl keys while working never interfere with the script.
-      - Your system clipboard is NOT modified (clipboard+paste actions inject text directly).
+      - The system clipboard changes only with --allow-clipboard.
 
     OPTIONS:
       -l, --list               List open windows and their IDs
@@ -2049,9 +2215,9 @@ func printHelp() {
       -s, --script FILE.json   Drive mouse/keyboard actions from JSON and record video
           --ax-click           Use Accessibility (AXPress/AXShowMenu) for background clicks
                                before falling back to postToPid (helpful for Electron/web apps)
-          --virtual-only       Do not send input events at all; record video + synthetic overlay only
+          --virtual-only       Record video and synthetic overlay without script side effects
           --foreground         Opt in to legacy foreground mode (focuses app & moves real cursor)
-          --no-focus           No-op alias (headless background mode is already the default)
+          --no-focus           Use headless input (default)
           --allow-clipboard    Permit "clipboard" actions to overwrite the macOS pasteboard
           --separate-layers    Export synchronized layers instead of a single video:
                                  <base>_app.mov       Clean app/screen (no cursor)
@@ -2103,6 +2269,20 @@ var axClick = false
 var allowClipboard = false
 var allowShell = false
 var dryRun = false
+
+func usageError(_ message: String) -> Never {
+    err(message)
+    exit(2)
+}
+
+func optionValue(_ args: [String], _ index: inout Int) -> String {
+    let option = args[index]
+    index += 1
+    guard index < args.count, !args[index].hasPrefix("--"), !args[index].isEmpty else {
+        usageError("Missing value for \(option).")
+    }
+    return args[index]
+}
 var positional: [String] = []
 
 let args = CommandLine.arguments
@@ -2137,23 +2317,28 @@ while i < args.count {
     case "--dry-run":
         dryRun = true
     case "--id":
-        i += 1
-        if i < args.count { targetID = Int(args[i]) }
+        guard let value = UInt32(optionValue(args, &i)), value > 0 else { usageError("Invalid window ID.") }
+        targetID = Int(value)
     case "--title", "-t":
-        i += 1
-        if i < args.count { titleFilter = args[i] }
+        titleFilter = optionValue(args, &i)
     case "--script", "-s":
-        i += 1
-        if i < args.count { scriptPath = args[i] }
+        scriptPath = optionValue(args, &i)
     case "--fps":
-        i += 1
-        if i < args.count { fpsOverride = Int(args[i]) }
+        guard let value = Int(optionValue(args, &i)), (1...120).contains(value) else {
+            usageError("FPS must be an integer between 1 and 120.")
+        }
+        fpsOverride = value
     case "--scale":
-        i += 1
-        if i < args.count { scaleOverride = Double(args[i]) }
+        guard let value = Double(optionValue(args, &i)), value.isFinite, value >= 1 else {
+            usageError("Scale must be finite and at least 1.")
+        }
+        scaleOverride = value
     case "--overlay-codec":
-        i += 1
-        if i < args.count { overlayCodecName = args[i] }
+        overlayCodecName = optionValue(args, &i).lowercased()
+        guard ["hevc", "prores4444"].contains(overlayCodecName) else { usageError("Invalid overlay codec.") }
+    case "--":
+        positional.append(contentsOf: args.dropFirst(i + 1))
+        i = args.count
     case "--screen":
         if i + 1 < args.count, let idx = Int(args[i + 1]) {
             screenIndex = idx
@@ -2162,12 +2347,16 @@ while i < args.count {
             screenIndex = 0
         }
     default:
+        guard !args[i].hasPrefix("-") else { usageError("Unknown option: \(args[i])") }
         positional.append(args[i])
     }
     i += 1
 }
 
 if listMode {
+    guard positional.count <= 1, scriptPath == nil, screenIndex == nil, targetID == nil else {
+        usageError("List mode accepts at most one filter and no capture target.")
+    }
     let filter = positional.first?.lowercased()
     for w in listWindows(includeAll: includeAll) {
         if let f = filter,
@@ -2193,6 +2382,9 @@ func resolveTargetWindow(appQuery: String?, titleQuery: String?, wid: Int?, incl
 }
 
 // Drive & Record Mode
+if screenIndex != nil && targetID != nil { usageError("Select one target.") }
+if (screenIndex != nil || dryRun) && scriptPath == nil { usageError("This mode requires --script.") }
+if separateLayers && noOverlay { usageError("Layered and clean-only modes are mutually exclusive.") }
 if let sPath = scriptPath {
     guard #available(macOS 12.3, *) else {
         err("Recording requires macOS 12.3+ (ScreenCaptureKit).")
@@ -2203,13 +2395,13 @@ if let sPath = scriptPath {
     let outputPath: String
 
     if screenIndex != nil {
-        guard let out = positional.first else {
+        guard positional.count == 1, let out = positional.first else {
             err("Usage: winshot --screen [INDEX] OUTPUT.mp4 --script ACTIONS.json")
             exit(1)
         }
         outputPath = out
     } else if let wid = targetID {
-        guard let out = positional.first else {
+        guard positional.count == 1, let out = positional.first else {
             err("Usage: winshot --id WINDOW_ID OUTPUT.mp4 --script ACTIONS.json")
             exit(1)
         }
@@ -2220,7 +2412,7 @@ if let sPath = scriptPath {
         targetWin = win
         outputPath = out
     } else {
-        guard positional.count >= 2 else {
+        guard positional.count == 2 else {
             err("Usage: winshot APP_NAME OUTPUT.mp4 --script ACTIONS.json [--title SUBSTR]")
             exit(1)
         }
@@ -2256,12 +2448,12 @@ if let sPath = scriptPath {
 
 // Single PNG Screenshot Mode
 if let wid = targetID {
-    guard let out = positional.first else {
+    guard positional.count == 1, let out = positional.first else {
         err("Usage: winshot --id WINDOW_ID OUTPUT_PNG [--shadow]")
         exit(1)
     }
     exit(captureStill(windowID: wid, output: out, keepShadow: keepShadow))
-} else if positional.count >= 2 {
+} else if positional.count == 2 {
     guard let match = resolveTargetWindow(appQuery: positional[0], titleQuery: titleFilter, wid: nil, includeAll: includeAll) else {
         err("No matching window found for app '\(positional[0])'.")
         exit(1)

@@ -15,15 +15,15 @@ test("leaves absolute paths alone", () => {
 
 test("expands workspaceFolder", () => {
 	assert.equal(
-		resolveWorkspacePath("${workspaceFolder}/.c3/c3_ls", { folder, home }),
-		path.join(folder, ".c3/c3_ls"),
+		resolveWorkspacePath("${workspaceFolder}/common/c3/c3_ls", { folder, home }),
+		path.join(folder, "common/c3/c3_ls"),
 	);
 });
 
 test("expands workspaceRoot", () => {
 	assert.equal(
-		resolveWorkspacePath("${workspaceRoot}/.c3/c3c", { folder, home }),
-		path.join(folder, ".c3/c3c"),
+		resolveWorkspacePath("${workspaceRoot}/common/c3/c3c", { folder, home }),
+		path.join(folder, "common/c3/c3c"),
 	);
 });
 
@@ -37,14 +37,14 @@ test("expands a leading tilde", () => {
 
 test("resolves relative paths against the first workspace folder", () => {
 	assert.equal(
-		resolveWorkspacePath(".c3/c3_ls", { folder, home }),
-		path.join(folder, ".c3/c3_ls"),
+		resolveWorkspacePath("common/c3/c3_ls", { folder, home }),
+		path.join(folder, "common/c3/c3_ls"),
 	);
 });
 
 test("returns null when a workspace-relative path has no workspace", () => {
-	assert.equal(resolveWorkspacePath("${workspaceFolder}/.c3/c3_ls", { folder: null, home }), null);
-	assert.equal(resolveWorkspacePath(".c3/c3_ls", { folder: null, home }), null);
+	assert.equal(resolveWorkspacePath("${workspaceFolder}/common/c3/c3_ls", { folder: null, home }), null);
+	assert.equal(resolveWorkspacePath("common/c3/c3_ls", { folder: null, home }), null);
 });
 
 test("keeps absolute paths without a workspace", () => {
@@ -55,7 +55,7 @@ test("keeps absolute paths without a workspace", () => {
 });
 
 test("finds repository-local binaries only when they exist", () => {
-	const expected = path.join(folder, ".c3", "c3_ls");
+	const expected = path.join(folder, "common", "c3", "c3_ls");
 
 	assert.equal(
 		findRepoLocalBinary("c3_ls", { folder, exists: (candidate) => candidate === expected }),

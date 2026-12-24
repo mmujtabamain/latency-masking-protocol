@@ -1,7 +1,7 @@
 {
   "langrev": "1",
   "warnings": [ "no-unused" ],
-  "sources": [ "bench.c3", "../../bindings/**" ],
+  "sources": [ "bench.c3", "../../common/bindings/**" ],
   "build-dir": "build",
   "output": "build",
   "targets": {

@@ -3,14 +3,12 @@
 
 import argparse
 from contextlib import contextmanager
-from http.client import HTTPException
 import os
 from pathlib import Path
 import socket
 import subprocess
 import sys
 import time
-from urllib.request import urlopen
 
 
 WINDOWS = sys.platform == "win32"
@@ -44,17 +42,9 @@ def launch(bundle, executable, args, log):
 
 
 def available_port():
-    with socket.socket() as listener:
+    with socket.socket(type=socket.SOCK_DGRAM) as listener:
         listener.bind(("127.0.0.1", 0))
         return str(listener.getsockname()[1])
-
-
-def request(port, path):
-    try:
-        with urlopen(f"http://127.0.0.1:{port}/{path}", timeout=1) as response:
-            return response.read().decode().strip()
-    except (OSError, HTTPException):
-        return ""
 
 
 def wait_for(description, ready, *processes):
@@ -95,9 +85,9 @@ def test_gui(bundle, output):
     server_log = output / "server.log"
     client_log = output / "client.log"
     with launch(bundle, "server", ["--port", port], server_log) as server:
-        wait_for("GUI server health", lambda: request(port, "health") == "ok", server)
+        wait_for("GUI server bind", lambda: "ENet listening" in server_log.read_text(errors="replace"), server)
         with launch(bundle, "client", ["127.0.0.1", port, "--connect"], client_log) as client:
-            wait_for("client join", lambda: len(request(port, "state").splitlines()) > 1, server, client)
+            wait_for("client join", lambda: "Joined ENet world" in client_log.read_text(errors="replace"), server, client)
             wait_for("accepted GUI frames", lambda: render_accepted(server_log) and render_accepted(client_log), server, client)
             capture(server, "LMP Server", output / "server.png")
             capture(client, "LMP Client", output / "client.png")
@@ -117,10 +107,11 @@ def main():
     try:
         port = available_port()
         with launch(bundle, "server", ["--headless", "--port", port], output / "headless.log") as server:
-            wait_for("headless server health", lambda: request(port, "health") == "ok", server)
-            if request(port, "state") != "0":
-                raise RuntimeError("Expected the headless server to start with an empty world")
-            print("Packaged headless server passed /health and /state.")
+            wait_for("UDP bind", lambda: "ENet listening" in (output / "headless.log").read_text(errors="replace"), server)
+            with launch(bundle, "client", ["--probe", "127.0.0.1", port], output / "probe.log") as client:
+                if client.wait(timeout=12) != 0 or server.poll() is not None:
+                    raise RuntimeError("ENet join, movement or acknowledgement failed")
+            print("Packaged headless server acknowledged ENet movement.")
 
         if args.gui:
             test_gui(bundle, output)

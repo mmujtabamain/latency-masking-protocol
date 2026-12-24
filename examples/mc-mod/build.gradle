@@ -1,0 +1,163 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+	id 'maven-publish'
+}
+
+version = "v${project.mod_version}+mc-${project.minecraft_version}"
+group = project.maven_group
+
+// Loom still handles Mojang downloads on a normal network. A prefilled
+// artifact cache also supports networks where libraries.minecraft.net resets.
+def localLibraries = file('.gradle/demo/maven')
+repositories {
+	// Loom adds the essential Minecraft/Fabric maven repos automatically; only add
+	// repositories for the mods you depend on.
+	if (localLibraries.isDirectory()) {
+		removeAll { it instanceof MavenArtifactRepository && it.url?.host == 'libraries.minecraft.net' }
+		def local = maven {
+			url = localLibraries
+			metadataSources { artifact() }
+		}
+		remove(local)
+		addFirst(local)
+	}
+	maven {
+		url "https://api.modrinth.com/maven"
+		content { includeGroup("maven.modrinth") } // Fzzy Config
+	}
+	maven {
+		url "https://maven.terraformersmc.com/releases/"
+		content { includeGroup("com.terraformersmc") } // Mod Menu
+	}
+}
+
+loom {
+	splitEnvironmentSourceSets()
+
+	runs {
+		// -PlmpTrace logs every operation's path (Trace.java) in any of these runs.
+		configureEach {
+			if (project.hasProperty("lmpTrace")) vmArg "-Dlmp.trace=true"
+			if (project.hasProperty("lmpSelfTest")) vmArg "-Dlmp.selftest=true"
+		}
+		// Two offline clients for local LMP checks: ./gradlew runClientAlice / runClientBob
+		// (each in its own run directory) against ./gradlew runServer.
+		clientAlice {
+			client()
+			name "Client Alice"
+			if (project.hasProperty("tileDemo")) vmArg "-Dlmp.demo.side=0"
+			runDir "run/alice"
+			programArgs "--username", "Alice", "--quickPlayMultiplayer", "127.0.0.1:25565"
+		}
+		clientBob {
+			client()
+			name "Client Bob"
+			if (project.hasProperty("tileDemo")) vmArg "-Dlmp.demo.side=1"
+			runDir "run/bob"
+			programArgs "--username", "Bob", "--quickPlayMultiplayer", "127.0.0.1:25565"
+		}
+		server {
+			// -PserverHeap=900m: for boxes with a memory limit (tools-speculative-check.sh).
+			if (project.hasProperty("serverHeap")) vmArg "-Xmx${project.serverHeap}"
+			runDir "run/server"
+		}
+	}
+
+	mods {
+		"lmp-netplay" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+dependencies {
+	// To change the versions see the gradle.properties file
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+
+	// Fabric API. This is technically optional, but you probably want it anyway.
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	// Loom 1.17 on MC 26.x no longer remaps mods (Mojang mappings ship deobfuscated),
+	// so mod deps use plain implementation — there is no modImplementation/modApi.
+	implementation "maven.modrinth:fzzy-config:${project.fzzy_config_version}"
+	implementation "net.fabricmc:fabric-language-kotlin:${project.fabric_kotlin_version}"
+	implementation "com.terraformersmc:modmenu:${project.modmenu_version}"
+
+	// Plain JUnit 5 for Minecraft-free unit tests (these never load Minecraft).
+	testImplementation "org.junit.jupiter:junit-jupiter-api:5.10.0"
+	testRuntimeOnly "org.junit.jupiter:junit-jupiter-engine:5.10.0"
+	testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.10.0"
+}
+
+test {
+	useJUnitPlatform()
+}
+
+// The headless two-client check: two bots join a running server with the mod (./gradlew runServer)
+// over the real game protocol and check that LMP routes, direct previews and revocation work.
+tasks.register("botCheck", JavaExec) {
+	group = "verification"
+	description = "Two headless LMP bots against a running server: ./gradlew botCheck --args='127.0.0.1 25565'"
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = "com.mmujtabamain.lmpnetplay.bot.LmpBotCheck"
+	workingDir = file("run/bot")
+	doFirst { file("run/bot").mkdirs() }
+}
+
+// Whole actions between two bots, one with the mod's hidden server (tools-speculative-check.sh).
+tasks.register("speculativeCheck", JavaExec) {
+	group = "verification"
+	description = "Two bots against a running server: actions show early, once, and end as the server says"
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = "com.mmujtabamain.lmpnetplay.bot.SpeculativeCheck"
+	maxHeapSize = "700m"
+	workingDir = file("run/bot")
+	doFirst { file("run/bot").mkdirs() }
+}
+
+processResources {
+	def version = project.version
+	inputs.property "version", version
+
+	filesMatching("fabric.mod.json") {
+		expand "version": version
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+}
+
+java {
+	// Loom attaches sourcesJar to a RemapSourcesJar task and to "build" when present.
+	withSourcesJar()
+
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+
+jar {
+	def projectName = project.name
+	inputs.property "projectName", projectName
+
+	from("LICENSE") {
+		rename { "${it}_$projectName" }
+	}
+}
+
+// configure the maven publication
+publishing {
+	publications {
+		create("mavenJava", MavenPublication) {
+			from components.java
+		}
+	}
+
+	repositories {
+		// Add repositories to publish to here (this block is for publishing, not for
+		// retrieving dependencies).
+	}
+}

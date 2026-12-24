@@ -71,15 +71,15 @@ jobs:
         env:
           C3_ARCHIVE: ${{ matrix.compiler_archive }}
         run: |
-          mkdir -p .c3
+          mkdir -p common/c3
           curl --fail --silent --show-error --location --retry 3 \
             "https://github.com/c3lang/c3c/releases/download/$C3_VERSION/$C3_ARCHIVE" \
-            --output ".c3/$C3_ARCHIVE"
+            --output "common/c3/$C3_ARCHIVE"
           case "$C3_ARCHIVE" in
-            *.zip) unzip -q ".c3/$C3_ARCHIVE" -d .c3 ;;
-            *.tar.gz) tar -xzf ".c3/$C3_ARCHIVE" -C .c3 ;;
+            *.zip) unzip -q "common/c3/$C3_ARCHIVE" -d common/c3 ;;
+            *.tar.gz) tar -xzf "common/c3/$C3_ARCHIVE" -C common/c3 ;;
           esac
-          compiler=$(find .c3 -type f -name "c3c$EXE_SUFFIX" -print)
+          compiler=$(find common/c3 -type f -name "c3c$EXE_SUFFIX" -print)
           "$compiler" --version
           echo "C3_COMPILER=$compiler" >> "$GITHUB_ENV"
 
@@ -112,26 +112,26 @@ jobs:
       - uses: actions/cache/restore@v4
         id: native
         with:
-          key: gpui-host-${{ matrix.runner }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('native/build_host.sh', 'native/patches/**', 'tools/patch_macho.py', 'assets/fonts/**') }}
+          key: gpui-host-${{ matrix.runner }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('common/native/build_host.sh', 'common/native/patches/**', 'tools/patch_macho.py', 'common/assets/fonts/**') }}
           path: |
-            native/prebuilt/${{ matrix.platform }}/${{ matrix.library }}
-            vendor/gpui-dotnet/LICENSE
-            vendor/gpui-dotnet/NOTICE
+            common/native/prebuilt/${{ matrix.platform }}/${{ matrix.library }}
+            common/vendor/gpui-dotnet/LICENSE
+            common/vendor/gpui-dotnet/NOTICE
 
       - name: Build GPUI native host
         if: steps.native.outputs.cache-hit != 'true'
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-          ./native/build_host.sh
+          ./common/native/build_host.sh
 
       - uses: actions/cache/save@v4
         if: steps.native.outputs.cache-hit != 'true'
         with:
           key: ${{ steps.native.outputs.cache-primary-key }}
           path: |
-            native/prebuilt/${{ matrix.platform }}/${{ matrix.library }}
-            vendor/gpui-dotnet/LICENSE
-            vendor/gpui-dotnet/NOTICE
+            common/native/prebuilt/${{ matrix.platform }}/${{ matrix.library }}
+            common/vendor/gpui-dotnet/LICENSE
+            common/vendor/gpui-dotnet/NOTICE
 
       - name: Run unit tests
         run: |
@@ -141,7 +141,7 @@ jobs:
           fi
           "$C3_COMPILER" test "${test_flags[@]}" --suppress-run \
             --build-dir build/release/obj/test --output-dir build/release/test
-          cp "native/prebuilt/$PLATFORM/$HOST_LIBRARY" build/release/test/
+          cp "common/native/prebuilt/$PLATFORM/$HOST_LIBRARY" build/release/test/
           unset GPUI_DOTNET_LIB
           cd build/release/test
           if ! "./testrun$EXE_SUFFIX" --test-quiet > test.log 2>&1; then
@@ -161,10 +161,11 @@ jobs:
           stage="build/packages/$bundle"
           mkdir -p "$stage"
           cp "build/release/server$EXE_SUFFIX" "build/release/client$EXE_SUFFIX" "$stage/"
-          cp "native/prebuilt/$PLATFORM/$HOST_LIBRARY" LICENSE "$stage/"
-          cp vendor/gpui-dotnet/LICENSE "$stage/GPUI-NET-LICENSE"
-          cp vendor/gpui-dotnet/NOTICE "$stage/GPUI-NET-NOTICE"
-          cp -R assets "$stage/"
+          cp "common/native/prebuilt/$PLATFORM/$HOST_LIBRARY" LICENSE "$stage/"
+          cp common/vendor/enet/LICENSE "$stage/ENET-LICENSE"
+          cp common/vendor/gpui-dotnet/LICENSE "$stage/GPUI-NET-LICENSE"
+          cp common/vendor/gpui-dotnet/NOTICE "$stage/GPUI-NET-NOTICE"
+          cp -R common/assets "$stage/"
           cd build/packages
           if [[ $ARCHIVE_EXTENSION == zip ]]; then
             python -m zipfile -c "$bundle.zip" "$bundle"

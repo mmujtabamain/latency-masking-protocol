@@ -4,6 +4,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+$temporary = Join-Path ([System.IO.Path]::GetDirectoryName($destination)) ('.winshot-' + [guid]::NewGuid() + '.png')
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @'
 using System;
@@ -20,6 +22,10 @@ public static class WindowCapture {
     [DllImport("user32.dll")]
     public static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter,
         int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")]
+    public static extern int GetWindowLongW(IntPtr window, int index);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool MoveFileEx(string source, string destination, uint flags);
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(IntPtr window, int attribute,
         out Rect bounds, int size);
@@ -42,6 +48,8 @@ if ($window -eq [IntPtr]::Zero) { throw "Process $ProcessId did not open a windo
 
 # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE. Put the target above other windows.
 $flags = 0x13
+# GWL_EXSTYLE and WS_EX_TOPMOST identify windows that are already topmost.
+$wasTopmost = ([WindowCapture]::GetWindowLongW($window, -20) -band 0x8) -ne 0
 if (-not [WindowCapture]::SetWindowPos($window, [IntPtr](-1), 0, 0, 0, 0, $flags)) {
     throw "Could not raise window for process $ProcessId."
 }
@@ -71,11 +79,18 @@ try {
                 [void]$colors.Add($bitmap.GetPixel($x, $y).ToArgb())
             }
         }
-        $bitmap.Save($OutputPath, [System.Drawing.Imaging.ImageFormat]::Png)
         if ($colors.Count -lt 8) { throw "Window capture has only $($colors.Count) sampled colors." }
+        $bitmap.Save($temporary, [System.Drawing.Imaging.ImageFormat]::Png)
+        # MOVEFILE_REPLACE_EXISTING publishes the validated sibling file.
+        if (-not [WindowCapture]::MoveFileEx($temporary, $destination, 1)) {
+            throw [System.ComponentModel.Win32Exception]::new([Runtime.InteropServices.Marshal]::GetLastWin32Error())
+        }
     } finally {
         $bitmap.Dispose()
     }
 } finally {
-    [void][WindowCapture]::SetWindowPos($window, [IntPtr](-2), 0, 0, 0, 0, $flags)
+    if (-not $wasTopmost) {
+        [void][WindowCapture]::SetWindowPos($window, [IntPtr](-2), 0, 0, 0, 0, $flags)
+    }
+    if ([System.IO.File]::Exists($temporary)) { [System.IO.File]::Delete($temporary) }
 }

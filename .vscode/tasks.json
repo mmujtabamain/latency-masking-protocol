@@ -7,7 +7,7 @@
       "command": "/bin/sh",
       "args": [
         "-c",
-        "mkdir -p build/debug && .c3/c3c build server -O0 -g -q --build-dir build/debug/obj/server --output-dir build/debug && .c3/c3c build client -O0 -g -q --build-dir build/debug/obj/client --output-dir build/debug"
+        "mkdir -p build/debug && common/c3/c3c build server -O0 -g -q --build-dir build/debug/obj/server --output-dir build/debug && common/c3/c3c build client -O0 -g -q --build-dir build/debug/obj/client --output-dir build/debug"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -24,7 +24,7 @@
       "command": "/bin/sh",
       "args": [
         "-c",
-        "mkdir -p build/release && .c3/c3c build server -O3 -q --build-dir build/release/obj/server --output-dir build/release && .c3/c3c build client -O3 -q --build-dir build/release/obj/client --output-dir build/release"
+        "mkdir -p build/release && common/c3/c3c build server -O3 -q --build-dir build/release/obj/server --output-dir build/release && common/c3/c3c build client -O3 -q --build-dir build/release/obj/client --output-dir build/release"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -78,7 +78,7 @@
       "command": "/bin/sh",
       "args": [
         "-c",
-        "mkdir -p build/debug && exec .c3/c3c test --build-dir build/debug/test-obj --output-dir build/debug"
+        "mkdir -p build/debug && exec common/c3/c3c test --build-dir build/debug/test-obj --output-dir build/debug"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -92,7 +92,7 @@
     {
       "label": "Format current file",
       "type": "shell",
-      "command": ".c3/c3fmt",
+      "command": "common/c3/c3fmt",
       "args": ["--in-place", "${file}"],
       "options": {
         "cwd": "${workspaceFolder}"

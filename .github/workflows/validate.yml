@@ -19,15 +19,17 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            host_library: native/prebuilt/macos-aarch64/libgpui_dotnet.dylib
+            host_library: common/native/prebuilt/macos-aarch64/libgpui_dotnet.dylib
           - os: ubuntu-latest
-            host_library: native/prebuilt/linux-x86_64/libgpui_dotnet.so
+            host_library: common/native/prebuilt/linux-x86_64/libgpui_dotnet.so
     runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v4
       - name: Setup
         run: ./setup.sh
+      - name: Test protocol in isolation
+        run: ./tools/test_protocol.sh
       - name: Install Linux native build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -41,18 +43,20 @@ jobs:
           RUSTUP_TOOLCHAIN: '1.98.0'
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-          ./native/build_host.sh
+          ./common/native/build_host.sh
       - name: Build targets
         run: |
           mkdir -p build/debug
-          .c3/c3c build server -O0 -g -q --build-dir build/debug/obj/server --output-dir build/debug
-          .c3/c3c build client -O0 -g -q --build-dir build/debug/obj/client --output-dir build/debug
+          common/c3/c3c build server -O0 -g -q --build-dir build/debug/obj/server --output-dir build/debug
+          common/c3/c3c build client -O0 -g -q --build-dir build/debug/obj/client --output-dir build/debug
       - name: Run tests
         env:
           GPUI_DOTNET_LIB: ${{ github.workspace }}/${{ matrix.host_library }}
         run: |
           mkdir -p build/debug/test-obj
-          .c3/c3c test --build-dir build/debug/test-obj --output-dir build/debug
+          common/c3/c3c test --build-dir build/debug/test-obj --output-dir build/debug
+      - name: Verify ENet gameplay
+        run: python3 tools/smoke_release.py build/debug build/enet-smoke
       - name: Warn about failed validation
         if: failure()
         run: echo "::warning::Project validation failed. Fix failures before merging into main."

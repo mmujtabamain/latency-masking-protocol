@@ -4,8 +4,8 @@ struct C3Extension;
 
 const LANGUAGE_SERVER_SCRIPT: &str = r#"root=$1
 shift
-server="$root/.c3/c3_ls"
-compiler="$root/.c3/c3c"
+server="$root/common/c3/c3_ls"
+compiler="$root/common/c3/c3c"
 if [ -x "$compiler" ]; then
     set -- --compiler-path "$compiler" "$@"
 fi

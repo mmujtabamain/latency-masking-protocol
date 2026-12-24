@@ -38,6 +38,6 @@ export function findRepoLocalBinary(name, options = {}) {
 
 	if (!folder) return null;
 
-	const candidate = path.join(folder, ".c3", name);
+	const candidate = path.join(folder, "common", "c3", name);
 	return exists(candidate) ? candidate : null;
 }

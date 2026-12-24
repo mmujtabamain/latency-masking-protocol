@@ -12,6 +12,7 @@ build/
 *.obj
 
 # c3 toolchain
+/common/c3/
 /.c3/
 /.c3.tmp/
 /.c3_ls.preserve
@@ -39,9 +40,11 @@ build/
 /.tmp/
 
 # gpui
-/vendor/
+/common/vendor/gpui-dotnet/
+/vendor/gpui-dotnet/
 
 # native host artifacts
+/common/native/prebuilt/
 /native/prebuilt/
 
 # python tooling
