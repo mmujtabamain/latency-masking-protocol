@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include "lmp_abi.h"
 
-#define LMP_CLASS(name) Java_com_mmujtabamain_lmpnetplay_natives_NativeLmp_##name
+#define LMP_CLASS(name) Java_com_mmujtabamain_lmpmc_natives_NativeLmp_##name
 
 static void* as_void(jlong handle) { return (void*)(intptr_t)handle; }
 static jlong as_jlong(void* handle) { return (jlong)(intptr_t)handle; }
@@ -256,36 +256,36 @@ JNIEXPORT jlong JNICALL LMP_CLASS(clientSessionOf)(JNIEnv* env, jclass cls, jlon
 	return (jlong)lmp_client_session_of(as_void(handle), player);
 }
 
-JNIEXPORT jint JNICALL LMP_CLASS(clientPublisherCount)(JNIEnv* env, jclass cls, jlong handle) {
+JNIEXPORT jint JNICALL LMP_CLASS(clientPublisherCount)(JNIEnv* env, jclass cls, jlong handle, jlong stream) {
 	(void)env; (void)cls;
-	return (jint)lmp_client_publisher_count(as_void(handle));
+	return (jint)lmp_client_publisher_count(as_void(handle), (uint64_t)stream);
 }
 
-JNIEXPORT jint JNICALL LMP_CLASS(clientPublisherInfo)(JNIEnv* env, jclass cls, jlong handle, jint index, jlongArray out) {
+JNIEXPORT jint JNICALL LMP_CLASS(clientPublisherInfo)(JNIEnv* env, jclass cls, jlong handle, jlong stream, jint index, jlongArray out) {
 	(void)cls;
 	if (!out || (*env)->GetArrayLength(env, out) < LMP_PUBLISHER_WORDS) return LMP_INVALID_ARGUMENT;
 	jlong* ptr = (*env)->GetLongArrayElements(env, out, NULL);
 	if (!ptr) return LMP_INTERNAL;
-	int32_t status = lmp_client_publisher_info(as_void(handle), index, (int64_t*)ptr,
+	int32_t status = lmp_client_publisher_info(as_void(handle), (uint64_t)stream, index, (int64_t*)ptr,
 		(int32_t)(*env)->GetArrayLength(env, out));
 	(*env)->ReleaseLongArrayElements(env, out, ptr, status == 1 ? 0 : JNI_ABORT);
 	return (jint)status;
 }
 
 JNIEXPORT jint JNICALL LMP_CLASS(clientPublisherInfoBySession)(JNIEnv* env, jclass cls, jlong handle,
-	jlong session, jlongArray out) {
+	jlong stream, jlong session, jlongArray out) {
 	(void)cls;
 	if (!out || (*env)->GetArrayLength(env, out) < LMP_PUBLISHER_WORDS) return LMP_INVALID_ARGUMENT;
 	jlong* ptr = (*env)->GetLongArrayElements(env, out, NULL);
 	if (!ptr) return LMP_INTERNAL;
-	int32_t status = lmp_client_publisher_info_by_session(as_void(handle), (uint64_t)session, (int64_t*)ptr,
-		(int32_t)(*env)->GetArrayLength(env, out));
+	int32_t status = lmp_client_publisher_info_by_session(as_void(handle), (uint64_t)stream, (uint64_t)session,
+		(int64_t*)ptr, (int32_t)(*env)->GetArrayLength(env, out));
 	(*env)->ReleaseLongArrayElements(env, out, ptr, status == 1 ? 0 : JNI_ABORT);
 	return (jint)status;
 }
 
-JNIEXPORT jint JNICALL LMP_CLASS(clientPublisherLatest)(JNIEnv* env, jclass cls, jlong handle, jlong session,
-	jlong now, jbyteArray buffer, jlongArray outSequence, jintArray outLength) {
+JNIEXPORT jint JNICALL LMP_CLASS(clientPublisherLatest)(JNIEnv* env, jclass cls, jlong handle, jlong stream,
+	jlong session, jlong now, jbyteArray buffer, jlongArray outSequence, jintArray outLength) {
 	(void)cls;
 	if (!buffer || !outSequence || !outLength || (*env)->GetArrayLength(env, outSequence) < 1 ||
 		(*env)->GetArrayLength(env, outLength) < 1) return LMP_INVALID_ARGUMENT;
@@ -293,8 +293,8 @@ JNIEXPORT jint JNICALL LMP_CLASS(clientPublisherLatest)(JNIEnv* env, jclass cls,
 	if (!ptr) return LMP_INTERNAL;
 	uint64_t seq = 0;
 	int32_t length = 0;
-	int32_t status = lmp_client_publisher_latest(as_void(handle), (uint64_t)session, now, (uint8_t*)ptr,
-		(int32_t)(*env)->GetArrayLength(env, buffer), &seq, &length);
+	int32_t status = lmp_client_publisher_latest(as_void(handle), (uint64_t)stream, (uint64_t)session, now,
+		(uint8_t*)ptr, (int32_t)(*env)->GetArrayLength(env, buffer), &seq, &length);
 	(*env)->ReleaseByteArrayElements(env, buffer, ptr, status == 1 ? 0 : JNI_ABORT);
 	jlong s = (jlong)seq;
 	(*env)->SetLongArrayRegion(env, outSequence, 0, 1, &s);
@@ -302,18 +302,23 @@ JNIEXPORT jint JNICALL LMP_CLASS(clientPublisherLatest)(JNIEnv* env, jclass cls,
 	return (jint)status;
 }
 
-JNIEXPORT jint JNICALL LMP_CLASS(clientPublisherElement)(JNIEnv* env, jclass cls, jlong handle, jlong session,
-	jlong sequence, jbyteArray buffer, jintArray outLength) {
+JNIEXPORT jint JNICALL LMP_CLASS(clientPublisherElement)(JNIEnv* env, jclass cls, jlong handle, jlong stream,
+	jlong session, jlong sequence, jbyteArray buffer, jintArray outLength) {
 	(void)cls;
 	if (!buffer || !outLength || (*env)->GetArrayLength(env, outLength) < 1) return LMP_INVALID_ARGUMENT;
 	jbyte* ptr = (*env)->GetByteArrayElements(env, buffer, NULL);
 	if (!ptr) return LMP_INTERNAL;
 	int32_t length = 0;
-	int32_t status = lmp_client_publisher_element(as_void(handle), (uint64_t)session, (uint64_t)sequence,
-		(uint8_t*)ptr, (int32_t)(*env)->GetArrayLength(env, buffer), &length);
+	int32_t status = lmp_client_publisher_element(as_void(handle), (uint64_t)stream, (uint64_t)session,
+		(uint64_t)sequence, (uint8_t*)ptr, (int32_t)(*env)->GetArrayLength(env, buffer), &length);
 	(*env)->ReleaseByteArrayElements(env, buffer, ptr, status == 1 ? 0 : JNI_ABORT);
 	(*env)->SetIntArrayRegion(env, outLength, 0, 1, &length);
 	return (jint)status;
+}
+
+JNIEXPORT jint JNICALL LMP_CLASS(clientStreams)(JNIEnv* env, jclass cls, jlong handle, jlongArray out) {
+	(void)cls;
+	return query_long_rows(env, out, LMP_STREAM_WORDS, lmp_client_streams, as_void(handle));
 }
 
 JNIEXPORT jint JNICALL LMP_CLASS(clientGrants)(JNIEnv* env, jclass cls, jlong handle, jlongArray out) {
@@ -422,18 +427,20 @@ JNIEXPORT jint JNICALL LMP_CLASS(serverComplete)(JNIEnv* env, jclass cls, jlong 
 	return (jint)lmp_server_complete(as_void(handle), conn, (uint64_t)operation);
 }
 
-JNIEXPORT jint JNICALL LMP_CLASS(serverCoverage)(JNIEnv* env, jclass cls, jlong handle, jint conn, jlong sequence) {
+JNIEXPORT jint JNICALL LMP_CLASS(serverCoverageStream)(JNIEnv* env, jclass cls, jlong handle, jint conn,
+	jlong stream, jlong sequence) {
 	(void)env; (void)cls;
-	return (jint)lmp_server_coverage(as_void(handle), conn, (uint64_t)sequence);
+	return (jint)lmp_server_coverage_stream(as_void(handle), conn, (uint64_t)stream, (uint64_t)sequence);
 }
 
-JNIEXPORT jint JNICALL LMP_CLASS(serverRelay)(JNIEnv* env, jclass cls, jlong handle, jint conn,
-	jlong sequence, jbyteArray element, jint length) {
+JNIEXPORT jint JNICALL LMP_CLASS(serverRelayStream)(JNIEnv* env, jclass cls, jlong handle, jint conn,
+	jlong stream, jlong sequence, jbyteArray element, jint length) {
 	(void)cls;
 	if (!element || length < 0 || length > (*env)->GetArrayLength(env, element)) return LMP_INVALID_ARGUMENT;
 	jbyte* ptr = (*env)->GetByteArrayElements(env, element, NULL);
 	if (!ptr) return LMP_INTERNAL;
-	int32_t status = lmp_server_relay(as_void(handle), conn, (uint64_t)sequence, (uint8_t*)ptr, length);
+	int32_t status = lmp_server_relay_stream(as_void(handle), conn, (uint64_t)stream, (uint64_t)sequence,
+		(uint8_t*)ptr, length);
 	(*env)->ReleaseByteArrayElements(env, element, ptr, JNI_ABORT);
 	return (jint)status;
 }
