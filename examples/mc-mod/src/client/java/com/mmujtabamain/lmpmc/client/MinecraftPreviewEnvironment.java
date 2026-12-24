@@ -2,7 +2,6 @@ package com.mmujtabamain.lmpmc.client;
 
 import com.mmujtabamain.lmpmc.capture.OwnedBytes;
 import com.mmujtabamain.lmpmc.capture.mc.ItemStackSnapshots;
-import com.mmujtabamain.lmpmc.client.mixin.ClientLevelLiteralSetter;
 import com.mmujtabamain.lmpmc.client.mixin.EntityAccessor;
 import com.mmujtabamain.lmpmc.client.mixin.LivingEntityAccessor;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.EncodedStack;

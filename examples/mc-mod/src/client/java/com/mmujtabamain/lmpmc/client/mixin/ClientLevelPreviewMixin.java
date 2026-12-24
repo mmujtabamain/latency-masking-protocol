@@ -1,5 +1,7 @@
 package com.mmujtabamain.lmpmc.client.mixin;
 
+import com.mmujtabamain.lmpmc.client.ClientLevelLiteralSetter;
+
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.prediction.BlockStatePredictionHandler;
 import net.minecraft.core.BlockPos;

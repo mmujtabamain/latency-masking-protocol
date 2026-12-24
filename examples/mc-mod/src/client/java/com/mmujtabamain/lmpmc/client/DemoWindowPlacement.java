@@ -30,11 +30,15 @@ public final class DemoWindowPlacement
                 int width = (area.w() - 3 * gap) / 2;
                 int height = area.h() - 2 * gap - 36;
                 window.setWindowed(width, height);
-                if (!SDLVideo.SDL_SetWindowPosition(window.handle(),
-                    area.x() + gap + side * (width + gap), area.y() + gap + 36))
+                int x = area.x() + gap + side * (width + gap);
+                int y = area.y() + gap + 36;
+                if (!SDLVideo.SDL_SetWindowPosition(window.handle(), x, y))
                 {
                     LmpMc.LOGGER.warn("Desktop declined demo window placement");
+                    return;
                 }
+                LmpMc.LOGGER.info("Demo window placed side {} at {},{} ({}x{})", side, x, y,
+                    width, height);
             }
         });
     }

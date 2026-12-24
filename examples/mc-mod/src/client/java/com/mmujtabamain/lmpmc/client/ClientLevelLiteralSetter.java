@@ -1,4 +1,4 @@
-package com.mmujtabamain.lmpmc.client.mixin;
+package com.mmujtabamain.lmpmc.client;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;

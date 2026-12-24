@@ -11,11 +11,13 @@ fi
 props=run/server/server.properties
 if [[ ! -f "$props" ]]; then
     printf '%s\n' server-ip=127.0.0.1 online-mode=false enforce-secure-profile=false \
-        view-distance=5 simulation-distance=4 gamemode=creative level-type=minecraft:flat > "$props"
+        white-list=false view-distance=5 simulation-distance=4 gamemode=creative \
+        level-type=minecraft:flat > "$props"
 fi
 if ! grep -qx 'server-ip=127.0.0.1' "$props" || ! grep -qx 'online-mode=false' "$props" ||
-   ! grep -qx 'enforce-secure-profile=false' "$props" || grep '^server-port=' "$props" | grep -qv '^server-port=25565$'; then
-    echo "Use server-ip=127.0.0.1, server-port=25565, online-mode=false and enforce-secure-profile=false in $props." >&2
+   ! grep -qx 'enforce-secure-profile=false' "$props" || ! grep -qx 'white-list=false' "$props" ||
+   grep '^server-port=' "$props" | grep -qv '^server-port=25565$'; then
+    echo "Use server-ip=127.0.0.1, server-port=25565, online-mode=false, enforce-secure-profile=false and white-list=false in $props." >&2
     exit 2
 fi
 if (exec 3<>/dev/tcp/127.0.0.1/25565) 2>/dev/null; then
