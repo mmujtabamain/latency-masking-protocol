@@ -19,16 +19,21 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.networking.v1.EntityTrackingEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.Connection;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 
 /**
  * Common server entrypoint glue for the reduced LMP direct-preview coordination surface.
@@ -60,6 +65,7 @@ public final class ServerLmp
     private static final Map<Integer, PlayerHandle> byEntityId = new HashMap<>();
     private static final Map<Integer, PlayerHandle> byConnId = new HashMap<>();
     private static final Map<Connection, PlayerHandle> byConnection = new HashMap<>();
+    private static final Set<Long> tracking = new HashSet<>();
 
     private ServerLmp() { }
 
@@ -94,6 +100,74 @@ public final class ServerLmp
             installDelay(handler);
             sendServerDelay(handler.getPlayer());
         });
+        // Minecraft entity tracking is the ground truth for who should see whose previews.
+        // Clientbound player spawn packets can be bundled, so do not infer this from capture.
+        EntityTrackingEvents.START_TRACKING.register((entity, viewer) ->
+            onTrackingChange(entity, viewer, true));
+        EntityTrackingEvents.STOP_TRACKING.register((entity, viewer) ->
+            onTrackingChange(entity, viewer, false));
+    }
+
+    private static long trackingPair(int publisherEntityId, int viewerEntityId)
+    {
+        return ((long) publisherEntityId << 32) | (viewerEntityId & 0xFFFF_FFFFL);
+    }
+
+    private static void onTrackingChange(Entity entity, ServerPlayer viewer, boolean start)
+    {
+        if (!(entity instanceof ServerPlayer publisher) || viewer == null
+            || publisher == viewer) return;
+        int publisherId = publisher.getId();
+        int viewerId = viewer.getId();
+        long key = trackingPair(publisherId, viewerId);
+        if (start) tracking.add(key);
+        else tracking.remove(key);
+        LmpServerSession current = session;
+        if (current == null || !current.isOwnerThread()) return;
+        if (!byEntityId.containsKey(publisherId) || !byEntityId.containsKey(viewerId)) return;
+        try
+        {
+            long now = LmpTime.monotonicMicros();
+            if (start)
+            {
+                current.onAddEntity(viewerId, publisherId, now);
+            }
+            else
+            {
+                current.onRemoveEntities(viewerId, new int[] { publisherId }, now);
+            }
+        }
+        catch (Throwable failure)
+        {
+            observerFailures.incrementAndGet();
+        }
+    }
+
+    private static void replayTracking(LmpServerSession current)
+    {
+        if (current == null || !current.isOwnerThread()) return;
+        long now = LmpTime.monotonicMicros();
+        for (long key : new ArrayList<>(tracking))
+        {
+            int publisherId = (int) (key >> 32);
+            int viewerId = (int) key;
+            if (!byEntityId.containsKey(publisherId) || !byEntityId.containsKey(viewerId))
+                continue;
+            try
+            {
+                current.onAddEntity(viewerId, publisherId, now);
+            }
+            catch (Throwable failure)
+            {
+                observerFailures.incrementAndGet();
+            }
+        }
+    }
+
+    private static void dropTrackingFor(int entityId)
+    {
+        tracking.removeIf(key -> (int) (key >> 32) == entityId
+            || (int) (long) key == entityId);
     }
 
     private static void sendServerDelay(ServerPlayer player)
@@ -222,6 +296,7 @@ public final class ServerLmp
                 byConnId.put(connId, handle);
                 byConnection.put(connection, handle);
                 joins.incrementAndGet();
+                replayTracking(current);
             }
             catch (Throwable failure)
             {
@@ -240,6 +315,7 @@ public final class ServerLmp
                 PlayerHandle handle = connection == null ? null : byConnection.get(connection);
                 if (handle == null && player != null) handle = byEntityId.get(player.getId());
                 if (handle == null) return;
+                dropTrackingFor(handle.entityId);
                 removeHandle(handle);
                 current.disconnect(handle.connId, LmpTime.monotonicMicros());
                 disconnects.incrementAndGet();
@@ -465,6 +541,7 @@ public final class ServerLmp
         byEntityId.clear();
         byConnId.clear();
         byConnection.clear();
+        tracking.clear();
         if (current == null) return;
         try
         {

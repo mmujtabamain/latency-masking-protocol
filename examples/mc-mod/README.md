@@ -28,9 +28,10 @@ Fabric mod integration for the reduced LMP client-preview surface.
   loss restoration. Local player state is never written.
 - **Server:** `ServerLmp` / `LmpServerSession` run one `CoreServer` per server run, connect and
   disconnect players, feed upstream LMP records from captured snapshots on the server thread,
-  track minimal player tracking interest from AddEntity/RemoveEntities packets, apply adaptive
-  saving-based direct-preview admission (plus mesh/random mode support and caps), emit
-  per-stream coverage at tick end, and drain outbox records to each player's `LmpPayload`.
+  derive player tracking interest from Fabric's `EntityTrackingEvents` (clientbound player spawn
+  packets may be bundled, so packet capture is only a fallback), apply adaptive saving-based
+  direct-preview admission (plus mesh/random mode support and caps), emit per-stream coverage at
+  tick end, and drain outbox records to each player's `LmpPayload`.
   Stream 2, relay and gameplay simulation are not wired.
 
 ## Settings
