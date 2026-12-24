@@ -16,7 +16,8 @@ import java.util.Objects;
  *
  * <p>The server is matchmaker/authority only: it connects/disconnects players, relays upstream
  * LMP records into the core, derives minimal tracking interest from AddEntity/RemoveEntities
- * observations, applies a deterministic direct-preview mesh/random grant rule and emits
+ * observations, applies adaptive saving-based direct-preview admission (with explicit mesh/random
+ * mode support) and emits
  * per-stream COVERAGE after the tick's authoritative updates. It never simulates gameplay,
  * computes previews, offers stream 2 or wires server relay.</p>
  */
@@ -34,6 +35,7 @@ public final class LmpServerSession implements AutoCloseable
     private static final int MAX_STREAMS_INDEX = 5;
 
     private final Thread ownerThread;
+    private final LmpConfig config;
     private final CoreServer core;
     private final OutboundSink outboundSink;
     private final LinkedHashMap<Integer, LinkState> byConn = new LinkedHashMap<>();
@@ -83,6 +85,7 @@ public final class LmpServerSession implements AutoCloseable
     public LmpServerSession(LmpConfig config, long run, OutboundSink outboundSink)
     {
         Objects.requireNonNull(config, "config");
+        this.config = config;
         this.outboundSink = outboundSink == null ? (conn, channel, record) -> false : outboundSink;
         this.ownerThread = Thread.currentThread();
         this.core = new CoreServer(config, run);
@@ -382,13 +385,22 @@ public final class LmpServerSession implements AutoCloseable
     {
         if (interests.isEmpty()) return;
         List<CoreServer.GrantRow> grants;
+        Map<Integer, CoreServer.SessionRow> sessions;
+        Map<Long, CoreServer.MeasurementRow> measurements;
         try
         {
             grants = core.grants();
+            sessions = new HashMap<>();
+            for (CoreServer.SessionRow row : core.sessions())
+                sessions.put((int) row.conn(), row);
+            measurements = new HashMap<>();
+            for (CoreServer.MeasurementRow row : core.measurements())
+                measurements.put(unorderedKey((int) row.aConn(), (int) row.bConn()), row);
         }
         catch (Throwable failure)
         {
-            grants = List.of();
+            coordinationErrors++;
+            return;
         }
         List<Interest> active = new ArrayList<>(interests.values());
         for (Interest interest : active)
@@ -396,18 +408,8 @@ public final class LmpServerSession implements AutoCloseable
             LinkState publisher = byConn.get(interest.publisherConn());
             LinkState subscriber = byConn.get(interest.subscriberConn());
             if (publisher == null || subscriber == null) continue;
-            CoreServer.SessionRow pubS;
-            CoreServer.SessionRow subS;
-            try
-            {
-                pubS = core.session(interest.publisherConn());
-                subS = core.session(interest.subscriberConn());
-            }
-            catch (Throwable failure)
-            {
-                coordinationErrors++;
-                continue;
-            }
+            CoreServer.SessionRow pubS = sessions.get(interest.publisherConn());
+            CoreServer.SessionRow subS = sessions.get(interest.subscriberConn());
             if (pubS == null || subS == null || !pubS.hello() || !subS.hello()) continue;
             if (!pubS.peers() || !subS.peers() || pubS.peerPort() == 0 || subS.peerPort() == 0)
                 continue;
@@ -424,43 +426,31 @@ public final class LmpServerSession implements AutoCloseable
                 continue;
             }
 
-            boolean mesh = (pubS.mode() & NativeLmp.MODE_MESH) != 0
-                || (subS.mode() & NativeLmp.MODE_MESH) != 0;
-            boolean random = (pubS.mode() & NativeLmp.MODE_RANDOM) != 0
-                || (subS.mode() & NativeLmp.MODE_RANDOM) != 0;
-            boolean allowed = mesh || (random && deterministicRandomEligible(pubS.session(),
-                subS.session()));
-            if (!allowed) continue;
+            if (hasGrant(grants, interest)) continue;
 
-            boolean hasGrant = false;
-            for (CoreServer.GrantRow grant : grants)
+            long pairKey = pairKey(interest.publisherConn(), interest.subscriberConn());
+            CoreServer.MeasurementRow measured =
+                measurements.get(unorderedKey(interest.publisherConn(), interest.subscriberConn()));
+            if (measured == null || !measured.ok())
             {
-                if (grant.publisherConn() == interest.publisherConn()
-                    && grant.subscriberConn() == interest.subscriberConn())
-                {
-                    hasGrant = true;
-                    break;
-                }
+                introduceIfDue(interest, pairKey, now);
+                continue;
             }
-            if (hasGrant) continue;
 
-            long key = pairKey(interest.publisherConn(), interest.subscriberConn());
-            Long lastAttempt = lastIntroduceAttempt.get(key);
-            if (lastAttempt == null || now - lastAttempt >= INTRODUCE_RETRY_MICROS)
+            // Subscriber's HELLO mode selects the direct-preview rule: mesh/random need no
+            // saving; adaptive (peers alone) requires a measured saving of at least enterSaving.
+            long subMode = subS.mode();
+            boolean mesh = (subMode & NativeLmp.MODE_MESH) != 0;
+            boolean random = (subMode & NativeLmp.MODE_RANDOM) != 0;
+            if (random && !deterministicRandomEligible(pubS.session(), subS.session())) continue;
+            if (!mesh && !random)
             {
-                lastIntroduceAttempt.put(key, now);
-                introductionsAttempted++;
-                try
-                {
-                    long pair = core.introduce(interest.publisherConn(),
-                        interest.subscriberConn(), 0L, now);
-                    if (pair != 0) introductionsCreated++;
-                }
-                catch (Throwable failure)
-                {
-                    coordinationErrors++;
-                }
+                long saving = adaptiveSavingMicros(pubS.rtt(), subS.rtt(), SERVER_WAIT_MICROS,
+                    appliedProcessingDelayMicros, measured.rtt());
+                if (saving < config.enterSaving()) continue;
             }
+            if (!mesh && !capsAllow(grants, pubS, subS)) continue;
+
             try
             {
                 long grant = core.grant(interest.publisherConn(), interest.subscriberConn(), 0L,
@@ -477,6 +467,66 @@ public final class LmpServerSession implements AutoCloseable
                 coordinationErrors++;
             }
         }
+    }
+
+    private void introduceIfDue(Interest interest, long pairKey, long now)
+    {
+        Long lastAttempt = lastIntroduceAttempt.get(pairKey);
+        if (lastAttempt != null && now - lastAttempt < INTRODUCE_RETRY_MICROS) return;
+        lastIntroduceAttempt.put(pairKey, now);
+        introductionsAttempted++;
+        try
+        {
+            long pair = core.introduce(interest.publisherConn(), interest.subscriberConn(), 0L,
+                now);
+            if (pair != 0) introductionsCreated++;
+        }
+        catch (Throwable failure)
+        {
+            coordinationErrors++;
+        }
+    }
+
+    private static boolean hasGrant(List<CoreServer.GrantRow> grants, Interest interest)
+    {
+        for (CoreServer.GrantRow grant : grants)
+        {
+            if (grant.publisherConn() == interest.publisherConn()
+                && grant.subscriberConn() == interest.subscriberConn()) return true;
+        }
+        return false;
+    }
+
+    private boolean capsAllow(List<CoreServer.GrantRow> grants, CoreServer.SessionRow pubS,
+        CoreServer.SessionRow subS)
+    {
+        int outCount = 0;
+        int inCount = 0;
+        for (CoreServer.GrantRow grant : grants)
+        {
+            if (grant.publisherConn() == pubS.conn()) outCount++;
+            if (grant.subscriberConn() == subS.conn()) inCount++;
+        }
+        int outCap = Math.min((int) pubS.outgoingCap(), config.outgoingCap());
+        int inCap = Math.min((int) subS.incomingCap(), config.incomingCap());
+        return outCount < outCap && inCount < inCap;
+    }
+
+    /**
+     * Expected saving of a direct peer path over the server path (spec 9.4): half of each
+     * endpoint's server RTT plus server wait and processing delay, minus half the measured
+     * direct RTT, all in microseconds.
+     */
+    static long adaptiveSavingMicros(long publisherRtt, long subscriberRtt, long serverWait,
+        long processingDelay, long directRtt)
+    {
+        return publisherRtt / 2 + serverWait + processingDelay + subscriberRtt / 2
+            - directRtt / 2;
+    }
+
+    private static long unorderedKey(int aConn, int bConn)
+    {
+        return aConn <= bConn ? pairKey(aConn, bConn) : pairKey(bConn, aConn);
     }
 
     /** Deterministic random-mode rule: stable on an unordered pair of session ids. */

@@ -28,10 +28,10 @@ Fabric mod integration for the reduced LMP client-preview surface.
   loss restoration. Local player state is never written.
 - **Server:** `ServerLmp` / `LmpServerSession` run one `CoreServer` per server run, connect and
   disconnect players, feed upstream LMP records from captured snapshots on the server thread,
-  track minimal player tracking interest from AddEntity/RemoveEntities packets, apply a
-  deterministic mesh/random grant/introduction rule, emit per-stream coverage at tick end, and
-  drain outbox records to each player's `LmpPayload`. Stream 2, relay, gameplay simulation and
-  server-to-client config sync are intentionally not wired.
+  track minimal player tracking interest from AddEntity/RemoveEntities packets, apply adaptive
+  saving-based direct-preview admission (plus mesh/random mode support and caps), emit
+  per-stream coverage at tick end, and drain outbox records to each player's `LmpPayload`.
+  Stream 2, relay and gameplay simulation are not wired.
 
 ## Settings
 
@@ -157,13 +157,29 @@ session identity and later HELLO mode updates continue to work.
   suppressed; the core mode is set to `0` so the next HELLO revokes/clears server grants.
   Logs the transition.
 - **On enable:** the peer listener is recreated with a fresh port if closed, the core mode is
-  set back to `MODE_PEERS | MODE_MESH` with the current/new peer port, and observations/apply
+  set back to `MODE_PEERS` (adaptive) with the current/new peer port, and observations/apply
   resume as the server re-grants on following ticks. No rejoin is needed.
 - **Fail closed:** a missing native library or failed peer listener leaves LMP off. Repeated
   toggles, toggling while a preview is active, before welcome, during respawn/world change or
   disconnect, and commands while off do not leak links/handles, apply previews, or crash.
 - `showServerHitboxes` and the delay settings are independent and continue to work while
-  `lmp=false`. Adaptive/random/relay modes are not restored.
+  `lmp=false`.
+
+### Adaptive direct-preview admission
+
+With `lmp=true` the client advertises `MODE_PEERS` (adaptive). Each client reports its measured
+server RTT via `clientSetRtt` (fed from Minecraft player latency once per tick) and the C3 direct
+core sends `RTT_REPORT`. The server introduces interested pairs, waits for a successful direct
+probe measurement, then grants a route only when the expected saving is at least `enterSaving`
+(10 ms):
+
+`publisher_rtt/2 + serverWait + processingDelay + subscriber_rtt/2 - direct_rtt/2`
+
+Caps are enforced per publisher/subscriber. Raising `processingDelayMs` (or either endpoint's
+server RTT) therefore makes an otherwise borderline pair eligible and a direct peer route is
+granted as soon as its probe completes; lowering it below the threshold stops new grants.
+`MODE_MESH` / `MODE_RANDOM` remain understood by the server policy for explicit tests, but the
+mod itself uses adaptive mode (`MODE_PEERS`). Server relay is not used.
 
 ## Native staging and tests
 

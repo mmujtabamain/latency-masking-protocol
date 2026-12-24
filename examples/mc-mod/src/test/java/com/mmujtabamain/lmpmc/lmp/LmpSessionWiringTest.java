@@ -457,6 +457,117 @@ class LmpSessionWiringTest
     }
 
     @Test
+    void adaptiveModeGrantsPeerAfterMeasuredSavingWithServerDelay()
+    {
+        long now = 30_000_000L;
+        MutableClock clock = new MutableClock();
+        FakeNetwork network = new FakeNetwork();
+        FakeTransport transportA = new FakeTransport(network, 43000);
+        FakeTransport transportB = new FakeTransport(network, 43001);
+        TestEnvironment envA = new TestEnvironment();
+        TestEnvironment envB = new TestEnvironment();
+        LmpClientSession[] clients = new LmpClientSession[2];
+        final boolean[] allowServerSink = { false };
+        LmpServerSession.OutboundSink sink = (connId, channel, record) ->
+        {
+            if (!allowServerSink[0]) return false;
+            LmpClientSession target = connId == 1 ? clients[0] : connId == 2 ? clients[1] : null;
+            if (target == null) return false;
+            target.onUpstreamRecord(channel, record, now);
+            return true;
+        };
+        LmpServerSession server = new LmpServerSession(LmpConfig.defaults(), 79L, sink);
+        try
+        {
+            int connA = server.connect(101, "uuid-a", PEER_IPV4, 43000, now);
+            int connB = server.connect(102, "uuid-b", PEER_IPV4, 43001, now);
+            assertTrue(connA > 0 && connB > 0);
+            server.applyTiming(1000, false);
+            LmpClientSession.UpstreamSender senderA = new LmpClientSession.UpstreamSender()
+            {
+                @Override
+                public boolean sendUpstream(int channel, byte[] record)
+                {
+                    server.receiveLmp(connA, channel, record, now);
+                    return true;
+                }
+
+                @Override
+                public boolean sendSeq(int stream, long sequence, byte[] element)
+                {
+                    server.receiveSeq(connA, stream, sequence);
+                    return true;
+                }
+            };
+            LmpClientSession.UpstreamSender senderB = new LmpClientSession.UpstreamSender()
+            {
+                @Override
+                public boolean sendUpstream(int channel, byte[] record)
+                {
+                    server.receiveLmp(connB, channel, record, now);
+                    return true;
+                }
+
+                @Override
+                public boolean sendSeq(int stream, long sequence, byte[] element)
+                {
+                    server.receiveSeq(connB, stream, sequence);
+                    return true;
+                }
+            };
+            LmpClientSession a = new LmpClientSession(LmpConfig.defaults(),
+                NativeLmp.MODE_PEERS, envA, clock, senderA, () -> transportA);
+            LmpClientSession b = new LmpClientSession(LmpConfig.defaults(),
+                NativeLmp.MODE_PEERS, envB, clock, senderB, () -> transportB);
+            clients[0] = a;
+            clients[1] = b;
+            allowServerSink[0] = true;
+            assertTrue(a.start(0, now));
+            assertTrue(b.start(0, now));
+            a.setServerRtt(20_000L, now);
+            b.setServerRtt(20_000L, now);
+            server.onAddEntity(101, 102, now);
+            server.onAddEntity(102, 101, now);
+            boolean granted = false;
+            for (int i = 0; i < 120; i++)
+            {
+                long step = now + i * 10_000L;
+                server.tick(step);
+                a.tick(step);
+                b.tick(step);
+                if (!a.core().grants().isEmpty() && !b.core().grants().isEmpty())
+                {
+                    granted = true;
+                    break;
+                }
+            }
+            assertTrue(granted, "adaptive mode should grant a peer route when the server path is slow");
+            assertTrue(a.core().links().stream().anyMatch(row -> row.ready()));
+            assertTrue(b.core().links().stream().anyMatch(row -> row.ready()));
+            assertEquals(NativeLmp.MODE_PEERS,
+                a.core().state()[NativeLmp.CS_MODE] & (NativeLmp.MODE_PEERS
+                    | NativeLmp.MODE_MESH | NativeLmp.MODE_RANDOM));
+            a.close();
+            b.close();
+            server.close();
+        }
+        finally
+        {
+            closeSafely(clients, server);
+        }
+    }
+
+    @Test
+    void adaptiveSavingFormulaUsesServerPathAndDirectRtt()
+    {
+        assertEquals(1_000_000L + 50_000L + 20_000L + 20_000L - 5_000L,
+            LmpServerSession.adaptiveSavingMicros(40_000L, 40_000L, 50_000L, 1_000_000L,
+                10_000L));
+        assertTrue(LmpServerSession.adaptiveSavingMicros(0L, 0L, 50_000L, 1_000_000L, 0L)
+            >= LmpConfig.defaults().enterSaving());
+    }
+
+    @Test
     void serverSessionAppliesTimingInMicroseconds()
     {
         LmpServerSession server = new LmpServerSession(LmpConfig.defaults(), 91L,

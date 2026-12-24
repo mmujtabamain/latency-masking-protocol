@@ -175,7 +175,7 @@ public final class ClientLmp
                 }
             };
             LmpClientSession created = new LmpClientSession(LmpConfig.defaults(),
-                NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, environment, clock, upstream,
+                NativeLmp.MODE_PEERS, environment, clock, upstream,
                 () -> PeerLinkManagerTransport.create(
                     () -> ClientSettingsHolder.get().peerReceivingDelayMs,
                     () -> ClientSettingsHolder.get().peerSendingDelayMs));
@@ -207,6 +207,7 @@ public final class ClientLmp
         LmpClientSession current = session;
         session = null;
         appliedLmp = true;
+        lastServerRttMicros = -1;
         pendingInbound.clear();
         pendingInboundCount.set(0);
         consecutiveTickFailures.set(0);
@@ -289,6 +290,7 @@ public final class ClientLmp
             long now = LmpTime.monotonicMicros();
             lastTickMicros.set(now);
             applySettings(current, now);
+            updateServerRtt(current, now);
             drainPendingInbound();
             current.tick(now);
             consecutiveTickFailures.set(0);
@@ -321,6 +323,32 @@ public final class ClientLmp
         catch (Throwable failure)
         {
             tickFailures.incrementAndGet();
+        }
+    }
+
+    private static long lastServerRttMicros = -1;
+
+    private static void updateServerRtt(LmpClientSession current, long now)
+    {
+        if (!current.isEnabled()) return;
+        try
+        {
+            Minecraft minecraft = Minecraft.getInstance();
+            if (minecraft == null || minecraft.player == null
+                || minecraft.getConnection() == null) return;
+            net.minecraft.client.multiplayer.PlayerInfo info =
+                minecraft.getConnection().getPlayerInfo(minecraft.player.getUUID());
+            if (info == null) return;
+            int latencyMs = info.getLatency();
+            if (latencyMs < 0) return;
+            long micros = latencyMs * 1000L;
+            if (micros == lastServerRttMicros) return;
+            lastServerRttMicros = micros;
+            current.setServerRtt(micros, now);
+        }
+        catch (Throwable ignored)
+        {
+            // RTT reporting is best-effort diagnostics for adaptive route admission.
         }
     }
 

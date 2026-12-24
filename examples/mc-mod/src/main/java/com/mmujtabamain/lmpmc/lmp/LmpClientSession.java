@@ -436,6 +436,21 @@ public final class LmpClientSession implements AutoCloseable
         }
     }
 
+    /** Feeds this client's measured server RTT (microseconds) to the core; reported upstream. */
+    public void setServerRtt(long rttMicros, long now)
+    {
+        requireOwner();
+        if (!active || core == null || rttMicros < 0) return;
+        try
+        {
+            core.setRtt(rttMicros, now);
+        }
+        catch (Throwable failure)
+        {
+            upstreamInvalid++;
+        }
+    }
+
     public void tick(long now)
     {
         requireOwner();
