@@ -1,0 +1,5 @@
+{
+  "text.autoconfig.lmp-mc.title": "LMP MC",
+  "text.autoconfig.lmp-mc.option.exampleToggle": "Example Toggle",
+  "text.autoconfig.lmp-mc.option.exampleToggle.@Tooltip": "An example Cloth Config option. Replace with your own."
+}

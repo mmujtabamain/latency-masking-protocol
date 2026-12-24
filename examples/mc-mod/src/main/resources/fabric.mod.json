@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "lmp-mc",
+  "version": "${version}",
+  "name": "LMP MC",
+  "description": "Latency Masking Protocol integration for Minecraft",
+  "authors": [
+    "mmujtabamain"
+  ],
+  "contact": {
+    "homepage": "https://github.com/mmujtabamain/latency-masking-protocol",
+    "sources": "https://github.com/mmujtabamain/latency-masking-protocol",
+    "issues": "https://github.com/mmujtabamain/latency-masking-protocol/issues"
+  },
+  "license": "CC0-1.0",
+  "icon": "assets/lmp-mc/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.mmujtabamain.lmpmc.client.LmpMcClient"
+    ],
+    "modmenu": [
+      "com.mmujtabamain.lmpmc.client.config.ModMenuIntegration"
+    ]
+  },
+  "mixins": [
+    "lmp-mc.mixins.json",
+    {
+      "config": "lmp-mc.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "26.4.1",
+    "java": ">=25",
+    "fabric-api": "*",
+    "cloth-config": ">=26.4.173"
+  },
+  "suggests": {
+    "modmenu": "*"
+  }
+}
