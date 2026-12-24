@@ -19,6 +19,17 @@ from typing import Dict, List, Optional, Tuple
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
+# LMP client modes (examples/netplay/src/game/session.c3). LMP is on by default (adaptive); server is plain
+# server-only delivery with no previews, which is what no-lmp selects.
+LMP_MODES = ("server", "relay", "mesh", "random", "adaptive")
+DEFAULT_MODE = "adaptive"
+
+
+def client_arguments(mode: str, window_args: Optional[List[str]] = None) -> List[str]:
+    """Command line for one preset client: connect at once, in the given LMP mode."""
+    if mode not in LMP_MODES:
+        raise ValueError(f"unknown LMP mode '{mode}'; choose one of {', '.join(LMP_MODES)}")
+    return [DEFAULT_HOST, str(DEFAULT_PORT), "--connect", "--mode", mode] + list(window_args or [])
 OUTER_MARGIN = 12
 WINDOW_GAP = 8
 # GPUI requests a client/content size. The window manager adds decorations
@@ -1027,10 +1038,12 @@ def _macos_activate_pid(pid: int) -> None:
 
 
 class PresetRunner:
-    def __init__(self, root: Path, preset: Preset, build_preset: str):
+    def __init__(self, root: Path, preset: Preset, build_preset: str, mode: str = DEFAULT_MODE, spatial: bool = False):
         self.root = root.resolve()
         self.preset = preset
         self.build_preset = build_preset
+        self.mode = mode
+        self.spatial = spatial
         self.bin_dir = self.root / "build" / build_preset
         self.log_dir = self.root / ".tmp" / "presets" / preset.name
         self.state_path = self.log_dir / "state.json"
@@ -1198,6 +1211,8 @@ class PresetRunner:
             "--port",
             str(DEFAULT_PORT),
         ]
+        if self.spatial:
+            server_args.append("--spatial")
         if not self.preset.server_visible:
             server_args.append("--headless")
         elif self.layout is not None:
@@ -1218,9 +1233,7 @@ class PresetRunner:
             ]
         )
         for slot in client_slots:
-            args = [DEFAULT_HOST, str(DEFAULT_PORT), "--connect"]
-            if self.layout is not None:
-                args += self._window_args(slot)
+            args = client_arguments(self.mode, self._window_args(slot) if self.layout is not None else None)
             client = self._spawn(slot, "client", args, f"{slot.name}.log")
             self.clients.append(client)
             self._write_state(False)
@@ -1245,7 +1258,7 @@ class PresetRunner:
         mode = "windowed" if self.preset.server_visible else "headless"
         print(
             f"-- Preset {self.preset.name} ({self.build_preset}): {mode} server + "
-            f"{self.preset.client_count} clients connected",
+            f"{self.preset.client_count} clients connected in {self.mode} mode",
             flush=True,
         )
         print(f"-- Logs: {self.log_dir}", flush=True)
@@ -1302,6 +1315,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("preset", nargs="?", help="Preset name, for example 2x2 or server-2x2")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--build-preset", choices=("debug", "release"), default="debug")
+    parser.add_argument("--mode", choices=LMP_MODES, default=DEFAULT_MODE,
+                        help="LMP mode of every client (default: adaptive; server turns LMP off)")
+    parser.add_argument("--spatial", action="store_true", help="Assign server interest cells from player positions")
+    parser.add_argument("--no-lmp", action="store_true", help="Clients run server-only (same as --mode server)")
     parser.add_argument("--list", action="store_true", help="List available presets")
     parser.add_argument("--check", action="store_true", help="Validate a preset name without launching")
     parser.add_argument("--print-desktop", action="store_true", help="Print desktop and slot geometry without launching")
@@ -1330,7 +1347,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     install_signal_handlers()
     runner: Optional[PresetRunner] = None
     try:
-        runner = PresetRunner(args.root, preset, args.build_preset)
+        runner = PresetRunner(args.root, preset, args.build_preset, "server" if args.no_lmp else args.mode, spatial=args.spatial)
         return runner.run()
     except StopRequested as stop:
         return 128 + stop.signum
