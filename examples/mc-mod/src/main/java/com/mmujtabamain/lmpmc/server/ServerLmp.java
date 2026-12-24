@@ -8,6 +8,7 @@ import com.mmujtabamain.lmpmc.lmp.LmpPayload;
 import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
 import com.mmujtabamain.lmpmc.lmp.LmpServerSession;
 import com.mmujtabamain.lmpmc.lmp.LmpTime;
+import com.mmujtabamain.lmpmc.lmp.ServerDelayPayload;
 import com.mmujtabamain.lmpmc.mixin.ConnectionAccessor;
 import com.mmujtabamain.lmpmc.mixin.ServerCommonPacketListenerImplAccessor;
 import com.mmujtabamain.lmpmc.natives.LmpConfig;
@@ -21,6 +22,7 @@ import java.net.SocketAddress;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.Connection;
@@ -52,6 +54,7 @@ public final class ServerLmp
     private static final AtomicLong timingFailures = new AtomicLong();
 
     private static boolean registered;
+    private static volatile MinecraftServer activeServer;
     private static volatile LmpServerSession session;
     private static volatile int appliedProcessingDelayMs;
     private static final Map<Integer, PlayerHandle> byEntityId = new HashMap<>();
@@ -82,8 +85,40 @@ public final class ServerLmp
             // Intentionally empty: captured owner-thread snapshot path tracks upstream sequences.
         });
         // Simulated processing delay is installed for every player independently of native
-        // availability and of the capture observer.
-        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> installDelay(handler));
+        // availability and of the capture observer; clients also receive the live delay for HUD.
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> activeServer = server);
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> activeServer = null);
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+        {
+            activeServer = server;
+            installDelay(handler);
+            sendServerDelay(handler.getPlayer());
+        });
+    }
+
+    private static void sendServerDelay(ServerPlayer player)
+    {
+        if (player == null) return;
+        try
+        {
+            if (!ServerPlayNetworking.canSend(player, ServerDelayPayload.TYPE)) return;
+            ServerPlayNetworking.send(player,
+                new ServerDelayPayload(ServerSettingsHolder.get().processingDelayMs));
+        }
+        catch (Throwable ignored)
+        {
+            // HUD status sync must never disturb join or config handling.
+        }
+    }
+
+    private static void broadcastServerDelay()
+    {
+        MinecraftServer server = activeServer;
+        if (server == null) return;
+        for (ServerPlayer player : server.getPlayerList().getPlayers())
+        {
+            sendServerDelay(player);
+        }
     }
 
     private static void installDelay(ServerGamePacketListenerImpl handler)
@@ -272,6 +307,7 @@ public final class ServerLmp
                 if (configured != appliedProcessingDelayMs)
                 {
                     applyTiming(current, configured, true);
+                    broadcastServerDelay();
                 }
                 current.tick(LmpTime.monotonicMicros());
             }
@@ -293,6 +329,7 @@ public final class ServerLmp
         LmpServerSession current = session;
         if (current == null || current.isClosed() || !current.isOwnerThread()) return;
         applyTiming(current, ServerSettingsHolder.get().processingDelayMs, true);
+        broadcastServerDelay();
     }
 
     private static void applyTiming(LmpServerSession current, int processingDelayMs,

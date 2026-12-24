@@ -23,8 +23,8 @@ class ConfigSurfaceTest
     @Test
     void onlyTheAgreedSettingsExist()
     {
-        assertEquals(List.of("lmp", "showServerHitboxes", "sendingDelayMs", "receivingDelayMs",
-            "peerSendingDelayMs", "peerReceivingDelayMs"),
+        assertEquals(List.of("lmp", "showHud", "showServerHitboxes", "sendingDelayMs",
+            "receivingDelayMs", "peerSendingDelayMs", "peerReceivingDelayMs"),
             Settings.of(new ClientSettings()).stream().map(Setting::name).toList());
         assertEquals(List.of("processingDelayMs"),
             Settings.of(new ServerSettings()).stream().map(Setting::name).toList());
@@ -36,7 +36,7 @@ class ConfigSurfaceTest
         String modConfig = source(
             "src/client/java/com/mmujtabamain/lmpmc/client/config/ModConfig.java");
         assertFalse(modConfig.contains("exampleToggle"));
-        for (String name : List.of("lmp", "showServerHitboxes", "sendingDelayMs",
+        for (String name : List.of("lmp", "showHud", "showServerHitboxes", "sendingDelayMs",
             "receivingDelayMs", "peerSendingDelayMs", "peerReceivingDelayMs"))
         {
             assertTrue(modConfig.contains("public boolean " + name)
@@ -47,7 +47,7 @@ class ConfigSurfaceTest
         assertFalse(json.contains("exampleToggle"));
         JsonObject lang = JsonParser.parseString(json).getAsJsonObject();
         TreeSet<String> expected = new TreeSet<>(List.of("text.autoconfig.lmp-mc.title"));
-        for (String name : List.of("lmp", "showServerHitboxes", "sendingDelayMs",
+        for (String name : List.of("lmp", "showHud", "showServerHitboxes", "sendingDelayMs",
             "receivingDelayMs", "peerSendingDelayMs", "peerReceivingDelayMs"))
         {
             expected.add("text.autoconfig.lmp-mc.option." + name);
@@ -73,6 +73,8 @@ class ConfigSurfaceTest
         assertTrue(readme.contains("/lmp-config server [setting] [value]"));
         assertTrue(readme.contains("peerSendingDelayMs"));
         assertTrue(readme.contains("peerReceivingDelayMs"));
+        assertTrue(readme.contains("showHud"));
+        assertTrue(readme.contains("processingDelayMs"));
         assertFalse(readme.contains("`/config"));
     }
 

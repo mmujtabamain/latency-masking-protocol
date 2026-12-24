@@ -7,6 +7,7 @@ import com.mmujtabamain.lmpmc.lmp.LmpClientSession;
 import com.mmujtabamain.lmpmc.lmp.LmpPayload;
 import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
 import com.mmujtabamain.lmpmc.lmp.LmpTime;
+import com.mmujtabamain.lmpmc.lmp.ServerDelayPayload;
 import com.mmujtabamain.lmpmc.mixin.ConnectionAccessor;
 import com.mmujtabamain.lmpmc.natives.LmpConfig;
 import com.mmujtabamain.lmpmc.natives.NativeLmp;
@@ -112,6 +113,9 @@ public final class ClientLmp
             {
                 inboundSeqIgnored.incrementAndGet();
             }));
+        ClientPlayNetworking.registerGlobalReceiver(ServerDelayPayload.TYPE, (payload, context) ->
+            context.client().execute(() ->
+                ClientHud.setServerProcessingDelay(payload.processingDelayMs())));
 
         ClientTickEvents.END_CLIENT_TICK.register(client ->
         {

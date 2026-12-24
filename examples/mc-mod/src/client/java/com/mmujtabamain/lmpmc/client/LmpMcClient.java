@@ -28,6 +28,7 @@ public class LmpMcClient implements ClientModInitializer
         ClientCapture.init();
         ClientConfigCommand.register();
         ClientLmp.register();
+        ClientHud.register();
         ServerHitboxRenderer.register();
         DemoWindowPlacement.register();
     }

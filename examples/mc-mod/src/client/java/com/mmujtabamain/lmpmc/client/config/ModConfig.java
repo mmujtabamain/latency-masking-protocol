@@ -18,6 +18,7 @@ import net.minecraft.network.chat.Component;
 public final class ModConfig
 {
     public boolean lmp = true;
+    public boolean showHud = true;
     public boolean showServerHitboxes = false;
     public int sendingDelayMs = 0;
     public int receivingDelayMs = 0;
@@ -32,6 +33,7 @@ public final class ModConfig
     {
         ModConfig config = new ModConfig();
         config.lmp = settings.lmp;
+        config.showHud = settings.showHud;
         config.showServerHitboxes = settings.showServerHitboxes;
         config.sendingDelayMs = settings.sendingDelayMs;
         config.receivingDelayMs = settings.receivingDelayMs;
@@ -71,6 +73,7 @@ public final class ModConfig
             .setSavingRunnable(() ->
             {
                 apply("lmp", Boolean.toString(draft.lmp));
+                apply("showHud", Boolean.toString(draft.showHud));
                 apply("showServerHitboxes", Boolean.toString(draft.showServerHitboxes));
                 apply("sendingDelayMs", Integer.toString(draft.sendingDelayMs));
                 apply("receivingDelayMs", Integer.toString(draft.receivingDelayMs));
@@ -86,6 +89,13 @@ public final class ModConfig
             .setDefaultValue(true)
             .setTooltip(Component.translatable("text.autoconfig.lmp-mc.option.lmp.@Tooltip"))
             .setSaveConsumer(value -> draft.lmp = value)
+            .build());
+        category.addEntry(entries
+            .startBooleanToggle(Component.translatable("text.autoconfig.lmp-mc.option.showHud"),
+                draft.showHud)
+            .setDefaultValue(true)
+            .setTooltip(Component.translatable("text.autoconfig.lmp-mc.option.showHud.@Tooltip"))
+            .setSaveConsumer(value -> draft.showHud = value)
             .build());
         category.addEntry(entries
             .startBooleanToggle(

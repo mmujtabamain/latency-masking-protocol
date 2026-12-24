@@ -44,6 +44,7 @@ persisted atomically as JSON under the Minecraft config directory:
 | Side | Setting | Type | Default | Range |
 | --- | --- | --- | --- | --- |
 | Client | `lmp` | bool | `true` | `true|false` |
+| Client | `showHud` | bool | `true` | `true|false` |
 | Client | `showServerHitboxes` | bool | `false` | `true|false` |
 | Client | `sendingDelayMs` | int | `0` | `0..2000` |
 | Client | `receivingDelayMs` | int | `0` | `0..2000` |
@@ -53,13 +54,20 @@ persisted atomically as JSON under the Minecraft config directory:
 
 Missing files use defaults; malformed JSON falls back to defaults; out-of-range integers are
 clamped with a warning and wrong types keep the default with a warning. There is no legacy
-`Mode` selector, `relayEnabled`, stream-2/adaptive operation, HUD overlay, or Fzzy/Kotlin
-dependency.
+`Mode` selector, `relayEnabled`, stream-2/adaptive operation, legacy per-player HUD overlay, or
+Fzzy/Kotlin dependency.
+
+The server processing delay is the server setting `processingDelayMs` in
+`config/lmp-mc/server.json` (default `0`), changed with
+`/lmp-config server processingDelayMs <0..2000>` by an operator/gamemaster or the server
+console. It holds every player's inbound packets for that many milliseconds before the server
+reads them and updates/advertises the native server timing live. On join and whenever it changes,
+the server sends the value to modded clients for the HUD (`srv <ms>ms`).
 
 ### Cloth Config / Mod Menu
 
 When Cloth Config (`cloth-config`) is loaded, Mod Menu opens the LMP MC screen built by
-`ModConfig` with all six client options, labels and tooltips from `en_us.json`. Saving the
+`ModConfig` with all seven client options, labels and tooltips from `en_us.json`. Saving the
 screen applies each value to the live model immediately, writes `client.json`, and updates
 runtime state without rejoining. Existing `client.json` files without the peer delay keys load
 zero for both peer delays. Bare clients without Cloth Config still use the command below.
@@ -78,6 +86,17 @@ zero for both peer delays. Bare clients without Cloth Config still use the comma
   requires gamemaster/op permission on the server side, supports the console, validates/clamps
   the same `0..2000` range, saves `server.json` immediately, and applies timing live.
   Client-typed commands cannot bypass the server-side permission check.
+
+## Top-bar HUD
+
+When `showHud` is true (default), `ClientHud` draws a compact centered top bar in-game through
+`HudElementRegistry`: LMP on/off, the server-confirmed `processingDelayMs` (`srv 100ms`, synced
+from the server via `lmp-mc:server-delay`), client game-connection and peer-link in/out delays,
+live links/routes (`core.links()` / `core.grants()`), observations published/dropped, inbound
+records, core events and failure count. Counts are sampled on the client thread; rendering never
+throws into the frame loop. Toggle it with `/lmp-config client showHud false` or the Cloth
+Config screen. The top bar and `showServerHitboxes` remain independent of the `lmp` preview
+toggle.
 
 ## Simulated delays
 
@@ -198,25 +217,27 @@ Automated tests do not launch Minecraft or accept the Minecraft EULA. These item
 in-game pass:
 
 1. Cloth Config / Mod Menu screen appearance (requires installing optional Cloth Config +
-   Mod Menu on the client) and immediate apply/save of all six client fields, plus
+   Mod Menu on the client) and immediate apply/save of all seven client fields, plus
    `/lmp-config` tab completion (setting names and values) with and without Cloth Config.
 2. Visual cyan server-hitbox boxes at the authoritative server pose while preview display
    moves ahead, during vehicle movement, and with `lmp=false`.
-3. A two-client LAN/loopback playtest against a modded Fabric server with `buildNative` staged:
+3. Top-bar HUD: `showHud` toggle, centered bar/readability, synced `srv <ms>ms` update after
+   `/lmp-config server processingDelayMs`, and live delay/link/route/preview counters.
+4. A two-client LAN/loopback playtest against a modded Fabric server with `buildNative` staged:
    movement stream 1 preview before the server packet, direct replacement on authoritative
    movement with no interpolation, and direct restoration on coverage/expiry/revocation.
-4. Literal block-state stream 3 preview with no neighbor/redstone/sound/particle/block-entity
+5. Literal block-state stream 3 preview with no neighbor/redstone/sound/particle/block-entity
    effects, and direct reversion on a rejected or overridden placement.
-5. Status stream 4 living flags/hand stacks (over-60-byte stacks omitted) and no health/inventory
+6. Status stream 4 living flags/hand stacks (over-60-byte stacks omitted) and no health/inventory
    changes.
-6. Live `lmp` toggling without rejoin (off restores previews/links and server grants; on
+7. Live `lmp` toggling without rejoin (off restores previews/links and server grants; on
    re-grants without rejoining), repeated toggles, and toggles during respawn/world change/
    disconnect.
-7. Simulated delay changes live with separate controls for the game/server connection
+8. Simulated delay changes live with separate controls for the game/server connection
    (`sendingDelayMs`, `receivingDelayMs`) and direct peer links (`peerSendingDelayMs`,
    `peerReceivingDelayMs`), plus server `processingDelayMs` + advertised timing, including
    shrinking to zero and disconnect cleanup.
-8. Disconnect/respawn/world-change/link-loss cleanup across repeated joins without leaked links or
+9. Disconnect/respawn/world-change/link-loss cleanup across repeated joins without leaked links or
    native handles; LMP disabled or native absent behaves like vanilla.
 
 Runtime diagnostics are logged on session start/stop with publish/drop/inbound/peer/outbound/tick

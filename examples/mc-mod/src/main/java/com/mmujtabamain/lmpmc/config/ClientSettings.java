@@ -12,6 +12,7 @@ public final class ClientSettings implements SettingsModel
     public static final int MAX_DELAY_MS = 2000;
 
     public volatile boolean lmp = true;
+    public volatile boolean showHud = true;
     public volatile boolean showServerHitboxes = false;
     public volatile int sendingDelayMs = 0;
     public volatile int receivingDelayMs = 0;
@@ -20,6 +21,7 @@ public final class ClientSettings implements SettingsModel
 
     private final List<Setting> settings = List.of(
         Setting.bool("lmp", true, () -> lmp, this::setLmp),
+        Setting.bool("showHud", true, () -> showHud, this::setShowHud),
         Setting.bool("showServerHitboxes", false, () -> showServerHitboxes,
             this::setShowServerHitboxes),
         Setting.integer("sendingDelayMs", MIN_DELAY_MS, MAX_DELAY_MS, 0,
@@ -39,6 +41,11 @@ public final class ClientSettings implements SettingsModel
     public synchronized void setLmp(boolean value)
     {
         lmp = value;
+    }
+
+    public synchronized void setShowHud(boolean value)
+    {
+        showHud = value;
     }
 
     public synchronized void setShowServerHitboxes(boolean value)
@@ -76,6 +83,7 @@ public final class ClientSettings implements SettingsModel
     public synchronized void resetDefaults()
     {
         lmp = true;
+        showHud = true;
         showServerHitboxes = false;
         sendingDelayMs = 0;
         receivingDelayMs = 0;

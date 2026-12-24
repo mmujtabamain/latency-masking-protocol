@@ -3,6 +3,7 @@ package com.mmujtabamain.lmpmc;
 import com.mmujtabamain.lmpmc.capture.mc.ServerCapture;
 import com.mmujtabamain.lmpmc.lmp.LmpPayload;
 import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
+import com.mmujtabamain.lmpmc.lmp.ServerDelayPayload;
 import com.mmujtabamain.lmpmc.server.ConfigCommand;
 import com.mmujtabamain.lmpmc.server.ServerLmp;
 import com.mmujtabamain.lmpmc.server.ServerSettingsHolder;
@@ -23,6 +24,7 @@ public final class LmpMc implements ModInitializer
         // directions so capture sees its bytes instead of a DiscardedPayload.
         LmpPayload.register();
         LmpSeqPayload.register();
+        ServerDelayPayload.register();
         ServerSettingsHolder.init();
         ConfigCommand.registerServer();
         // Wire the read-only server capture lifecycle and minimal server coordination.

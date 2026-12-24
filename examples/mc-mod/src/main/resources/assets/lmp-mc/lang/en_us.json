@@ -2,6 +2,8 @@
   "text.autoconfig.lmp-mc.title": "LMP MC",
   "text.autoconfig.lmp-mc.option.lmp": "Enable LMP previews",
   "text.autoconfig.lmp-mc.option.lmp.@Tooltip": "Turn direct peer previews on or off live without rejoining. Off leaves the server authoritative.",
+  "text.autoconfig.lmp-mc.option.showHud": "Show top-bar HUD",
+  "text.autoconfig.lmp-mc.option.showHud.@Tooltip": "Show a top bar with the server processing delay, active delays, link/route counts and preview stats.",
   "text.autoconfig.lmp-mc.option.showServerHitboxes": "Show server hitboxes",
   "text.autoconfig.lmp-mc.option.showServerHitboxes.@Tooltip": "Draw cyan boxes at each remote player's server-confirmed position.",
   "text.autoconfig.lmp-mc.option.sendingDelayMs": "Sending delay (ms)",
