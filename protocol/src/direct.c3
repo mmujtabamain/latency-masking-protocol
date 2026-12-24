@@ -323,9 +323,9 @@ fn void ServerCore.direct_hello(&self, int slot, Msg* m, long now)
 		s.incoming_cap = in;
 		s.physical_cap = phys;
 	}
-	if (!s.outgoing_cap) s.outgoing_cap = self.config.outgoing_cap;
-	if (!s.incoming_cap) s.incoming_cap = self.config.incoming_cap;
-	if (!s.physical_cap) s.physical_cap = self.config.physical_cap;
+	if (!s.outgoing_cap) s.outgoing_cap = 4;
+	if (!s.incoming_cap) s.incoming_cap = 4;
+	if (!s.physical_cap) s.physical_cap = 8;
 	if (was_hello)
 	{
 		bool new_operations = (s.mode & MODE_OPERATIONS) != 0;

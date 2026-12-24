@@ -8,7 +8,7 @@ package com.mmujtabamain.lmpnetplay.natives;
 public final class NativeLmp {
 	private static final int OK = 0;
 	private static final int EVENT_META_WORDS = 11;
-	private static final int CLIENT_STATE_WORDS = 46;
+	private static final int CLIENT_STATE_WORDS = 50;
 	private static final int SERVER_STATE_WORDS = 8;
 	private static final int SERVER_METRIC_WORDS = 14;
 	private static final int SESSION_WORDS = 14;

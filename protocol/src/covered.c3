@@ -155,7 +155,7 @@ fn void CoveredRx.on_checkpoint(&self, ulong session, ulong coverage, long now)
 {
 	CoveredPublisher* p = self.publisher(session, true);
 	if (!p) return;
-	if (p.known && coverage > p.coverage && coverage - p.coverage <= COVERED_RING)
+	if ((p.known || self.direct) && coverage > p.coverage && coverage - p.coverage <= COVERED_RING)
 	{
 		for (ulong sequence = p.coverage + 1; sequence <= coverage; sequence++)
 		{

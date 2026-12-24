@@ -174,7 +174,7 @@ JNIEXPORT jint JNICALL LMP_CLASS(clientPollEvent)(JNIEnv* env, jclass cls, jlong
 		(int32_t)(*env)->GetArrayLength(env, payload), &length);
 	(*env)->ReleaseLongArrayElements(env, meta, metaPtr, status == 1 ? 0 : JNI_ABORT);
 	(*env)->ReleaseByteArrayElements(env, payload, buf, status == 1 ? 0 : JNI_ABORT);
-	if (status == 1) return length;
+	if (status == 1) return 1;
 	if (status == 0) return 0;
 	return (jint)status;
 }

@@ -29,7 +29,7 @@ const int FFI_EVENT_PAYLOAD = 256;
 const int FFI_MAX_ROWS = 8192;
 
 const int LMP_EVENT_META_WORDS = 11;
-const int LMP_CLIENT_STATE_WORDS = 46;
+const int LMP_CLIENT_STATE_WORDS = 50;
 const int LMP_SERVER_STATE_WORDS = 8;
 const int LMP_SERVER_METRIC_WORDS = 14;
 const int LMP_SESSION_WORDS = 14;
@@ -446,16 +446,18 @@ fn int lmp_client_state(void* handle, long* out, int words) @export("lmp_client_
 		out[40] = movement.server_wait;
 		out[41] = movement.processing_delay;
 	}
-	// Recent lead over covered streams.
-	long recent = -1;
+	// Covered-stream metrics are summed across streams; recent lead is queried separately with a clock.
 	foreach (&s : core.streams)
 	{
 		if (!s.used || !s.covered) continue;
 		out[44] += s.covered.metrics.lead_sum;
 		out[45] += s.covered.metrics.lead_count;
-		(void)s;
+		out[46] += s.covered.metrics.fresh;
+		out[47] += s.covered.metrics.duplicates;
+		out[48] += s.covered.metrics.late;
+		out[49] += s.covered.metrics.expired;
 	}
-	out[42] = recent;
+	out[42] = -1;
 	out[43] = (long)core.operation_sequence;
 	return LMP_OK;
 }
