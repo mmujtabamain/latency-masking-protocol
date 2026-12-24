@@ -25,5 +25,6 @@ public class LmpMcClient implements ClientModInitializer
         // Read-only client capture seam; native core intake drains on the client thread.
         ClientCapture.init();
         ClientLmp.register();
+        DemoWindowPlacement.register();
     }
 }

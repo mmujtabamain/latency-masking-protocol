@@ -56,6 +56,22 @@ java --enable-native-access=ALL-UNNAMED -cp /tmp/lmp-ffi-smoke \
   com.mmujtabamain.lmpmc.natives.NativeLmp
 ```
 
+## Local demo
+
+Needs JDK 25 and a local Minecraft EULA acceptance (the launcher never accepts it for you).
+Read the [Minecraft EULA](https://aka.ms/MinecraftEULA); if you agree, create `run/server/eula.txt`
+containing `eula=true`, then run `./run_demo.sh` from this directory (or from the repository root as
+`examples/mc-mod/run_demo.sh`). It builds and stages the host native core, starts a loopback-only
+offline server on `127.0.0.1:25565`, and launches offline clients Alice and Bob tiled side by side
+on the primary display. Press Ctrl+C to stop; logs are under `run/demo/`.
+
+- `./run_demo.sh --cached` runs Gradle offline and skips asset downloads.
+- `./run_demo.sh --trace` packs the server and both client logs into
+  `run/demo/lmp-trace.tar.gz` on exit.
+
+Individual runs are also available: `./gradlew runServer`, `./gradlew runClientAlice`,
+`./gradlew runClientBob` (accept the EULA in `run/server/eula.txt` first).
+
 ## Manual verification still required
 
 Automated tests do not launch Minecraft or accept the Minecraft EULA. A two-client LAN/loopback

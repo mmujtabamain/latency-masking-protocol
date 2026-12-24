@@ -16,6 +16,30 @@ repositories {
 loom {
 	splitEnvironmentSourceSets()
 
+	runs {
+		// Two offline clients for the local demo: ./run_demo.sh (or ./gradlew runClientAlice /
+		// runClientBob) against ./gradlew runServer. -PtileDemo places them side by side.
+		clientAlice {
+			client()
+			name "Client Alice"
+			if (project.hasProperty("tileDemo")) vmArg "-Dlmp.demo.side=0"
+			runDir "run/alice"
+			programArgs "--username", "Alice", "--quickPlayMultiplayer", "127.0.0.1:25565"
+		}
+		clientBob {
+			client()
+			name "Client Bob"
+			if (project.hasProperty("tileDemo")) vmArg "-Dlmp.demo.side=1"
+			runDir "run/bob"
+			programArgs "--username", "Bob", "--quickPlayMultiplayer", "127.0.0.1:25565"
+		}
+		server {
+			// -PserverHeap=900m: for boxes with a memory limit.
+			if (project.hasProperty("serverHeap")) vmArg "-Xmx${project.serverHeap}"
+			runDir "run/server"
+		}
+	}
+
 	mods {
 		"lmp-mc" {
 			sourceSet sourceSets.main
