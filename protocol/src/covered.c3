@@ -57,6 +57,7 @@ struct CoveredMetrics
 struct CoveredRx
 {
 	ulong stream;
+	int element;        // expected fixed element size, or 0 when the profile accepts any size
 	long expiry;
 	CoveredPublisher*[MAX_PUBLISHERS] publishers;
 	int publisher_count;
@@ -65,9 +66,9 @@ struct CoveredRx
 	bool direct;          // direct-preview profile: no baseline; accept previews before first coverage
 }
 
-fn void CoveredRx.init(&self, ulong stream, long expiry, Sink sink)
+fn void CoveredRx.init(&self, ulong stream, long expiry, Sink sink, int element = 0)
 {
-	*self = { .stream = stream, .expiry = expiry, .sink = sink };
+	*self = { .stream = stream, .element = element, .expiry = expiry, .sink = sink };
 }
 
 fn void CoveredRx.free(&self)
@@ -108,6 +109,11 @@ fn int CoveredRx.on_batch(&self, ulong session, ulong newest, int element, char[
 {
 	self.metrics.batches++;
 	if (element <= 0 || element > COVERED_ELEMENT || payload.len % element != 0 || !payload.len) return 0;
+	if (self.element && element != self.element)
+	{
+		self.metrics.refused++;
+		return 0;
+	}
 	ulong count = (ulong)payload.len / (ulong)element;
 	if (newest < count) return 0;
 	CoveredPublisher* p = self.publisher(session, false);
@@ -142,8 +148,8 @@ fn int CoveredRx.on_batch(&self, ulong session, ulong newest, int element, char[
 		if (sequence > p.newest) p.newest = sequence;
 		fresh++;
 		self.metrics.fresh++;
-		Event e = { .type = EventType.PREVIEW, .stream = self.stream, .id = { session, self.stream, sequence },
-			.payload = op.bytes[:element] };
+		Event e = { .type = EventType.PREVIEW, .stream = self.stream, .element = element,
+			.id = { session, self.stream, sequence }, .payload = op.bytes[:element] };
 		self.sink.emit(&e);
 	}
 	return fresh;
@@ -183,7 +189,8 @@ fn void CoveredRx.on_checkpoint(&self, ulong session, ulong coverage, long now)
 	}
 	if (coverage < p.coverage) return;
 	p.coverage = coverage;
-	Event e = { .type = EventType.CHECKPOINT, .stream = self.stream, .id = { session, self.stream, coverage } };
+	Event e = { .type = EventType.CHECKPOINT, .stream = self.stream, .element = self.element,
+		.id = { session, self.stream, coverage } };
 	self.sink.emit(&e);
 }
 
@@ -246,7 +253,8 @@ fn void CoveredRx.discard(&self, ulong session)
 	if (!p) return;
 	foreach (&op : p.ring) *op = {};
 	p.newest = p.coverage;
-	Event e = { .type = EventType.DISCARD, .stream = self.stream, .id = { session, self.stream, 0 } };
+	Event e = { .type = EventType.DISCARD, .stream = self.stream, .element = self.element,
+		.id = { session, self.stream, 0 } };
 	self.sink.emit(&e);
 }
 
@@ -262,7 +270,8 @@ fn void CoveredRx.service(&self, long now)
 		foreach (&op : p.ring)
 		{
 			if (!op.length || op.sequence <= p.coverage || op.deadline > now) continue;
-			Event e = { .type = EventType.EXPIRE, .stream = self.stream, .id = { p.session, self.stream, op.sequence } };
+			Event e = { .type = EventType.EXPIRE, .stream = self.stream, .element = op.length,
+				.id = { p.session, self.stream, op.sequence } };
 			*op = {};
 			self.metrics.expired++;
 			any_expired = true;
@@ -273,7 +282,8 @@ fn void CoveredRx.service(&self, long now)
 			p.suspended = true;
 			self.metrics.suspended++;
 			foreach (&op : p.ring) *op = {};
-			Event e = { .type = EventType.DISCARD, .stream = self.stream, .id = { p.session, self.stream, 0 } };
+			Event e = { .type = EventType.DISCARD, .stream = self.stream, .element = self.element,
+				.id = { p.session, self.stream, 0 } };
 			self.sink.emit(&e);
 		}
 		(void)any_expired;

@@ -62,6 +62,7 @@ struct StreamRec
 	ulong id;
 	Policy policy;
 	int payload_bound;
+	int element_size;     // COVERED fixed element size when registered, 0 = any
 	ulong[MAX_STREAM_GROUPS] groups;
 	int group_count;
 	ulong revision;
@@ -229,10 +230,18 @@ fn void ServerCore.free_cache(&self, PublisherState* p)
 }
 
 // Registers a stream. Ordered (decided) streams permit exactly one group in v1, so that revisions
-// stay contiguous for every subscriber; COVERED and preview-only streams may span groups.
-fn bool ServerCore.register_stream(&self, ulong id, Policy policy, ulong[] groups, int payload_bound = MAX_PAYLOAD)
+// stay contiguous for every subscriber; COVERED and preview-only streams may span groups. A COVERED
+// stream may declare a fixed element size; batches on it must then use exactly that size.
+fn bool ServerCore.register_stream(&self, ulong id, Policy policy, ulong[] groups, int payload_bound = MAX_PAYLOAD,
+	int element_size = 0)
 {
 	if (!id || self.stream_count == MAX_STREAMS || groups.len > MAX_STREAM_GROUPS) return false;
+	if (policy.ordinal > Policy.COVERED.ordinal) return false;
+	if (element_size)
+	{
+		if (policy != Policy.COVERED || element_size < 0 || element_size > COVERED_ELEMENT) return false;
+		if (payload_bound < element_size) return false;
+	}
 	if (!self.config.direct_preview)
 	{
 		if (!groups.len) return false;
@@ -241,7 +250,8 @@ fn bool ServerCore.register_stream(&self, ulong id, Policy policy, ulong[] group
 	if (payload_bound <= 0 || payload_bound > MAX_PAYLOAD) return false;
 	if (self.stream(id)) return false;
 	StreamRec* s = mem::new(StreamRec);
-	*s = { .used = true, .id = id, .policy = policy, .payload_bound = payload_bound, .group_count = (int)groups.len };
+	*s = { .used = true, .id = id, .policy = policy, .payload_bound = payload_bound,
+		.element_size = element_size, .group_count = (int)groups.len };
 	s.groups[:groups.len] = groups[..];
 	self.streams[self.stream_count++] = s;
 	return true;
@@ -776,8 +786,20 @@ fn void ServerCore.relay(&self, int slot, ulong stream, ulong newest, int elemen
 {
 	if (self.config.direct_preview)
 	{
-		if (!self.relay_enabled || self.paused || self.sessions[slot].used == false || !self.sessions[slot].hello) return;
-		if (!newest || element <= 0 || element > 127 || !payload.len) return;
+		if (!self.relay_enabled || self.paused || slot < 0 || slot >= MAX_SESSIONS ||
+			!self.sessions[slot].used || !self.sessions[slot].hello) return;
+		StreamRec* st = self.stream(stream);
+		if (!st || st.policy != Policy.COVERED)
+		{
+			self.metrics.invalid++;
+			return;
+		}
+		if (!newest || element <= 0 || element > COVERED_ELEMENT || !payload.len || payload.len % element != 0 ||
+			payload.len > st.payload_bound || (st.element_size && element != st.element_size))
+		{
+			self.metrics.invalid++;
+			return;
+		}
 		SessionRec* p = &self.sessions[slot];
 		Msg m = msg(MsgType.RELAY, p.id, stream, newest);
 		m.flags = (char)(0x80 | element);

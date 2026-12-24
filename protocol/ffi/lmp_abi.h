@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define LMP_ABI_VERSION 1
+#define LMP_ABI_VERSION 2
 
 /* Status codes returned across the flat C ABI. */
 enum lmp_status {
@@ -29,6 +29,11 @@ enum lmp_status {
 /* Wire and direct-preview profile constants. */
 #define LMP_MOVEMENT_STREAM 1u
 #define LMP_OPERATION_STREAM 2u
+#define LMP_BLOCK_STREAM 3u
+#define LMP_STATUS_STREAM 4u
+#define LMP_MOVEMENT_ELEMENT 40
+#define LMP_BLOCK_ELEMENT 12
+#define LMP_STATUS_ELEMENT 123
 #define LMP_MAX_OPERATION 64
 #define LMP_MAX_ELEMENT 127
 #define LMP_PACKET_CEILING 1200
@@ -54,7 +59,7 @@ enum lmp_status {
 #define LMP_EVENT_BASELINE 6
 #define LMP_EVENT_GAP 7
 
-#define LMP_EVENT_META_WORDS 11
+#define LMP_EVENT_META_WORDS 12
 #define LMP_EV_TYPE 0
 #define LMP_EV_FLAGS 1
 #define LMP_EV_STREAM 2
@@ -66,6 +71,7 @@ enum lmp_status {
 #define LMP_EV_CHANGED 8
 #define LMP_EV_LEAD 9
 #define LMP_EV_PAYLOAD_LEN 10
+#define LMP_EV_ELEMENT 11
 
 #define LMP_CLIENT_STATE_WORDS 50
 #define LMP_CS_SESSION 0
@@ -213,6 +219,13 @@ enum lmp_status {
 #define LMP_CL_RTT 5
 #define LMP_CL_LAST_USED 6
 
+#define LMP_STREAM_WORDS 5
+#define LMP_ST_STREAM 0
+#define LMP_ST_POLICY 1
+#define LMP_ST_PAYLOAD_BOUND 2
+#define LMP_ST_ELEMENT 3
+#define LMP_ST_PUBLISHERS 4
+
 typedef struct lmp_config {
 	int32_t outgoing_cap;
 	int32_t incoming_cap;
@@ -254,11 +267,12 @@ int32_t lmp_client_preview_covered(lmp_client* handle, uint64_t stream, uint64_t
 int32_t lmp_client_covered_checkpoint(lmp_client* handle, uint64_t stream, uint64_t publisher, uint64_t coverage, int64_t now);
 int32_t lmp_client_player_of(lmp_client* handle, uint64_t session);
 uint64_t lmp_client_session_of(lmp_client* handle, int32_t player);
-int32_t lmp_client_publisher_count(lmp_client* handle);
-int32_t lmp_client_publisher_info(lmp_client* handle, int32_t index, int64_t* out, int32_t words);
-int32_t lmp_client_publisher_info_by_session(lmp_client* handle, uint64_t session, int64_t* out, int32_t words);
-int32_t lmp_client_publisher_latest(lmp_client* handle, uint64_t session, int64_t now, uint8_t* buffer, int32_t capacity, uint64_t* out_sequence, int32_t* out_length);
-int32_t lmp_client_publisher_element(lmp_client* handle, uint64_t session, uint64_t sequence, uint8_t* buffer, int32_t capacity, int32_t* out_length);
+int32_t lmp_client_publisher_count(lmp_client* handle, uint64_t stream);
+int32_t lmp_client_publisher_info(lmp_client* handle, uint64_t stream, int32_t index, int64_t* out, int32_t words);
+int32_t lmp_client_publisher_info_by_session(lmp_client* handle, uint64_t stream, uint64_t session, int64_t* out, int32_t words);
+int32_t lmp_client_publisher_latest(lmp_client* handle, uint64_t stream, uint64_t session, int64_t now, uint8_t* buffer, int32_t capacity, uint64_t* out_sequence, int32_t* out_length);
+int32_t lmp_client_publisher_element(lmp_client* handle, uint64_t stream, uint64_t session, uint64_t sequence, uint8_t* buffer, int32_t capacity, int32_t* out_length);
+int32_t lmp_client_streams(lmp_client* handle, int64_t* out, int32_t max_rows, int32_t* out_rows);
 int32_t lmp_client_grants(lmp_client* handle, int64_t* out, int32_t max_rows, int32_t* out_rows);
 int32_t lmp_client_links(lmp_client* handle, int64_t* out, int32_t max_rows, int32_t* out_rows);
 int64_t lmp_client_recent_lead(lmp_client* handle, int64_t now);
@@ -277,8 +291,8 @@ int32_t lmp_server_move_publication(lmp_server* handle, int32_t conn, uint64_t s
 int32_t lmp_server_open(lmp_server* handle, int32_t conn, int32_t kind, uint64_t* out_operation);
 int32_t lmp_server_decide(lmp_server* handle, int32_t conn, uint64_t operation, int32_t accept);
 int32_t lmp_server_complete(lmp_server* handle, int32_t conn, uint64_t operation);
-int32_t lmp_server_coverage(lmp_server* handle, int32_t conn, uint64_t sequence);
-int32_t lmp_server_relay(lmp_server* handle, int32_t conn, uint64_t sequence, const uint8_t* element, int32_t length);
+int32_t lmp_server_coverage_stream(lmp_server* handle, int32_t conn, uint64_t stream, uint64_t sequence);
+int32_t lmp_server_relay_stream(lmp_server* handle, int32_t conn, uint64_t stream, uint64_t sequence, const uint8_t* element, int32_t length);
 int32_t lmp_server_set_timing(lmp_server* handle, int64_t server_wait, int64_t processing_delay);
 int32_t lmp_server_advertise_timing(lmp_server* handle);
 int32_t lmp_server_set_relay(lmp_server* handle, int32_t on);

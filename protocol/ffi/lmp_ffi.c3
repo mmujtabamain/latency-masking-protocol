@@ -28,7 +28,7 @@ const int FFI_EVENT_CAPACITY = 128;
 const int FFI_EVENT_PAYLOAD = 256;
 const int FFI_MAX_ROWS = 8192;
 
-const int LMP_EVENT_META_WORDS = 11;
+const int LMP_EVENT_META_WORDS = 12;
 const int LMP_CLIENT_STATE_WORDS = 50;
 const int LMP_SERVER_STATE_WORDS = 8;
 const int LMP_SERVER_METRIC_WORDS = 14;
@@ -40,6 +40,7 @@ const int LMP_MEASUREMENT_WORDS = 6;
 const int LMP_PUBLISHER_WORDS = 4;
 const int LMP_CLIENT_GRANT_WORDS = 6;
 const int LMP_CLIENT_LINK_WORDS = 7;
+const int LMP_STREAM_WORDS = 5;
 
 // Must match lmp_config in lmp_abi.h (four int32 fields followed by int64 fields).
 struct FfiConfig
@@ -72,6 +73,7 @@ struct FfiEvent
 	int changed;
 	long lead;
 	int payload_len;
+	int element;
 	char[FFI_EVENT_PAYLOAD] payload;
 }
 
@@ -112,6 +114,7 @@ fn void ffi_on_event(void* context, Event* e)
 		.matched = e.matched ? 1 : 0,
 		.changed = e.changed ? 1 : 0,
 		.lead = e.lead,
+		.element = e.element,
 	};
 	int length = (int)e.payload.len;
 	if (length > FFI_EVENT_PAYLOAD) length = FFI_EVENT_PAYLOAD;
@@ -230,6 +233,7 @@ fn int ffi_event(FfiClient* self, long* meta, int meta_words, char* payload, int
 	meta[8] = (long)f.changed;
 	meta[9] = f.lead;
 	meta[10] = (long)f.payload_len;
+	meta[11] = (long)f.element;
 	for (int i = 0; i < f.payload_len; i++) payload[i] = f.payload[i];
 	*out_length = f.payload_len;
 	self.event_head = (self.event_head + 1) % FFI_EVENT_CAPACITY;
@@ -240,7 +244,7 @@ fn int ffi_event(FfiClient* self, long* meta, int meta_words, char* payload, int
 fn void ffi_fill_session(ServerCore* core, int slot, long* out)
 {
 	SessionRec* s = &core.sessions[slot];
-	bool operations = s.hello && (s.mode & lmp::MODE_OPERATIONS) != 0;
+	bool operations = core.direct_operations(slot);
 	bool peers = s.hello && (s.mode & lmp::MODE_PEERS) != 0 && s.peer_port != 0;
 	out[0] = (long)s.conn;
 	out[1] = (long)s.player;
@@ -255,7 +259,15 @@ fn void ffi_fill_session(ServerCore* core, int slot, long* out)
 	out[10] = (long)s.incoming_cap;
 	out[11] = (long)s.physical_cap;
 	out[12] = s.operations_offered ? 1 : 0;
-	out[13] = (long)(1 | (operations ? lmp::PRESENT_OPERATIONS : 0));
+	out[13] = (long)core.direct_present(slot);
+}
+
+fn ClientStream* ffi_covered_stream(FfiClient* self, ulong stream)
+{
+	if (!stream) return null;
+	ClientStream* s = self.core.stream(stream);
+	if (!s || s.policy != Policy.COVERED || !s.covered) return null;
+	return s;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -263,7 +275,7 @@ fn void ffi_fill_session(ServerCore* core, int slot, long* out)
 
 fn int lmp_abi_version() @export("lmp_abi_version")
 {
-	return 1;
+	return 2;
 }
 
 fn int lmp_client_create(void* raw_config, int mode, int peer_port, void** out) @export("lmp_client_create")
@@ -497,6 +509,10 @@ fn int lmp_client_publish_covered(void* handle, ulong stream, ulong newest, char
 	*out_sent = 0;
 	if (!stream || !newest) return LMP_INVALID_ARGUMENT;
 	if (length <= 0 || length > lmp::COVERED_ELEMENT || !element) return LMP_TOO_LARGE;
+	ClientStream* s = ffi_covered_stream(self, stream);
+	if (!s) return LMP_UNSUPPORTED;
+	if (s.covered.element && length != s.covered.element) return LMP_INVALID_ARGUMENT;
+	if (length > s.payload_bound) return LMP_TOO_LARGE;
 	*out_sent = self.core.direct_publish_covered(stream, newest, element[:length], now);
 	return LMP_OK;
 }
@@ -511,6 +527,10 @@ fn int lmp_client_preview_covered(void* handle, ulong stream, ulong group, ulong
 	if (element <= 0 || element > lmp::COVERED_ELEMENT) return LMP_INVALID_ENUM;
 	if (length <= 0 || length > lmp::MAX_PAYLOAD || !payload) return LMP_TOO_LARGE;
 	if (length % element != 0) return LMP_INVALID_ARGUMENT;
+	ClientStream* s = ffi_covered_stream(self, stream);
+	if (!s) return LMP_UNSUPPORTED;
+	if (s.covered.element && element != s.covered.element) return LMP_INVALID_ARGUMENT;
+	if (length > s.payload_bound) return LMP_TOO_LARGE;
 	*out_sent = self.core.preview_covered(stream, group, newest, element, payload[:length]);
 	return LMP_OK;
 }
@@ -520,6 +540,7 @@ fn int lmp_client_covered_checkpoint(void* handle, ulong stream, ulong publisher
 	FfiClient* self = ffi_client(handle);
 	if (!self) return LMP_INVALID_HANDLE;
 	if (!stream || !publisher) return LMP_INVALID_ARGUMENT;
+	if (!ffi_covered_stream(self, stream)) return LMP_UNSUPPORTED;
 	self.core.covered_checkpoint(stream, publisher, coverage, now);
 	return LMP_OK;
 }
@@ -538,23 +559,23 @@ fn ulong lmp_client_session_of(void* handle, int player) @export("lmp_client_ses
 	return self.core.session_of(player);
 }
 
-fn int lmp_client_publisher_count(void* handle) @export("lmp_client_publisher_count")
+fn int lmp_client_publisher_count(void* handle, ulong stream) @export("lmp_client_publisher_count")
 {
 	FfiClient* self = ffi_client(handle);
 	if (!self) return LMP_INVALID_HANDLE;
-	ClientStream* s = self.core.stream(lmp::MOVEMENT_STREAM);
-	if (!s || !s.covered) return 0;
+	ClientStream* s = ffi_covered_stream(self, stream);
+	if (!s) return 0;
 	return s.covered.publisher_count;
 }
 
-fn int lmp_client_publisher_info(void* handle, int index, long* out, int words) @export("lmp_client_publisher_info")
+fn int lmp_client_publisher_info(void* handle, ulong stream, int index, long* out, int words) @export("lmp_client_publisher_info")
 {
 	FfiClient* self = ffi_client(handle);
 	if (!self) return LMP_INVALID_HANDLE;
 	if (!out) return LMP_INVALID_ARGUMENT;
 	if (words < LMP_PUBLISHER_WORDS) return LMP_BUFFER_TOO_SMALL;
-	ClientStream* s = self.core.stream(lmp::MOVEMENT_STREAM);
-	if (!s || !s.covered) return 0;
+	ClientStream* s = ffi_covered_stream(self, stream);
+	if (!s) return 0;
 	if (index < 0 || index >= s.covered.publisher_count) return 0;
 	CoveredPublisher* p = s.covered.publishers[index];
 	out[0] = (long)p.session;
@@ -564,14 +585,14 @@ fn int lmp_client_publisher_info(void* handle, int index, long* out, int words) 
 	return 1;
 }
 
-fn int lmp_client_publisher_info_by_session(void* handle, ulong session, long* out, int words) @export("lmp_client_publisher_info_by_session")
+fn int lmp_client_publisher_info_by_session(void* handle, ulong stream, ulong session, long* out, int words) @export("lmp_client_publisher_info_by_session")
 {
 	FfiClient* self = ffi_client(handle);
 	if (!self) return LMP_INVALID_HANDLE;
 	if (!out) return LMP_INVALID_ARGUMENT;
 	if (words < LMP_PUBLISHER_WORDS) return LMP_BUFFER_TOO_SMALL;
-	ClientStream* s = self.core.stream(lmp::MOVEMENT_STREAM);
-	if (!s || !s.covered) return 0;
+	ClientStream* s = ffi_covered_stream(self, stream);
+	if (!s) return 0;
 	CoveredPublisher* p = s.covered.publisher(session, false);
 	if (!p) return 0;
 	out[0] = (long)p.session;
@@ -581,7 +602,7 @@ fn int lmp_client_publisher_info_by_session(void* handle, ulong session, long* o
 	return 1;
 }
 
-fn int lmp_client_publisher_latest(void* handle, ulong session, long now, char* buffer, int capacity, ulong* out_sequence, int* out_length) @export("lmp_client_publisher_latest")
+fn int lmp_client_publisher_latest(void* handle, ulong stream, ulong session, long now, char* buffer, int capacity, ulong* out_sequence, int* out_length) @export("lmp_client_publisher_latest")
 {
 	FfiClient* self = ffi_client(handle);
 	if (!self) return LMP_INVALID_HANDLE;
@@ -590,8 +611,8 @@ fn int lmp_client_publisher_latest(void* handle, ulong session, long now, char* 
 	*out_length = 0;
 	if (capacity < 0) return LMP_INVALID_ARGUMENT;
 	if (capacity > 0 && !buffer) return LMP_INVALID_ARGUMENT;
-	ClientStream* s = self.core.stream(lmp::MOVEMENT_STREAM);
-	if (!s || !s.covered) return 0;
+	ClientStream* s = ffi_covered_stream(self, stream);
+	if (!s) return 0;
 	CoveredPublisher* p = s.covered.publisher(session, false);
 	if (!p || p.suspended || p.newest <= p.coverage) return 0;
 	CoveredOp* op = &p.ring[p.newest % lmp::COVERED_RING];
@@ -609,7 +630,7 @@ fn int lmp_client_publisher_latest(void* handle, ulong session, long now, char* 
 	return 1;
 }
 
-fn int lmp_client_publisher_element(void* handle, ulong session, ulong sequence, char* buffer, int capacity, int* out_length) @export("lmp_client_publisher_element")
+fn int lmp_client_publisher_element(void* handle, ulong stream, ulong session, ulong sequence, char* buffer, int capacity, int* out_length) @export("lmp_client_publisher_element")
 {
 	FfiClient* self = ffi_client(handle);
 	if (!self) return LMP_INVALID_HANDLE;
@@ -618,8 +639,8 @@ fn int lmp_client_publisher_element(void* handle, ulong session, ulong sequence,
 	if (capacity < 0) return LMP_INVALID_ARGUMENT;
 	if (capacity > 0 && !buffer) return LMP_INVALID_ARGUMENT;
 	if (!sequence) return 0;
-	ClientStream* s = self.core.stream(lmp::MOVEMENT_STREAM);
-	if (!s || !s.covered) return 0;
+	ClientStream* s = ffi_covered_stream(self, stream);
+	if (!s) return 0;
 	CoveredPublisher* p = s.covered.publisher(session, false);
 	if (!p) return 0;
 	CoveredOp* op = &p.ring[sequence % lmp::COVERED_RING];
@@ -633,6 +654,32 @@ fn int lmp_client_publisher_element(void* handle, ulong session, ulong sequence,
 	for (int i = 0; i < length; i++) buffer[i] = op.bytes[i];
 	*out_length = length;
 	return 1;
+}
+
+fn int lmp_client_streams(void* handle, long* out, int max_rows, int* out_rows) @export("lmp_client_streams")
+{
+	FfiClient* self = ffi_client(handle);
+	if (!self) return LMP_INVALID_HANDLE;
+	if (!out_rows) return LMP_INVALID_ARGUMENT;
+	if (max_rows < 0 || max_rows > FFI_MAX_ROWS) return LMP_INVALID_ARGUMENT;
+	if (max_rows > 0 && !out) return LMP_INVALID_ARGUMENT;
+	int total;
+	foreach (&s : self.core.streams) if (s.used) total++;
+	*out_rows = total;
+	if (max_rows < total) return LMP_BUFFER_TOO_SMALL;
+	int row;
+	foreach (&s : self.core.streams)
+	{
+		if (!s.used) continue;
+		long* r = &out[row * LMP_STREAM_WORDS];
+		r[0] = (long)s.id;
+		r[1] = (long)s.policy.ordinal;
+		r[2] = (long)s.payload_bound;
+		r[3] = s.covered ? (long)s.covered.element : 0;
+		r[4] = s.covered ? (long)s.covered.publisher_count : 0;
+		row++;
+	}
+	return LMP_OK;
 }
 
 fn int lmp_client_grants(void* handle, long* out, int max_rows, int* out_rows) @export("lmp_client_grants")
@@ -703,8 +750,12 @@ fn int lmp_server_create(void* raw_config, ulong run, void** out) @export("lmp_s
 	*self = { .magic = FFI_SERVER_MAGIC };
 	self.core.init(config, run, {});
 	ulong[] none = {};
-	if (!self.core.register_stream(lmp::MOVEMENT_STREAM, Policy.COVERED, none, 3 * lmp::COVERED_ELEMENT) ||
-		!self.core.register_stream(lmp::OPERATION_STREAM, Policy.SPECULATIVE, none, lmp::MAX_OPERATION))
+	if (!self.core.register_stream(lmp::MOVEMENT_STREAM, Policy.COVERED, none, 3 * lmp::MOVEMENT_ELEMENT,
+			lmp::MOVEMENT_ELEMENT) ||
+		!self.core.register_stream(lmp::BLOCK_STREAM, Policy.COVERED, none, 3 * lmp::BLOCK_ELEMENT,
+			lmp::BLOCK_ELEMENT) ||
+		!self.core.register_stream(lmp::STATUS_STREAM, Policy.COVERED, none, 3 * lmp::STATUS_ELEMENT,
+			lmp::STATUS_ELEMENT))
 	{
 		self.core.free();
 		mem::free(self);
@@ -864,25 +915,35 @@ fn int lmp_server_complete(void* handle, int conn, ulong operation) @export("lmp
 	return LMP_OK;
 }
 
-fn int lmp_server_coverage(void* handle, int conn, ulong sequence) @export("lmp_server_coverage")
+fn int lmp_server_coverage_stream(void* handle, int conn, ulong stream, ulong sequence) @export("lmp_server_coverage_stream")
 {
 	FfiServer* self = ffi_server(handle);
 	if (!self) return LMP_INVALID_HANDLE;
-	if (conn < 0 || !sequence) return LMP_INVALID_ARGUMENT;
+	if (conn < 0 || !stream || !sequence) return LMP_INVALID_ARGUMENT;
 	int slot = self.core.slot_of_conn(conn);
 	if (slot < 0) return LMP_NOT_FOUND;
-	self.core.direct_coverage(slot, sequence);
+	if (!self.core.sessions[slot].hello) return LMP_NOT_READY;
+	StreamRec* st = self.core.stream(stream);
+	if (!st) return LMP_NOT_FOUND;
+	if (st.policy != Policy.COVERED) return LMP_UNSUPPORTED;
+	self.core.direct_coverage(slot, stream, sequence);
 	return LMP_OK;
 }
 
-fn int lmp_server_relay(void* handle, int conn, ulong sequence, char* element, int length) @export("lmp_server_relay")
+fn int lmp_server_relay_stream(void* handle, int conn, ulong stream, ulong sequence, char* element, int length) @export("lmp_server_relay_stream")
 {
 	FfiServer* self = ffi_server(handle);
 	if (!self) return LMP_INVALID_HANDLE;
-	if (conn < 0 || !sequence || length <= 0 || length > lmp::COVERED_ELEMENT || !element) return LMP_INVALID_ARGUMENT;
+	if (conn < 0 || !stream || !sequence || length <= 0 || length > lmp::COVERED_ELEMENT || !element) return LMP_INVALID_ARGUMENT;
 	int slot = self.core.slot_of_conn(conn);
 	if (slot < 0) return LMP_NOT_FOUND;
-	self.core.relay(slot, lmp::MOVEMENT_STREAM, sequence, length, element[:length]);
+	if (!self.core.sessions[slot].hello) return LMP_NOT_READY;
+	StreamRec* st = self.core.stream(stream);
+	if (!st) return LMP_NOT_FOUND;
+	if (st.policy != Policy.COVERED) return LMP_UNSUPPORTED;
+	if (st.element_size && length != st.element_size) return LMP_INVALID_ARGUMENT;
+	if (length > st.payload_bound) return LMP_TOO_LARGE;
+	self.core.relay(slot, stream, sequence, length, element[:length]);
 	return LMP_OK;
 }
 
@@ -900,7 +961,11 @@ fn int lmp_server_advertise_timing(void* handle) @export("lmp_server_advertise_t
 {
 	FfiServer* self = ffi_server(handle);
 	if (!self) return LMP_INVALID_HANDLE;
-	self.core.advertise_timing(lmp::MOVEMENT_STREAM);
+	for (int i = 0; i < self.core.stream_count; i++)
+	{
+		StreamRec* s = self.core.streams[i];
+		if (s.policy == Policy.COVERED) self.core.advertise_timing(s.id);
+	}
 	return LMP_OK;
 }
 

@@ -11,6 +11,24 @@ const int MAX_GROUPS_PER_SESSION = 64;
 const int MAX_OPERATION = 64;
 const ulong MOVEMENT_STREAM = 1;
 const ulong OPERATION_STREAM = 2;
+const ulong BLOCK_STREAM = 3;
+const ulong STATUS_STREAM = 4;
+// Fixed element sizes for the Minecraft COVERED streams. Other stream ids may be registered
+// without a fixed element size.
+const int MOVEMENT_ELEMENT = 40;
+const int BLOCK_ELEMENT = 12;
+const int STATUS_ELEMENT = 123;
+
+fn int covered_element_size(ulong stream)
+{
+	switch (stream)
+	{
+		case MOVEMENT_STREAM: return MOVEMENT_ELEMENT;
+		case BLOCK_STREAM: return BLOCK_ELEMENT;
+		case STATUS_STREAM: return STATUS_ELEMENT;
+		default: return 0;
+	}
+}
 const int DECISION_CACHE = 256;
 const int PENDING_PER_STREAM = 256;
 const int PENDING_BYTES_PER_STREAM = 64 * 1024;
