@@ -12,8 +12,8 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.network.Connection;
 
 /**
- * Client wiring for the read-only capture seam. Only outgoing (serverbound) capture is attached in
- * this branch; inbound/server capture can reuse the same tap and hook seam later.
+ * Client wiring for the read-only capture seam. Only outgoing (serverbound) capture is attached on
+ * the client connection in this branch; server-side capture lives independently in ServerCapture.
  */
 public final class ClientCapture
 {

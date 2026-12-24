@@ -1,6 +1,6 @@
 package com.mmujtabamain.lmpmc.mixin;
 
-import com.mmujtabamain.lmpmc.capture.ConnectionTap;
+import com.mmujtabamain.lmpmc.capture.CaptureBinding;
 import com.mmujtabamain.lmpmc.capture.mc.ConnectionCaptureHooks;
 import com.mmujtabamain.lmpmc.capture.mc.ConnectionTapHolder;
 import io.netty.channel.ChannelFutureListener;
@@ -21,7 +21,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class ConnectionCaptureMixin implements ConnectionTapHolder
 {
     @Unique
-    private volatile ConnectionTap lmp$captureTap;
+    private volatile CaptureBinding lmp$captureBinding;
 
     @Inject(method = "channelRead0(Lio/netty/channel/ChannelHandlerContext;Lnet/minecraft/network/protocol/Packet;)V",
         at = @At("HEAD"))
@@ -66,14 +66,14 @@ public abstract class ConnectionCaptureMixin implements ConnectionTapHolder
     }
 
     @Override
-    public ConnectionTap lmp$captureTap()
+    public CaptureBinding lmp$captureBinding()
     {
-        return this.lmp$captureTap;
+        return this.lmp$captureBinding;
     }
 
     @Override
-    public void lmp$captureTap(ConnectionTap tap)
+    public void lmp$captureBinding(CaptureBinding binding)
     {
-        this.lmp$captureTap = tap;
+        this.lmp$captureBinding = binding;
     }
 }

@@ -1,11 +1,11 @@
 package com.mmujtabamain.lmpmc.capture.mc;
 
-import com.mmujtabamain.lmpmc.capture.ConnectionTap;
+import com.mmujtabamain.lmpmc.capture.CaptureBinding;
 
-/** Implemented by the Connection mixin so each connection owns its tap reference. */
+/** Implemented by the Connection mixin so each connection owns its capture binding reference. */
 public interface ConnectionTapHolder
 {
-    ConnectionTap lmp$captureTap();
+    CaptureBinding lmp$captureBinding();
 
-    void lmp$captureTap(ConnectionTap tap);
+    void lmp$captureBinding(CaptureBinding binding);
 }
