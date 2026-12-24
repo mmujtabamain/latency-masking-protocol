@@ -51,3 +51,6 @@ build/
 __pycache__/
 *.py[cod]
 .venv/
+
+# minecraft logs
+logs/
