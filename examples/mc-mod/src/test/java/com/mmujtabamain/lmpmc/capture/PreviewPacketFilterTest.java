@@ -10,9 +10,10 @@ class PreviewPacketFilterTest
     void onlySelectedSendsPublishAndBlockRequiresMatchingVanillaAction()
     {
         var events = new ArrayList<Object>();
-        var filter = new PreviewPacketFilter(events::add);
+        var predictions = new com.mmujtabamain.lmpmc.capture.mc.ClientPredictionObserver(events::add);
+        var filter = new PreviewPacketFilter(predictions::sent);
         var block = new CaptureObservation.PredictedBlock(42, 2, 7);
-        filter.predicted(block);
+        predictions.observeOutermostPredictedBlock(7, 42, 2, false);
         for (WireFlow flow : WireFlow.values())
         {
             var move = new PacketSnapshot.MovePlayer(1, 1, flow, "move", true, false,

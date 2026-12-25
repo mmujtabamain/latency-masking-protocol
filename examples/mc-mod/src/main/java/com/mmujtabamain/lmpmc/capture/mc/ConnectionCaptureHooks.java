@@ -216,27 +216,43 @@ public final class ConnectionCaptureHooks
         }
     }
 
-    public static void onOutbound(Connection connection, Packet<?> packet)
+    private static volatile java.util.function.Consumer<PacketSnapshot> clientSent;
+
+    public static void onClientSent(java.util.function.Consumer<PacketSnapshot> listener)
     {
-        if (!enabled) return;
+        clientSent = listener;
+    }
+
+    public static void afterSend(PacketSnapshot snapshot)
+    {
+        var listener = clientSent;
+        if (listener != null && snapshot != null) listener.accept(snapshot);
+    }
+
+    public static PacketSnapshot onOutbound(Connection connection, Packet<?> packet)
+    {
+        if (!enabled) return null;
         ConnectionTap tap = null;
         try
         {
             CaptureBinding binding = ((ConnectionTapHolder) connection).lmp$captureBinding();
-            if (binding == null) return;
+            if (binding == null) return null;
             tap = binding.tap();
-            if (!binding.middleware().isEnabled() || tap.isClosed() || !tap.capturesOutbound()) return;
+            if (!binding.middleware().isEnabled() || tap.isClosed() || !tap.capturesOutbound()) return null;
             WireFlow flow = toWireFlow(connection.getSending());
             PacketSnapshot snapshot = MinecraftSnapshotFactory.create(
                     binding.playerIdentity(),
                     tap.connectionId(), tap.nextSequence(), flow, packet
             );
             binding.middleware().capture(tap, snapshot);
+            if (flow == WireFlow.SERVERBOUND && !(snapshot instanceof PacketSnapshot.CustomPayload)
+                    && binding.middleware() == ROUTER.middleware(CaptureSide.CLIENT)) return snapshot;
         }
         catch (Throwable ignored)
         {
             if (tap != null) tap.recordCaptureError();
         }
+        return null;
     }
 
     public static void onDisconnected(Connection connection)

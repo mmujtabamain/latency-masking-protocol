@@ -61,9 +61,9 @@ public final class ClientCapture
                 new ClientMovementObserver(observations::offer, Thread.currentThread());
         ClientStatusObserver status =
                 new ClientStatusObserver(observations::offer, Thread.currentThread());
-        filter = new PreviewPacketFilter(observations::offer);
         ClientPredictionObserver prediction =
-                new ClientPredictionObserver(filter::predicted, Thread.currentThread());
+                new ClientPredictionObserver(observations::offer, Thread.currentThread());
+        filter = new PreviewPacketFilter(prediction::sent);
 
         intake = ownerIntake;
         pump = ownerPump;
@@ -74,6 +74,7 @@ public final class ClientCapture
         observedLevel = null;
         middleware = capture;
         ConnectionCaptureHooks.install(capture);
+        ConnectionCaptureHooks.onClientSent(ClientCapture::afterSend);
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) ->
                                                          ConnectionCaptureHooks.attach(
@@ -90,7 +91,6 @@ public final class ClientCapture
                 synchronizeLevel(client.level);
                 ownerPump.drain(DRAIN_BUDGET_PER_TICK);
                 prediction.tick();
-                observations.drain(DRAIN_BUDGET_PER_TICK, ClientCapture::acceptOwnerObservation);
                 ClientCaptureSink currentSink = sink;
                 if (currentSink != null)
                 {
@@ -172,6 +172,16 @@ public final class ClientCapture
         }
     }
 
+    private static void afterSend(PacketSnapshot snapshot)
+    {
+        Minecraft client = Minecraft.getInstance();
+        if (!client.isSameThread() || client.player == null || client.level == null) return;
+        synchronizeLevel(client.level);
+        if (snapshot instanceof PacketSnapshot.AcceptTeleportation) movementObserver.reset();
+        filter.accept(snapshot, move -> movement(client.player, move), () -> status(client.player));
+        observationIntake.drainAll(ClientCapture::acceptOwnerObservation);
+    }
+
     private static void movement(LocalPlayer player, PacketSnapshot.MovePlayer packet)
     {
         // Rotation-only and ground-only sends omit position. Use the previous send as
@@ -210,7 +220,6 @@ public final class ClientCapture
 
     private static void resetClientObservers()
     {
-        filter.reset();
         try
         {
             if (movementObserver != null) movementObserver.reset();
@@ -252,8 +261,7 @@ public final class ClientCapture
     private static void acceptOwnerSnapshot(PacketSnapshot snapshot)
     {
         if (snapshot instanceof PacketSnapshot.PlayerPosition
-            || snapshot instanceof PacketSnapshot.PlayerRotation
-            || snapshot instanceof PacketSnapshot.AcceptTeleportation)
+            || snapshot instanceof PacketSnapshot.PlayerRotation)
         {
             movementObserver.reset();
         }
@@ -261,9 +269,6 @@ public final class ClientCapture
         {
             resetClientObservers();
         }
-        LocalPlayer player = Minecraft.getInstance().player;
-        if (player != null && observedLevel != null)
-            filter.accept(snapshot, move -> movement(player, move), () -> status(player));
         ClientCaptureSink currentSink = sink;
         if (currentSink != null)
         {

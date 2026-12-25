@@ -82,16 +82,6 @@ public final class ClientPredictionObserver
             skippedBlockEntity.incrementAndGet();
             return false;
         }
-        CaptureObservation.PredictedBlock observation;
-        try
-        {
-            observation = new CaptureObservation.PredictedBlock(blockPos, blockStateId, sequence);
-        }
-        catch (IllegalArgumentException ignored)
-        {
-            rejected.incrementAndGet();
-            return false;
-        }
         accepted.incrementAndGet();
         if (pending.size() >= maxPending)
         {
@@ -103,9 +93,18 @@ public final class ClientPredictionObserver
                 expired.incrementAndGet();
             }
         }
-        pending.put(sequence, new Pending(sequence, observation.blockPos(), observation.blockStateId(), tick));
-        sink.accept(observation);
+        pending.put(sequence, new Pending(sequence, blockPos, blockStateId, tick));
         return true;
+    }
+
+    /** Only release the prediction when the matching vanilla action has actually been sent. */
+    public void sent(int sequence)
+    {
+        requireOwnerThread();
+        Pending entry = pending.remove(sequence);
+        if (entry != null)
+            sink.accept(new CaptureObservation.PredictedBlock(entry.blockPos(),
+                    entry.blockStateId(), sequence));
     }
 
     /** Advances the observer clock and drops unacknowledged predictions older than the TTL. */

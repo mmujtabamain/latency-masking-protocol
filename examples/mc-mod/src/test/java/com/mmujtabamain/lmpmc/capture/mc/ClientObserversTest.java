@@ -86,7 +86,7 @@ class ClientObserversTest
         assertFalse(observer.observeOutermostPredictedBlock(3, 500L, -1, false));
         assertTrue(observer.observeOutermostPredictedBlock(4, 600L, 16, false));
 
-        assertEquals(2, sent.size());
+        assertTrue(sent.isEmpty());
         assertEquals(2, observer.acceptedCount());
         assertEquals(1, observer.skippedBlockEntityCount());
         assertEquals(2, observer.ignoredSecondaryCount());

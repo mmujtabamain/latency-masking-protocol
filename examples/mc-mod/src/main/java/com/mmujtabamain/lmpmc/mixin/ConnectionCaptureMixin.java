@@ -1,5 +1,8 @@
 package com.mmujtabamain.lmpmc.mixin;
 
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
+import com.mmujtabamain.lmpmc.capture.PacketSnapshot;
 import com.mmujtabamain.lmpmc.capture.CaptureBinding;
 import com.mmujtabamain.lmpmc.capture.mc.ConnectionCaptureHooks;
 import com.mmujtabamain.lmpmc.capture.mc.ConnectionTapHolder;
@@ -44,15 +47,34 @@ public abstract class ConnectionCaptureMixin implements ConnectionTapHolder
             at = @At("HEAD")
     )
     private void lmp$captureOutbound(Packet<?> packet, ChannelFutureListener listener, boolean flush,
-                                     CallbackInfo ci)
+                                     CallbackInfo ci, @Share("lmpSent") LocalRef<PacketSnapshot> sent)
     {
         try
         {
-            ConnectionCaptureHooks.onOutbound((Connection) (Object) this, packet);
+            sent.set(ConnectionCaptureHooks.onOutbound((Connection) (Object) this, packet));
         }
         catch (Throwable ignored)
         {
             // Read-only capture must never escape into vanilla packet sending.
+        }
+    }
+
+    // Pair the marker with this exact vanilla send before the next action can run.
+    // Invocation-local storage also isolates nested sends of LMP payloads.
+    @Inject(
+            method = "send(Lnet/minecraft/network/protocol/Packet;Lio/netty/channel/ChannelFutureListener;Z)V",
+            at = @At("RETURN")
+    )
+    private void lmp$afterSend(Packet<?> packet, ChannelFutureListener listener, boolean flush,
+                               CallbackInfo ci, @Share("lmpSent") LocalRef<PacketSnapshot> sent)
+    {
+        try
+        {
+            ConnectionCaptureHooks.afterSend(sent.get());
+        }
+        catch (Throwable ignored)
+        {
+            // A failed preview must never affect the original send.
         }
     }
 
