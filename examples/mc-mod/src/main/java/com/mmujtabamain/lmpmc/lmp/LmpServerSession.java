@@ -461,6 +461,9 @@ public final class LmpServerSession implements AutoCloseable
                 if (grant != 0)
                 {
                     grantsIssued++;
+                    // The new subscriber needs a baseline even if the publisher has
+                    // already advanced beyond the native receiver window.
+                    java.util.Arrays.fill(publisher.covered, 0L);
                     grants.add(new CoreServer.GrantRow(
                             grant, interest.publisherConn(),
                             interest.subscriberConn(), 0L, 0L, 0L, 0L

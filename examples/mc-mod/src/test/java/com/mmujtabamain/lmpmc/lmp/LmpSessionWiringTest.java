@@ -177,6 +177,11 @@ class LmpSessionWiringTest
             assertEquals(1L, b.core().state()[NativeLmp.CS_WELCOMED]);
             assertEquals(3, a.core().streams().size());
 
+            // Activity before a subscription has no verdict for the new subscriber.
+            // It must never be replayed alongside the first live event.
+            assertFalse(a.onObservation(CaptureObservation.Action.PUNCH, now));
+            assertEquals(0, server.seqRecords());
+
             // Tracking interest in both directions -> deterministic mesh introduction/grant.
             server.onAddEntity(101, 102, now);
             server.onAddEntity(102, 101, now);
@@ -250,6 +255,7 @@ class LmpSessionWiringTest
             );
             assertTrue(a.onObservation(status, now + 300_000L));
             b.tick(now + 300_001L);
+            assertEquals(1, b.policy().pendingPackets());
             assertEquals(1, envB.displayLivingFlags.get(501));
             assertTrue(envB.appliedHands.size() >= 1);
             clock.advance(PreviewPolicy.DEFAULT_PREVIEW_TTL_MILLIS + 1);

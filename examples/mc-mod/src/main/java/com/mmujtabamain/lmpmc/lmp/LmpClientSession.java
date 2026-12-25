@@ -400,20 +400,23 @@ public final class LmpClientSession implements AutoCloseable
             if (!PreviewElements.isCoveredStream(stream)) return false;
             byte[] element = observation.encodeElement();
             if (element.length != PreviewElements.elementBytes(stream)) return false;
-            long sequence = publishedSequence[stream] + 1L;
-            try
+            // Direct subscriptions use the publisher session as their group. Both links
+            // are ordered TCP: send one element, never a redundant batch of older events.
+            long[] state = core.state();
+            long group = state[NativeLmp.CS_SESSION];
+            if (group == 0 || state[NativeLmp.CS_GRANT_COUNT] == 0)
             {
-                core.publishCovered(stream, sequence, element, now);
+                observationsDropped++;
+                return false;
             }
-            catch (NativeLmpException failure)
+            long sequence = publishedSequence[stream] + 1L;
+            if (!upstream.sendSeq(stream, sequence, element))
             {
                 observationsDropped++;
                 return false;
             }
             publishedSequence[stream] = sequence;
-            // Triggering vanilla packet is already sent before the owner sink runs; the upstream
-            // sequence marker follows it, and peer preview frames are flushed after.
-            upstream.sendSeq(stream, sequence, element);
+            core.previewCovered(stream, group, sequence, element.length, element);
             observationsPublished++;
             flushOutbound();
             return true;
