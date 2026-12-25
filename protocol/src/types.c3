@@ -1,25 +1,27 @@
 module lmp;
 
-// Latency Masking Protocol core: identities, policies, limits and configuration. Nothing in
-// module lmp reads an OS clock, touches ENet or knows about coordinates; callers pass the
-// current monotonic time in microseconds and move bytes between endpoints themselves.
+// Latency Masking Protocol core: identities, limits and configuration. Nothing in module lmp
+// reads an OS clock, touches ENet or knows about coordinates; callers pass the current monotonic
+// time in microseconds and move bytes between endpoints themselves.
 
-const int PACKET_CEILING = 1200;
-const int MAX_PAYLOAD = 1024;
-const int MAX_LIST = 16;
+const int PACKET_CEILING         = 1200;
+const int MAX_PAYLOAD            = 1024;
+const int MAX_LIST               = 16;
 const int MAX_GROUPS_PER_SESSION = 64;
-const int MAX_OPERATION = 64;
-const ulong MOVEMENT_STREAM = 1;
-const ulong OPERATION_STREAM = 2;
-const ulong BLOCK_STREAM = 3;
-const ulong STATUS_STREAM = 4;
-// Fixed element sizes for the Minecraft COVERED streams. Other stream ids may be registered
-// without a fixed element size.
-const int MOVEMENT_ELEMENT = 40;
-const int BLOCK_ELEMENT = 12;
-const int STATUS_ELEMENT = 123;
+const int MAX_ELEMENT            = 127;
+const int MAX_PUBLISHERS         = 64;
 
-fn int covered_element_size(ulong stream)
+const ulong MOVEMENT_STREAM = 1;
+const ulong BLOCK_STREAM    = 3;
+const ulong STATUS_STREAM   = 4;
+
+// Fixed element sizes for the element streams used by the Minecraft integration. Other stream ids
+// may be registered with a fixed element size or with a variable element size (0).
+const int MOVEMENT_ELEMENT = 40;
+const int BLOCK_ELEMENT    = 12;
+const int STATUS_ELEMENT   = 123;
+
+fn int element_size_of(ulong stream)
 {
 	switch (stream)
 	{
@@ -29,31 +31,24 @@ fn int covered_element_size(ulong stream)
 		default: return 0;
 	}
 }
-const int DECISION_CACHE = 256;
-const int PENDING_PER_STREAM = 256;
-const int PENDING_BYTES_PER_STREAM = 64 * 1024;
-const int PREVIEW_BYTES_PER_CLIENT = 1024 * 1024;
-const int RESOLVED_WINDOW = 64;
-const int EXPIRED_MEMORY = 64;
 
-// HELLO mode bits (direct-preview profile uses mesh/random/operations in addition to relay/peers).
-const char MODE_MESH = 4;
+// HELLO mode bits (direct-preview profile adds mesh/random to relay/peers).
+const char MODE_RELAY  = 1; // wants server-relayed previews
+const char MODE_PEERS  = 2; // takes part in peer discovery
+const char MODE_MESH   = 4;
 const char MODE_RANDOM = 8;
-const char MODE_OPERATIONS = 16;
-// PLAYER present bits: present plus operations capability.
-const ulong PRESENT_OPERATIONS = 2;
 
 // Wire versions carried in ENet connect data.
-const uint VERSION = 0x4c4d5003;
-const uint PEER_VERSION = 0x4c4d5083;
+const uint VERSION      = 0x4c4d5004;
+const uint PEER_VERSION = 0x4c4d5084;
 
-// ENet channels of wire version 3.
-const int CHANNEL_INPUT = 0;
+// ENet channels of wire version 4.
+const int CHANNEL_INPUT    = 0;
 const int CHANNEL_SNAPSHOT = 1;
-const int CHANNEL_PREVIEW = 2;
-const int CHANNEL_CONTROL = 3;
-const int CHANNEL_EVENTS = 4;
-const int CHANNELS = 5;
+const int CHANNEL_PREVIEW  = 2;
+const int CHANNEL_CONTROL  = 3;
+const int CHANNEL_EVENTS   = 4;
+const int CHANNELS         = 5;
 
 enum Delivery : char
 {
@@ -73,25 +68,6 @@ fn Delivery channel_delivery(int channel)
 	}
 }
 
-enum Policy : char
-{
-	AUTHORITATIVE,
-	SPECULATIVE,
-	LATEST_STATE,
-	COVERED,
-}
-
-fn bool Policy.previews(self) => self != Policy.AUTHORITATIVE;
-// Policies whose submissions travel reliably and receive one decision each.
-fn bool Policy.decided(self) => self == Policy.AUTHORITATIVE || self == Policy.SPECULATIVE || self == Policy.LATEST_STATE;
-
-enum Outcome : char
-{
-	ACCEPTED,
-	TRANSFORMED,
-	REJECTED,
-}
-
 // Explicit results of application calls. Peer queue failures never surface here.
 enum Status : char
 {
@@ -104,8 +80,8 @@ enum Status : char
 	INVALID,
 }
 
-// An operation is identified by its publisher's session incarnation, its stream and the
-// publisher's own sequence in that stream. Sequences start at one.
+// An element is identified by its publisher's session incarnation, its stream and the publisher's
+// own sequence in that stream. Sequences start at one.
 struct OpId
 {
 	ulong session;
@@ -146,15 +122,11 @@ struct Config
 	long lease;
 	long lease_renew;
 	long idle_demote;
-	long expiry_initial;
-	long expiry_min;
-	long expiry_max;
-	long operation_expiry;
 	int cooldown_records;
 	bool direct_preview;
 }
 
-const long MS = 1000;
+const long MS  = 1000;
 const long SEC = 1_000_000;
 
 fn Config default_config()
@@ -183,10 +155,6 @@ fn Config default_config()
 		.lease = 30 * SEC,
 		.lease_renew = 10 * SEC,
 		.idle_demote = 30 * SEC,
-		.expiry_initial = 1 * SEC,
-		.expiry_min = 250 * MS,
-		.expiry_max = 5 * SEC,
-		.operation_expiry = 5 * SEC,
 		.cooldown_records = 16,
 	};
 }
@@ -199,7 +167,7 @@ fn bool Config.valid(&self)
 	if (self.physical_cap < self.outgoing_cap || self.physical_cap < self.incoming_cap) return false;
 	if (self.physical_cap > self.outgoing_cap + self.incoming_cap) return false;
 	if (self.retain_saving > self.enter_saving || self.replace_factor < 1.0) return false;
-	if (self.expiry_min > self.expiry_max || self.cooldown_initial > self.cooldown_max) return false;
+	if (self.cooldown_initial > self.cooldown_max) return false;
 	if (self.lease_renew >= self.lease || self.probe_budget < 0) return false;
 	return true;
 }

@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define LMP_ABI_VERSION 2
+#define LMP_ABI_VERSION 3
 
 /* Status codes returned across the flat C ABI. */
 enum lmp_status {
@@ -28,102 +28,87 @@ enum lmp_status {
 
 /* Wire and direct-preview profile constants. */
 #define LMP_MOVEMENT_STREAM 1u
-#define LMP_OPERATION_STREAM 2u
 #define LMP_BLOCK_STREAM 3u
 #define LMP_STATUS_STREAM 4u
 #define LMP_MOVEMENT_ELEMENT 40
 #define LMP_BLOCK_ELEMENT 12
 #define LMP_STATUS_ELEMENT 123
-#define LMP_MAX_OPERATION 64
 #define LMP_MAX_ELEMENT 127
+#define LMP_DIGEST_SIZE 32
 #define LMP_PACKET_CEILING 1200
 #define LMP_UPSTREAM 0
 #define LMP_MODE_RELAY 1
 #define LMP_MODE_PEERS 2
 #define LMP_MODE_MESH 4
 #define LMP_MODE_RANDOM 8
-#define LMP_MODE_OPERATIONS 16
-#define LMP_PRESENT_OPERATIONS 2
 #define LMP_ROLE_PUBLISH 1
 #define LMP_ROLE_SUBSCRIBE 2
-#define LMP_OUTCOME_ACCEPTED 0
-#define LMP_OUTCOME_TRANSFORMED 1
-#define LMP_OUTCOME_REJECTED 2
 
+/* Client events. PREVIEW carries element bytes; VERDICT carries a 32-byte digest when accepted
+ * and an empty payload when rejected; COVERAGE carries the covered-through sequence; DISCARD
+ * tells the consumer to drop provisional state for a publisher/stream; GRANT/REVOKE report route
+ * changes. Core never settles, expires or rolls back previews. */
 #define LMP_EVENT_PREVIEW 0
-#define LMP_EVENT_DELIVER 1
-#define LMP_EVENT_REJECT 2
-#define LMP_EVENT_EXPIRE 3
-#define LMP_EVENT_DISCARD 4
-#define LMP_EVENT_CHECKPOINT 5
-#define LMP_EVENT_BASELINE 6
-#define LMP_EVENT_GAP 7
+#define LMP_EVENT_VERDICT 1
+#define LMP_EVENT_COVERAGE 2
+#define LMP_EVENT_DISCARD 3
+#define LMP_EVENT_GRANT 4
+#define LMP_EVENT_REVOKE 5
 
 #define LMP_EVENT_META_WORDS 12
 #define LMP_EV_TYPE 0
-#define LMP_EV_FLAGS 1
+#define LMP_EV_FLAGS 1        /* bit 0: accepted (VERDICT), bit 1: transfer (GRANT) */
 #define LMP_EV_STREAM 2
-#define LMP_EV_SESSION 3
+#define LMP_EV_SESSION 3      /* publisher session (GRANT/REVOKE: publisher session) */
 #define LMP_EV_SEQUENCE 4
-#define LMP_EV_REVISION 5
-#define LMP_EV_OUTCOME 6
-#define LMP_EV_MATCHED 7
-#define LMP_EV_CHANGED 8
-#define LMP_EV_LEAD 9
+#define LMP_EV_SUBSCRIBER 5   /* GRANT/REVOKE: subscriber session */
+#define LMP_EV_GRANT 6        /* GRANT/REVOKE: grant id */
+#define LMP_EV_GROUP 7        /* GRANT/REVOKE: group */
+#define LMP_EV_REASON 8       /* REVOKE reason */
+#define LMP_EV_ELEMENT 9      /* payload length, or stream element size for coverage/discard */
 #define LMP_EV_PAYLOAD_LEN 10
-#define LMP_EV_ELEMENT 11
+#define LMP_EV_ACCEPTED 11    /* VERDICT: 1 accepted, 0 rejected */
 
-#define LMP_CLIENT_STATE_WORDS 50
+#define LMP_CLIENT_STATE_WORDS 39
 #define LMP_CS_SESSION 0
 #define LMP_CS_PLAYER 1
 #define LMP_CS_WELCOMED 2
 #define LMP_CS_MODE 3
 #define LMP_CS_PEER_PORT 4
 #define LMP_CS_SERVER_RTT 5
-#define LMP_CS_OPERATIONS_OFFERED 6
-#define LMP_CS_OPERATIONS_PENDING 7
-#define LMP_CS_PUBLISHED 8
-#define LMP_CS_PREVIEWS_SENT 9
-#define LMP_CS_PREVIEWS_DROPPED 10
-#define LMP_CS_PEER_INVALID 11
-#define LMP_CS_UPSTREAM_INVALID 12
-#define LMP_CS_UNAUTHORIZED_PREVIEWS 13
-#define LMP_CS_BACKPRESSURE 14
-#define LMP_CS_RELAYED_RECEIVED 15
-#define LMP_CS_RESYNCS 16
-#define LMP_CS_STALE_PREVIEWS 17
-#define LMP_CS_TRANSFERS 18
-#define LMP_CS_TRANSFER_OFF_SUM 19
-#define LMP_CS_TRANSFER_OFF_COUNT 20
-#define LMP_CS_TRANSFER_OFF_MAX 21
-#define LMP_CS_PROBE_SUCCESSES 22
-#define LMP_CS_PROBE_FAILURES 23
-#define LMP_CS_HELLOS_REJECTED 24
-#define LMP_CS_REFUSED_CONNECTIONS 25
-#define LMP_CS_COVERAGE_RECEIVED 26
-#define LMP_CS_OPS_SHOWN 27
-#define LMP_CS_OPS_DUPLICATES 28
-#define LMP_CS_OPS_LATE 29
-#define LMP_CS_OPS_DROPPED 30
-#define LMP_CS_OPS_ACCEPTED 31
-#define LMP_CS_OPS_REJECTED 32
-#define LMP_CS_OPS_EXPIRED 33
-#define LMP_CS_OPS_COMPLETED 34
-#define LMP_CS_OUTBOX_PENDING 35
-#define LMP_CS_OUTBOX_DROPPED 36
-#define LMP_CS_EVENTS_DROPPED 37
-#define LMP_CS_LINK_COUNT 38
-#define LMP_CS_GRANT_COUNT 39
-#define LMP_CS_SERVER_WAIT 40
-#define LMP_CS_PROCESSING_DELAY 41
-#define LMP_CS_RECENT_LEAD 42
-#define LMP_CS_OPERATION_SEQUENCE 43
-#define LMP_CS_LEAD_SUM 44
-#define LMP_CS_LEAD_COUNT 45
-#define LMP_CS_PREVIEWS_RECEIVED 46
-#define LMP_CS_COVERED_DUPLICATES 47
-#define LMP_CS_COVERED_LATE 48
-#define LMP_CS_COVERED_EXPIRED 49
+#define LMP_CS_PUBLISHED 6
+#define LMP_CS_PREVIEWS_SENT 7
+#define LMP_CS_PREVIEWS_DROPPED 8
+#define LMP_CS_PEER_INVALID 9
+#define LMP_CS_UPSTREAM_INVALID 10
+#define LMP_CS_UNAUTHORIZED_PREVIEWS 11
+#define LMP_CS_BACKPRESSURE 12
+#define LMP_CS_RELAYED_RECEIVED 13
+#define LMP_CS_STALE_PREVIEWS 14
+#define LMP_CS_TRANSFERS 15
+#define LMP_CS_TRANSFER_OFF_SUM 16
+#define LMP_CS_TRANSFER_OFF_COUNT 17
+#define LMP_CS_TRANSFER_OFF_MAX 18
+#define LMP_CS_PROBE_SUCCESSES 19
+#define LMP_CS_PROBE_FAILURES 20
+#define LMP_CS_HELLOS_REJECTED 21
+#define LMP_CS_REFUSED_CONNECTIONS 22
+#define LMP_CS_COVERAGE_RECEIVED 23
+#define LMP_CS_OUTBOX_PENDING 24
+#define LMP_CS_OUTBOX_DROPPED 25
+#define LMP_CS_EVENTS_DROPPED 26
+#define LMP_CS_LINK_COUNT 27
+#define LMP_CS_GRANT_COUNT 28
+#define LMP_CS_RECENT_LEAD 29
+#define LMP_CS_SERVER_WAIT 30
+#define LMP_CS_PROCESSING_DELAY 31
+#define LMP_CS_LEAD_SUM 32
+#define LMP_CS_LEAD_COUNT 33
+#define LMP_CS_PREVIEWS_RECEIVED 34
+#define LMP_CS_PREVIEWS_LATE 35
+#define LMP_CS_PREVIEWS_INVALID 36
+#define LMP_CS_VERDICTS_ACCEPTED 37
+#define LMP_CS_VERDICTS_REJECTED 38
 
 #define LMP_SERVER_STATE_WORDS 8
 #define LMP_SS_SERVER_WAIT 0
@@ -137,11 +122,11 @@ enum lmp_status {
 
 #define LMP_SERVER_METRIC_WORDS 14
 #define LMP_SM_SUBMISSIONS 0
-#define LMP_SM_ACCEPTED 1
-#define LMP_SM_TRANSFORMED 2
+#define LMP_SM_VERDICTS 1
+#define LMP_SM_ACCEPTED 2
 #define LMP_SM_REJECTED 3
-#define LMP_SM_REPEATS 4
-#define LMP_SM_RESYNCS 5
+#define LMP_SM_MISMATCHES 4
+#define LMP_SM_DUPLICATES 5
 #define LMP_SM_INVALID 6
 #define LMP_SM_RELAYED 7
 #define LMP_SM_GRANTS 8
@@ -151,21 +136,19 @@ enum lmp_status {
 #define LMP_SM_DECLINED 12
 #define LMP_SM_COVERAGE 13
 
-#define LMP_SESSION_WORDS 14
+#define LMP_SESSION_WORDS 12
 #define LMP_SES_CONN 0
 #define LMP_SES_PLAYER 1
 #define LMP_SES_ID 2
 #define LMP_SES_MODE 3
 #define LMP_SES_PEER_PORT 4
 #define LMP_SES_HELLO 5
-#define LMP_SES_OPERATIONS 6
-#define LMP_SES_PEERS 7
-#define LMP_SES_RTT 8
-#define LMP_SES_OUTGOING_CAP 9
-#define LMP_SES_INCOMING_CAP 10
-#define LMP_SES_PHYSICAL_CAP 11
-#define LMP_SES_OPERATIONS_OFFERED 12
-#define LMP_SES_PRESENT 13
+#define LMP_SES_PEERS 6
+#define LMP_SES_RTT 7
+#define LMP_SES_OUTGOING_CAP 8
+#define LMP_SES_INCOMING_CAP 9
+#define LMP_SES_PHYSICAL_CAP 10
+#define LMP_SES_PRESENT 11
 
 #define LMP_GRANT_WORDS 7
 #define LMP_GR_ID 0
@@ -221,10 +204,19 @@ enum lmp_status {
 
 #define LMP_STREAM_WORDS 5
 #define LMP_ST_STREAM 0
-#define LMP_ST_POLICY 1
+#define LMP_ST_ELEMENT 1
 #define LMP_ST_PAYLOAD_BOUND 2
-#define LMP_ST_ELEMENT 3
-#define LMP_ST_PUBLISHERS 4
+#define LMP_ST_PUBLISHERS 3
+#define LMP_ST_GROUPS 4
+
+/* Server submission notification: one row per validated SUBMIT, polled by the server consumer
+ * before answering with lmp_server_verdict and lmp_server_coverage. */
+#define LMP_SUBMISSION_META_WORDS 5
+#define LMP_SUB_CONN 0
+#define LMP_SUB_SESSION 1
+#define LMP_SUB_PLAYER 2
+#define LMP_SUB_STREAM 3
+#define LMP_SUB_SEQUENCE 4
 
 typedef struct lmp_config {
 	int32_t outgoing_cap;
@@ -238,8 +230,6 @@ typedef struct lmp_config {
 	int64_t lease;
 	int64_t lease_renew;
 	int64_t idle_demote;
-	int64_t expiry;
-	int64_t operation_expiry;
 } lmp_config;
 
 typedef void lmp_client;
@@ -261,17 +251,13 @@ int32_t lmp_client_next_hangup(lmp_client* handle);
 int32_t lmp_client_poll_out(lmp_client* handle, int32_t* conn, int32_t* channel, uint8_t* buffer, int32_t capacity, int32_t* out_length);
 int32_t lmp_client_poll_event(lmp_client* handle, int64_t* meta, int32_t meta_words, uint8_t* payload, int32_t capacity, int32_t* out_length);
 int32_t lmp_client_state(lmp_client* handle, int64_t* out, int32_t words);
-int32_t lmp_client_submit_operation(lmp_client* handle, const uint8_t* payload, int32_t length, int64_t now, uint64_t* out_sequence);
-int32_t lmp_client_publish_covered(lmp_client* handle, uint64_t stream, uint64_t newest, const uint8_t* element, int32_t length, int64_t now, int32_t* out_sent);
-int32_t lmp_client_preview_covered(lmp_client* handle, uint64_t stream, uint64_t group, uint64_t newest, int32_t element, const uint8_t* payload, int32_t length, int32_t* out_sent);
-int32_t lmp_client_covered_checkpoint(lmp_client* handle, uint64_t stream, uint64_t publisher, uint64_t coverage, int64_t now);
+int32_t lmp_client_publish(lmp_client* handle, uint64_t stream, const uint8_t* element, int32_t length, int64_t now, uint64_t* out_sequence);
+int32_t lmp_client_preview(lmp_client* handle, uint64_t stream, uint64_t group, uint64_t sequence, const uint8_t* element, int32_t length, int64_t now, int32_t* out_sent);
 int32_t lmp_client_player_of(lmp_client* handle, uint64_t session);
 uint64_t lmp_client_session_of(lmp_client* handle, int32_t player);
 int32_t lmp_client_publisher_count(lmp_client* handle, uint64_t stream);
 int32_t lmp_client_publisher_info(lmp_client* handle, uint64_t stream, int32_t index, int64_t* out, int32_t words);
 int32_t lmp_client_publisher_info_by_session(lmp_client* handle, uint64_t stream, uint64_t session, int64_t* out, int32_t words);
-int32_t lmp_client_publisher_latest(lmp_client* handle, uint64_t stream, uint64_t session, int64_t now, uint8_t* buffer, int32_t capacity, uint64_t* out_sequence, int32_t* out_length);
-int32_t lmp_client_publisher_element(lmp_client* handle, uint64_t stream, uint64_t session, uint64_t sequence, uint8_t* buffer, int32_t capacity, int32_t* out_length);
 int32_t lmp_client_streams(lmp_client* handle, int64_t* out, int32_t max_rows, int32_t* out_rows);
 int32_t lmp_client_grants(lmp_client* handle, int64_t* out, int32_t max_rows, int32_t* out_rows);
 int32_t lmp_client_links(lmp_client* handle, int64_t* out, int32_t max_rows, int32_t* out_rows);
@@ -288,11 +274,10 @@ int32_t lmp_server_grant(lmp_server* handle, int32_t publisher_conn, int32_t sub
 int32_t lmp_server_revoke(lmp_server* handle, uint64_t grant, int32_t reason);
 int32_t lmp_server_renew_grant(lmp_server* handle, int32_t conn, uint64_t grant, int64_t now);
 int32_t lmp_server_move_publication(lmp_server* handle, int32_t conn, uint64_t stream, uint64_t from_group, uint64_t to_group, int64_t now, uint64_t* out_generation);
-int32_t lmp_server_open(lmp_server* handle, int32_t conn, int32_t kind, uint64_t* out_operation);
-int32_t lmp_server_decide(lmp_server* handle, int32_t conn, uint64_t operation, int32_t accept);
-int32_t lmp_server_complete(lmp_server* handle, int32_t conn, uint64_t operation);
-int32_t lmp_server_coverage_stream(lmp_server* handle, int32_t conn, uint64_t stream, uint64_t sequence);
-int32_t lmp_server_relay_stream(lmp_server* handle, int32_t conn, uint64_t stream, uint64_t sequence, const uint8_t* element, int32_t length);
+int32_t lmp_server_coverage(lmp_server* handle, int32_t conn, uint64_t stream, uint64_t sequence);
+int32_t lmp_server_relay(lmp_server* handle, int32_t conn, uint64_t stream, uint64_t sequence, const uint8_t* element, int32_t length);
+int32_t lmp_server_poll_submission(lmp_server* handle, int64_t* meta, int32_t meta_words, uint8_t* payload, int32_t capacity, int32_t* out_length);
+int32_t lmp_server_verdict(lmp_server* handle, int32_t conn, uint64_t stream, uint64_t sequence, int32_t accepted, const uint8_t* digest, int32_t digest_length);
 int32_t lmp_server_set_timing(lmp_server* handle, int64_t server_wait, int64_t processing_delay);
 int32_t lmp_server_advertise_timing(lmp_server* handle);
 int32_t lmp_server_set_relay(lmp_server* handle, int32_t on);

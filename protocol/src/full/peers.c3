@@ -18,13 +18,13 @@ enum CandidateState : char
 
 enum Selection : char
 {
-	MESH,      // admit every reachable candidate up to the (n - 1) budgets
-	RANDOM,    // bounded random peers, same checks, no scoring
-	ADAPTIVE,  // scoring, hysteresis and replacement (selection.c3)
+	MESH,     // admit every reachable candidate up to the (n - 1) budgets
+	RANDOM,   // bounded random peers, same checks, no scoring
+	ADAPTIVE, // scoring, hysteresis and replacement (selection.c3)
 }
 
 const int MAX_CANDIDATES = 32;
-const int MAX_COOLDOWNS = 32;
+const int MAX_COOLDOWNS  = 32;
 
 struct Candidate
 {
@@ -33,11 +33,11 @@ struct Candidate
 	ulong group;
 	CandidateState state;
 	long state_since;
-	long rtt;            // direct RTT, microseconds; -1 unknown
+	long rtt; // direct RTT, microseconds; -1 unknown
 	long measured_at;
-	long server_rtt;     // the candidate's RTT to the server (PEER_TIMING); -1 unknown
-	ulong request;       // pending admission request
-	ulong grant;         // active outgoing grant
+	long server_rtt; // the candidate's RTT to the server (PEER_TIMING); -1 unknown
+	ulong request; // pending admission request
+	ulong grant; // active outgoing grant
 	long active_since;
 	// Measured usefulness (selection.c3).
 	double rate;
@@ -46,7 +46,7 @@ struct Candidate
 	long matched;
 	long useful_count;
 	long eligible;
-	double estimate;     // estimated saving, microseconds
+	double estimate; // estimated saving, microseconds
 	bool estimate_known;
 	long last_report;
 	long last_report_useful;
@@ -63,15 +63,11 @@ struct Cooldown
 	bool declined;
 }
 
-// Receiver-side usefulness per publisher for decided streams (COVERED streams keep their own).
+// Totals already reported per publisher and incoming grant.
 struct RouteTally
 {
 	ulong publisher;
-	ulong grant;              // the incoming grant the reported totals belong to
-	long eligible;
-	long useful;
-	long lead_sum;
-	// Totals already reported, per publisher.
+	ulong grant; // the incoming grant the reported totals belong to
 	long reported_eligible;
 	long reported_useful;
 	long reported_lead;
@@ -125,7 +121,6 @@ fn void Discovery.attach(&self, ClientCore* core, Selection selection, ulong see
 		.on_message = &client_on_message,
 		.on_pre_service = &client_on_pre_service,
 		.on_service = &client_on_service,
-		.on_event = &client_on_event,
 		.on_grant = &client_on_grant,
 		.on_grant_gone = &client_on_grant_gone,
 		.on_session_forgotten = &client_on_session_forgotten,
@@ -201,7 +196,7 @@ fn void Discovery.cool(&self, ulong session, long now, bool declined)
 	if (!record)
 	{
 		long oldest = long::max;
-		int limit = self.config.cooldown_records < MAX_COOLDOWNS ? self.config.cooldown_records : MAX_COOLDOWNS;
+		int limit   = self.config.cooldown_records < MAX_COOLDOWNS ? self.config.cooldown_records : MAX_COOLDOWNS;
 		for (int i = 0; i < limit; i++)
 		{
 			Cooldown* c = &self.cooldowns[i];
@@ -228,7 +223,7 @@ fn void Discovery.cool(&self, ulong session, long now, bool declined)
 
 fn void Discovery.drop_candidate(&self, Candidate* c)
 {
-	*c = {};
+	*c = { };
 }
 
 fn void Discovery.on_membership(&self, ClientCore* core)
@@ -331,8 +326,15 @@ fn void Discovery.add_candidate(&self, ClientCore* core, ulong session, ulong gr
 		if (!oldest || now - oldest.state_since < self.config.stale_measurement) return;
 		slot = oldest;
 	}
-	*slot = { .used = true, .session = session, .group = group, .state = CandidateState.DISCOVERED, .state_since = now,
-		.rtt = -1, .server_rtt = -1 };
+	*slot = {
+		.used = true,
+		.session = session,
+		.group = group,
+		.state = CandidateState.DISCOVERED,
+		.state_since = now,
+		.rtt = -1,
+		.server_rtt = -1
+	};
 }
 
 fn void Discovery.on_introduction_declined(&self, ClientCore* core, ulong partner, long now)
@@ -415,9 +417,12 @@ fn bool Discovery.link_needed(&self, ClientCore* core, Link* l, long now)
 	if (c.state == CandidateState.OFFERED || c.state == CandidateState.ACTIVE) return true;
 	// Adaptive selection keeps the link of a freshly measured, promising standby candidate until
 	// the next evaluation decides; other standby entries keep metadata only.
-	return self.selection == Selection.ADAPTIVE && c.state == CandidateState.STANDBY && c.measured_at &&
-		now - c.measured_at < self.config.stale_measurement && !self.cooling(c.session, now) &&
-		(!c.estimate_known || c.estimate >= (double)self.config.enter_saving);
+	return self.selection == Selection.ADAPTIVE && c.state == CandidateState.STANDBY && c.measured_at
+		&& now - c.measured_at < self.config.stale_measurement
+		&& !self.cooling(
+		c.session,
+		now
+	) && (!c.estimate_known || c.estimate >= (double)self.config.enter_saving);
 }
 
 // A session left the server: forget it as a candidate. The core closes its links.
@@ -534,23 +539,6 @@ fn RouteTally* Discovery.tally(&self, ulong publisher)
 	return free_slot;
 }
 
-fn void Discovery.on_event(&self, ClientCore* core, Event* e)
-{
-	if ((e.type == EventType.DELIVER || e.type == EventType.REJECT) && e.id.session != core.session)
-	{
-		RouteTally* t = self.tally(e.id.session);
-		if (t)
-		{
-			t.eligible++;
-			if (e.matched && e.lead > 0)
-			{
-				t.useful++;
-				t.lead_sum += e.lead;
-			}
-		}
-	}
-}
-
 // Every reevaluation period each receiver reports, per incoming route, the operations settled
 // since its last report, how many were previewed early and their mean lead. Feedback is used
 // for route selection only, never for authority.
@@ -568,8 +556,8 @@ fn void Discovery.report_routes(&self, ClientCore* core, long now)
 		long lead;
 		foreach (&s : core.streams)
 		{
-			if (!s.used || !s.covered || !s.permits(g.group)) continue;
-			CoveredPublisher* p = s.covered.publisher(g.publisher, false);
+			if (!s.used || !s.rx || !s.permits(g.group)) continue;
+			ElementPublisher* p = s.rx.publisher(g.publisher, false);
 			if (!p) continue;
 			eligible += p.eligible;
 			useful += p.useful;
@@ -577,9 +565,6 @@ fn void Discovery.report_routes(&self, ClientCore* core, long now)
 		}
 		RouteTally* t = self.tally(g.publisher);
 		if (!t) continue;
-		eligible += t.eligible;
-		useful += t.useful;
-		lead += t.lead_sum;
 		if (t.grant != g.id)
 		{
 			// A new route: measure from its activation, not from the session's start.
@@ -590,13 +575,19 @@ fn void Discovery.report_routes(&self, ClientCore* core, long now)
 			continue;
 		}
 		long d_eligible = eligible - t.reported_eligible;
-		long d_useful = useful - t.reported_useful;
-		long d_lead = lead - t.reported_lead;
+		long d_useful   = useful - t.reported_useful;
+		long d_lead     = lead - t.reported_lead;
 		t.reported_eligible = eligible;
 		t.reported_useful = useful;
 		t.reported_lead = lead;
 		if (d_eligible <= 0) continue;
-		Msg report = lmp::msg(MsgType.REPORT, g.id, (ulong)d_eligible, d_useful > 0 ? (ulong)(d_lead / d_useful) : 0, (ulong)d_useful);
+		Msg report = lmp::msg(
+			MsgType.REPORT,
+			g.id,
+			(ulong)d_eligible,
+			d_useful > 0 ? (ulong)(d_lead / d_useful) : 0,
+			(ulong)d_useful
+		);
 		(void)core.send(conn, &report);
 	}
 }
@@ -635,17 +626,20 @@ fn void Discovery.service(&self, ClientCore* core, long now)
 	if (publishing && self.next_discover && now >= self.next_discover)
 	{
 		int vacant = self.config.candidate_cap - self.candidate_count();
-		int draws = self.bootstrapped ? vacant : (vacant < self.config.bootstrap_draws ? vacant : self.config.bootstrap_draws);
+		int draws  = self.bootstrapped ? vacant
+			: (vacant < self.config.bootstrap_draws ? vacant : self.config.bootstrap_draws);
 		self.request_candidates(core, draws, now);
 		self.bootstrapped = true;
 		self.next_discover = 0;
-		if (!self.next_explore) self.next_explore = now + self.config.explore_interval / 2 + self.rng.below(self.config.explore_interval);
+		if (!self.next_explore) self.next_explore = now + self.config.explore_interval / 2 + self.rng.below(
+			self.config.explore_interval
+		);
 	}
 	// Fill vacancies: while fewer candidates than the outgoing budget are known, refresh at the
 	// coalesced membership-refresh rate instead of waiting for the next exploration round.
-	if (publishing && self.bootstrapped && !self.next_discover &&
-		(self.candidate_count() < self.config.outgoing_cap || self.refresh_wanted) &&
-		now - self.last_request >= self.config.refresh_coalesce)
+	if (publishing && self.bootstrapped && !self.next_discover
+		&& (self.candidate_count() < self.config.outgoing_cap || self.refresh_wanted)
+		&& now - self.last_request >= self.config.refresh_coalesce)
 	{
 		self.next_discover = now;
 		self.refresh_wanted = false;
@@ -653,7 +647,7 @@ fn void Discovery.service(&self, ClientCore* core, long now)
 	if (publishing && self.next_explore && now >= self.next_explore)
 	{
 		// Explore without evicting an active route: only into free or stale-standby space.
-		int count = self.config.explore_count;
+		int count  = self.config.explore_count;
 		int vacant = self.config.candidate_cap - self.candidate_count();
 		self.request_candidates(core, vacant > count ? vacant : count, now);
 		self.next_explore = now + self.config.explore_interval / 2 + self.rng.below(self.config.explore_interval);
@@ -696,11 +690,18 @@ fn void Discovery.service(&self, ClientCore* core, long now)
 	// Standby entries keep metadata without open sockets; unselected ones are removed after 60 s.
 	foreach (&l : core.links)
 	{
-		if (l.used && l.ready && !self.link_needed(core, l, now) && now - l.since > self.config.probe_timeout) core.hangup(l);
+		if (l.used && l.ready && !self.link_needed(
+			core,
+			l,
+			now
+		) && now - l.since > self.config.probe_timeout) core.hangup(l);
 	}
 	foreach (&c : self.candidates)
 	{
-		if (c.used && c.state == CandidateState.STANDBY && now - c.state_since > self.config.standby_expiry) self.drop_candidate(c);
+		if (c.used && c.state == CandidateState.STANDBY
+			&& now - c.state_since > self.config.standby_expiry) self.drop_candidate(
+			c
+		);
 	}
 }
 
@@ -743,12 +744,6 @@ fn void client_on_service(void* context, ClientCore* core, long now)
 	self.service(core, now);
 }
 
-fn void client_on_event(void* context, ClientCore* core, Event* e)
-{
-	Discovery* self = (Discovery*)context;
-	self.on_event(core, e);
-}
-
 fn void client_on_grant(void* context, ClientCore* core, ClientGrant* g, long now)
 {
 	Discovery* self = (Discovery*)context;
@@ -773,7 +768,15 @@ fn void client_on_peer_lost(void* context, ClientCore* core, ulong session, bool
 	self.on_peer_lost(core, session, graceful, had_link);
 }
 
-fn void client_on_report(void* context, ClientCore* core, ClientGrant* g, long eligible, long mean_lead, long useful, long now)
+fn void client_on_report(
+	void* context,
+	ClientCore* core,
+	ClientGrant* g,
+	long eligible,
+	long mean_lead,
+	long useful,
+	long now
+)
 {
 	Discovery* self = (Discovery*)context;
 	self.on_report(core, g, eligible, mean_lead, useful, now);

@@ -5,8 +5,8 @@ module lmp;
 // or a direct-preview policy driver) decide which pairs to pursue and what to do with the
 // results; the wire mechanics and state machines live here so no profile reimplements them.
 
-const int MAX_LINKS = 40;
-const int PROBES = 3;
+const int MAX_LINKS      = 40;
+const int PROBES         = 3;
 const long HELLO_TIMEOUT = 3 * SEC;
 
 // A physical connection the adapter should open (to ipv4:port, host byte order).
@@ -21,7 +21,7 @@ struct Dial
 struct Link
 {
 	bool used;
-	ulong session;       // partner, once known
+	ulong session; // partner, once known
 	int conn;
 	ulong pair;
 	bool outbound;
@@ -54,13 +54,20 @@ struct IntroRec
 
 alias ClientProfileMessageFn = fn void(void* context, ClientCore* core, Msg* m, long now);
 alias ClientProfileServiceFn = fn void(void* context, ClientCore* core, long now);
-alias ClientProfileEventFn = fn void(void* context, ClientCore* core, Event* e);
 alias ClientProfileGrantFn = fn void(void* context, ClientCore* core, ClientGrant* g, long now);
 alias ClientProfileGrantGoneFn = fn void(void* context, ClientCore* core, ulong subscriber, long now);
 alias ClientProfileSessionFn = fn void(void* context, ClientCore* core, ulong session, long now);
 alias ClientProfileSessionSimpleFn = fn void(void* context, ClientCore* core, ulong session);
 alias ClientProfilePeerLostFn = fn void(void* context, ClientCore* core, ulong session, bool graceful, bool had_link);
-alias ClientProfileReportFn = fn void(void* context, ClientCore* core, ClientGrant* g, long eligible, long mean_lead, long useful, long now);
+alias ClientProfileReportFn = fn void(
+	void* context,
+	ClientCore* core,
+	ClientGrant* g,
+	long eligible,
+	long mean_lead,
+	long useful,
+	long now
+);
 alias ClientProfileLinkFn = fn void(void* context, ClientCore* core, Link* l, long now);
 alias ClientProfileLinkRttFn = fn void(void* context, ClientCore* core, Link* l, long rtt, long now);
 alias ClientProfileProbeFn = fn void(void* context, ClientCore* core, Link* l, bool ok, long now);
@@ -80,7 +87,6 @@ struct ClientProfile
 	ClientProfileMessageFn on_message;
 	ClientProfileServiceFn on_pre_service;
 	ClientProfileServiceFn on_service;
-	ClientProfileEventFn on_event;
 	ClientProfileGrantFn on_grant;
 	ClientProfileGrantGoneFn on_grant_gone;
 	ClientProfileSessionSimpleFn on_session_forgotten;
@@ -144,7 +150,15 @@ fn void ClientCore.dialed(&self, Dial* dial, int conn, long now)
 	foreach (&l : self.links)
 	{
 		if (l.used) continue;
-		*l = { .used = true, .conn = conn, .pair = dial.pair, .session = dial.partner, .outbound = true, .since = now, .rtt = -1 };
+		*l = {
+			.used = true,
+			.conn = conn,
+			.pair = dial.pair,
+			.session = dial.partner,
+			.outbound = true,
+			.since = now,
+			.rtt = -1
+		};
 		return;
 	}
 }
@@ -161,7 +175,7 @@ fn int ClientCore.next_hangup(&self)
 fn void ClientCore.hangup(&self, Link* l)
 {
 	if (self.hangup_count < self.hangups.len) self.hangups[self.hangup_count++] = l.conn;
-	*l = {};
+	*l = { };
 }
 
 fn void ClientCore.send_hello(&self, Link* l)
@@ -233,13 +247,13 @@ fn void ClientCore.finish_probe(&self, Link* l, bool ok, long now)
 	l.probing = false;
 	if (ok)
 	{
-		long a = l.samples[0];
-		long b = l.samples[1];
+		long a   = l.samples[0];
+		long b   = l.samples[1];
 		long rtt = (a + b) / 2;
 		if (l.replies >= 3)
 		{
-			long c = l.samples[2];
-			long low = a < b ? a : b;
+			long c    = l.samples[2];
+			long low  = a < b ? a : b;
 			long high = a < b ? b : a;
 			rtt = c < low ? low : c > high ? high : c;
 		}
@@ -249,8 +263,14 @@ fn void ClientCore.finish_probe(&self, Link* l, bool ok, long now)
 	(void)self.send(UPSTREAM, &done);
 	if (self.config.direct_preview)
 	{
-		if (ok) { self.metrics.probe_successes++; }
-		else { self.metrics.probe_failures++; }
+		if (ok)
+		{
+			self.metrics.probe_successes++;
+		}
+		else
+		{
+			self.metrics.probe_failures++;
+		}
 	}
 	else if (self.profile.on_probe_result)
 	{
@@ -344,11 +364,23 @@ fn void ClientCore.on_introduction(&self, Msg* m, long now)
 	if (!m.f[0] || !m.f[4])
 	{
 		// Declined: the partner had no probe slot or is not reachable as a peer.
-		if (self.profile.on_introduction_declined) self.profile.on_introduction_declined(self.profile.context, self, partner, now);
+		if (self.profile.on_introduction_declined) self.profile.on_introduction_declined(
+			self.profile.context,
+			self,
+			partner,
+			now
+		);
 		return;
 	}
 	IntroRec* known = self.intro(m.f[0]);
-	if (self.profile.on_introduction) self.profile.on_introduction(self.profile.context, self, m.f[0], partner, known != null, now);
+	if (self.profile.on_introduction) self.profile.on_introduction(
+		self.profile.context,
+		self,
+		m.f[0],
+		partner,
+		known != null,
+		now
+	);
 	if (known)
 	{
 		if (!self.profile.on_introduction)
@@ -368,8 +400,15 @@ fn void ClientCore.on_introduction(&self, Msg* m, long now)
 		}
 	}
 	if (!slot) return;
-	*slot = { .used = true, .pair = m.f[0], .partner = partner, .ipv4 = (uint)m.f[2], .port = (ushort)m.f[3],
-		.expires = now + (long)m.f[4] * MS, .initiator = m.f[5] != 0 };
+	*slot = {
+		.used = true,
+		.pair = m.f[0],
+		.partner = partner,
+		.ipv4 = (uint)m.f[2],
+		.port = (ushort)m.f[3],
+		.expires = now + (long)m.f[4] * MS,
+		.initiator = m.f[5] != 0
+	};
 	Link* existing = self.link_to(partner);
 	if (existing)
 	{
@@ -378,7 +417,8 @@ fn void ClientCore.on_introduction(&self, Msg* m, long now)
 		self.start_probe(existing, now);
 		return;
 	}
-	if (slot.initiator && self.dial_count < self.dials.len && self.link_count() < self.config.physical_cap + self.config.probe_budget)
+	if (slot.initiator && self.dial_count < self.dials.len
+		&& self.link_count() < self.config.physical_cap + self.config.probe_budget)
 	{
 		self.dials[self.dial_count++] = { .pair = slot.pair, .partner = partner, .ipv4 = slot.ipv4, .port = slot.port };
 		slot.dialed = true;
@@ -433,5 +473,5 @@ fn void ClientCore.service_links(&self, long now)
 		}
 	}
 	long intro_grace = self.config.direct_preview ? self.config.stale_measurement : HELLO_TIMEOUT;
-	foreach (&i : self.intros) if (i.used && i.expires + intro_grace < now) *i = {};
+	foreach (&i : self.intros) if (i.used && i.expires + intro_grace < now) *i = { };
 }

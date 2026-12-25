@@ -1,21 +1,23 @@
 package com.mmujtabamain.lmpmc.natives;
 
+import java.security.MessageDigest;
 import java.util.Arrays;
 
 /**
- * Minimal Java 25 JNI smoke/contract test for the core-only native library. It loads the library
- * from {@code -Dlmp.native.path=...} and exercises creation, HELLO, advertised COVERED streams
- * 1/3/4 (stream 2 is not offered), interest/group memberships, peer link/hello, stream-aware
- * preview/coverage/checkpoint/expiry and clean shutdown.
+ * Minimal Java 25 JNI smoke/contract test for the core-only native library (ABI v3). It loads the
+ * library from {@code -Dlmp.native.path=...} and exercises creation, HELLO, advertised element
+ * streams 1/3/4, interest/group memberships, peer link/hello, element publication, server
+ * submission polling, digest verdicts, coverage, relay and clean shutdown.
  */
 public final class NativeLmp {
 	private static final int OK = 0;
-	private static final int ABI_VERSION = 2;
+	private static final int ABI_VERSION = 3;
 	private static final int EVENT_META_WORDS = 12;
-	private static final int CLIENT_STATE_WORDS = 50;
+	private static final int SUBMISSION_META_WORDS = 5;
+	private static final int CLIENT_STATE_WORDS = 39;
 	private static final int SERVER_STATE_WORDS = 8;
 	private static final int SERVER_METRIC_WORDS = 14;
-	private static final int SESSION_WORDS = 14;
+	private static final int SESSION_WORDS = 12;
 	private static final int MEMBER_WORDS = 5;
 	private static final int GROUP_WORDS = 3;
 	private static final int PUBLISHER_WORDS = 4;
@@ -23,7 +25,6 @@ public final class NativeLmp {
 	private static final int PACKET_CEILING = 1200;
 
 	private static final int MOVEMENT_STREAM = 1;
-	private static final int OPERATION_STREAM = 2;
 	private static final int BLOCK_STREAM = 3;
 	private static final int STATUS_STREAM = 4;
 	private static final int MOVEMENT_ELEMENT = 40;
@@ -34,25 +35,48 @@ public final class NativeLmp {
 	private static final int MODE_MESH = 4;
 
 	private static final int EV_TYPE = 0;
+	private static final int EV_FLAGS = 1;
 	private static final int EV_STREAM = 2;
 	private static final int EV_SESSION = 3;
 	private static final int EV_SEQUENCE = 4;
+	private static final int EV_ELEMENT = 9;
 	private static final int EV_PAYLOAD_LEN = 10;
-	private static final int EV_ELEMENT = 11;
+	private static final int EV_ACCEPTED = 11;
 	private static final int EVENT_PREVIEW = 0;
-	private static final int EVENT_EXPIRE = 3;
-	private static final int EVENT_CHECKPOINT = 5;
+	private static final int EVENT_VERDICT = 1;
+	private static final int EVENT_COVERAGE = 2;
+	private static final int EVENT_GRANT = 4;
+
+	private static final int CS_SESSION = 0;
+	private static final int CS_WELCOMED = 2;
+	private static final int CS_COVERAGE_RECEIVED = 23;
+	private static final int CS_LINK_COUNT = 27;
+	private static final int CS_GRANT_COUNT = 28;
+	private static final int CS_PREVIEWS_LATE = 35;
+
+	private static final int SM_SUBMISSIONS = 0;
+	private static final int SM_VERDICTS = 1;
+	private static final int SM_ACCEPTED = 2;
+	private static final int SM_REJECTED = 3;
+	private static final int SM_MISMATCHES = 4;
+	private static final int SM_INVALID = 6;
 
 	private static final int ST_STREAM = 0;
-	private static final int ST_POLICY = 1;
+	private static final int ST_ELEMENT = 1;
 	private static final int ST_PAYLOAD_BOUND = 2;
-	private static final int ST_ELEMENT = 3;
-	private static final int ST_PUBLISHERS = 4;
+	private static final int ST_PUBLISHERS = 3;
+	private static final int ST_GROUPS = 4;
 
 	private static final int PUB_SESSION = 0;
 	private static final int PUB_COVERAGE = 1;
 	private static final int PUB_NEWEST = 2;
 	private static final int PUB_LAST_RELAYED = 3;
+
+	private static final int SUB_CONN = 0;
+	private static final int SUB_SESSION = 1;
+	private static final int SUB_PLAYER = 2;
+	private static final int SUB_STREAM = 3;
+	private static final int SUB_SEQUENCE = 4;
 
 	private static final int LINK_A = 7;
 	private static final int LINK_B = 8;
@@ -76,13 +100,10 @@ public final class NativeLmp {
 	static native int clientPollOut(long handle, int[] meta, byte[] buffer);
 	static native int clientPollEvent(long handle, long[] meta, byte[] payload);
 	static native int clientPeerOpened(long handle, int link, long pair, int ipv4, int port, long now);
-	static native int clientPublishCovered(long handle, long stream, long newest, byte[] element, int length, long now, int[] outSent);
-	static native int clientPreviewCovered(long handle, long stream, long group, long newest, int element, byte[] payload, int length, int[] outSent);
-	static native int clientCoveredCheckpoint(long handle, long stream, long publisher, long coverage, long now);
+	static native int clientPublish(long handle, long stream, byte[] element, int length, long now, long[] outSequence);
+	static native int clientPreview(long handle, long stream, long group, long sequence, byte[] element, int length, long now, int[] outSent);
 	static native int clientPublisherCount(long handle, long stream);
 	static native int clientPublisherInfoBySession(long handle, long stream, long session, long[] out);
-	static native int clientPublisherLatest(long handle, long stream, long session, long now, byte[] buffer, long[] outSequence, int[] outLength);
-	static native int clientPublisherElement(long handle, long stream, long session, long sequence, byte[] buffer, int[] outLength);
 	static native int clientStreams(long handle, long[] out);
 	static native int clientState(long handle, long[] out);
 	static native long serverConnect(long handle, int conn, int player, int ipv4, int port);
@@ -91,8 +112,10 @@ public final class NativeLmp {
 	static native int serverInterest(long handle, int publisher, int subscriber, boolean on, long now);
 	static native int serverIntroduce(long handle, int publisher, int subscriber, long group, long now, long[] outPair);
 	static native int serverGrant(long handle, int publisher, int subscriber, long group, long now, long[] outGrant);
-	static native int serverCoverageStream(long handle, int conn, long stream, long sequence);
-	static native int serverRelayStream(long handle, int conn, long stream, long sequence, byte[] element, int length);
+	static native int serverCoverage(long handle, int conn, long stream, long sequence);
+	static native int serverRelay(long handle, int conn, long stream, long sequence, byte[] element, int length);
+	static native int serverPollSubmission(long handle, long[] meta, byte[] payload);
+	static native int serverVerdict(long handle, int conn, long stream, long sequence, boolean accepted, byte[] digest, int digestLength);
 	static native int serverService(long handle, long now);
 	static native int serverPollOut(long handle, int[] meta, byte[] buffer);
 	static native int serverState(long handle, long[] out);
@@ -103,11 +126,19 @@ public final class NativeLmp {
 	static native int serverGroups(long handle, long[] out);
 
 	private static long[] defaultConfig() {
-		return new long[] {4, 4, 8, 2, 10_000_000L, 3_000_000L, 100_000L, 30_000_000L, 30_000_000L, 10_000_000L, 30_000_000L, 1_000_000L, 5_000_000L};
+		return new long[] {4, 4, 8, 2, 10_000_000L, 3_000_000L, 100_000L, 30_000_000L, 30_000_000L, 10_000_000L, 30_000_000L};
 	}
 
 	private static void check(boolean condition, String message) {
 		if (!condition) throw new AssertionError(message);
+	}
+
+	private static byte[] sha256(byte[] data) {
+		try {
+			return MessageDigest.getInstance("SHA-256").digest(data);
+		} catch (Exception e) {
+			throw new AssertionError(e);
+		}
 	}
 
 	private static boolean pumpOnce(long server, long a, long b, long now) {
@@ -188,6 +219,31 @@ public final class NativeLmp {
 		}
 	}
 
+	private static void expectVerdict(long client, long[] meta, byte[] payload, long stream, long sequence,
+		boolean accepted, byte[] digest) {
+		check(pollEvent(client, meta, payload), "missing verdict stream " + stream + " seq " + sequence);
+		check(meta[EV_TYPE] == EVENT_VERDICT, "expected verdict event, got " + meta[EV_TYPE]);
+		check(meta[EV_STREAM] == stream && meta[EV_SEQUENCE] == sequence, "verdict identity mismatch");
+		check((meta[EV_ACCEPTED] != 0) == accepted, "verdict acceptance mismatch");
+		check((meta[EV_FLAGS] & 1) == (accepted ? 1 : 0), "verdict flags mismatch");
+		if (accepted) {
+			check(meta[EV_PAYLOAD_LEN] == 32, "accepted verdict digest length " + meta[EV_PAYLOAD_LEN]);
+			check(Arrays.equals(Arrays.copyOf(payload, 32), digest), "verdict digest mismatch");
+		} else {
+			check(meta[EV_PAYLOAD_LEN] == 0, "rejected verdict carried a payload");
+		}
+	}
+
+	private static void pollSubmission(long server, long[] meta, byte[] payload, int conn, long session,
+		int player, long stream, long sequence, byte[] expected) {
+		int got = serverPollSubmission(server, meta, payload);
+		check(got == 1, "missing submission status " + got);
+		check(meta[SUB_CONN] == conn && meta[SUB_SESSION] == session && meta[SUB_PLAYER] == player,
+			"submission identity mismatch");
+		check(meta[SUB_STREAM] == stream && meta[SUB_SEQUENCE] == sequence, "submission stream/sequence mismatch");
+		check(Arrays.equals(Arrays.copyOf(payload, expected.length), expected), "submission payload mismatch");
+	}
+
 	public static void main(String[] args) {
 		check(abiVersion() == ABI_VERSION, "ABI version mismatch: " + abiVersion());
 		long[] cfg = defaultConfig();
@@ -206,54 +262,52 @@ public final class NativeLmp {
 
 			long[] state = new long[CLIENT_STATE_WORDS];
 			check(clientState(a, state) == OK, "clientState status");
-			check(state[2] == 1 && state[0] != 0, "client a was not welcomed");
-			long sessionA = state[0];
-			check(clientState(b, state) == OK && state[2] == 1 && state[0] != 0, "client b was not welcomed");
-			long sessionB = state[0];
+			check(state[CS_WELCOMED] == 1 && state[CS_SESSION] != 0, "client a was not welcomed");
+			long sessionA = state[CS_SESSION];
+			check(clientState(b, state) == OK && state[CS_WELCOMED] == 1 && state[CS_SESSION] != 0,
+				"client b was not welcomed");
+			long sessionB = state[CS_SESSION];
 
 			long[] session = new long[SESSION_WORDS];
-			check(serverSession(server, 1, session) == 1 && session[5] == 1, "server session a hello");
+			check(serverSession(server, 1, session) == 1 && session[5] == 1 && session[11] == 1,
+				"server session a hello");
 			check(session[2] == sessionA, "session id mismatch");
-			check(session[6] == 0 && session[12] == 0 && session[13] == 1,
-				"decided operations must not be offered by the stream 1/3/4 preview server");
 			long[] sessionBOut = new long[SESSION_WORDS];
 			check(serverSession(server, 2, sessionBOut) == 1 && sessionBOut[5] == 1, "server session b hello");
 			check(sessionBOut[2] == sessionB, "session b id mismatch");
 
-			// The server advertises COVERED streams 1, 3 and 4 with their fixed element semantics, and no stream 2.
+			// The server advertises element streams 1, 3 and 4 with their fixed element semantics.
 			long[] streams = new long[16 * STREAM_WORDS];
 			int streamRows = clientStreams(a, streams);
 			check(streamRows == 3, "advertised stream count " + streamRows);
-			boolean seen1 = false, seen2 = false, seen3 = false, seen4 = false;
+			boolean seen1 = false, seen3 = false, seen4 = false;
 			for (int i = 0; i < streamRows; i++) {
 				int o = i * STREAM_WORDS;
 				long id = streams[o + ST_STREAM];
-				check(streams[o + ST_POLICY] == 3, "advertised stream policy for " + id);
 				if (id == MOVEMENT_STREAM) {
 					seen1 = true;
-					check(streams[o + ST_PAYLOAD_BOUND] == 3 * MOVEMENT_ELEMENT, "movement payload bound");
 					check(streams[o + ST_ELEMENT] == MOVEMENT_ELEMENT, "movement element size");
+					check(streams[o + ST_PAYLOAD_BOUND] == 3 * MOVEMENT_ELEMENT, "movement payload bound");
 				} else if (id == BLOCK_STREAM) {
 					seen3 = true;
-					check(streams[o + ST_PAYLOAD_BOUND] == 3 * BLOCK_ELEMENT, "block payload bound");
 					check(streams[o + ST_ELEMENT] == BLOCK_ELEMENT, "block element size");
+					check(streams[o + ST_PAYLOAD_BOUND] == 3 * BLOCK_ELEMENT, "block payload bound");
 				} else if (id == STATUS_STREAM) {
 					seen4 = true;
-					check(streams[o + ST_PAYLOAD_BOUND] == 3 * STATUS_ELEMENT, "status payload bound");
 					check(streams[o + ST_ELEMENT] == STATUS_ELEMENT, "status element size");
-				} else if (id == OPERATION_STREAM) {
-					seen2 = true;
+					check(streams[o + ST_PAYLOAD_BOUND] == 3 * STATUS_ELEMENT, "status payload bound");
 				}
 				check(streams[o + ST_PUBLISHERS] == 0, "fresh publisher count");
+				check(streams[o + ST_GROUPS] == 0, "direct streams have no fixed groups");
 			}
-			check(seen1 && seen3 && seen4 && !seen2, "stream 1/3/4 advertisement");
+			check(seen1 && seen3 && seen4, "stream 1/3/4 advertisement");
 
+			long[] outSequence = new long[1];
 			int[] sentOut = new int[1];
 			byte[] small = new byte[4];
-			int status = clientPublishCovered(a, OPERATION_STREAM, 1, small, small.length, now, sentOut);
-			check(status != OK && sentOut[0] == 0, "stream 2 publish was accepted");
-			status = clientPublishCovered(a, BLOCK_STREAM, 1, new byte[5], 5, now, sentOut);
-			check(status != OK && sentOut[0] == 0, "wrong block element size accepted");
+			check(clientPublish(a, 2, small, small.length, now, outSequence) != OK, "stream 2 publish accepted");
+			check(clientPublish(a, BLOCK_STREAM, new byte[5], 5, now, outSequence) != OK,
+				"wrong block element size accepted");
 
 			check(serverInterest(server, 1, 2, true, now) == OK, "interest failed");
 			pump(server, a, b, now);
@@ -266,90 +320,122 @@ public final class NativeLmp {
 			check(clientPeerOpened(a, LINK_A, pairOut[0], PEER_IPV4, 40001, now) == OK, "peer opened a failed");
 			check(clientPeerOpened(b, LINK_B, pairOut[0], PEER_IPV4, 40000, now) == OK, "peer opened b failed");
 			pump(server, a, b, now);
-			check(clientState(a, state) == OK && state[39] == 1, "client a grant count " + state[39]);
-			check(clientState(b, state) == OK && state[39] == 1, "client b grant count " + state[39]);
+			check(clientState(a, state) == OK && state[CS_GRANT_COUNT] == 1, "client a grant count");
+			check(clientState(b, state) == OK && state[CS_GRANT_COUNT] == 1, "client b grant count");
 
 			long[] evMeta = new long[EVENT_META_WORDS];
 			byte[] evPayload = new byte[256];
-			byte[] outBuffer = new byte[STATUS_ELEMENT];
-			long[] outSequence = new long[1];
-			int[] outLength = new int[1];
+			check(pollEvent(a, evMeta, evPayload) && evMeta[EV_TYPE] == EVENT_GRANT, "client a grant event");
+			check(pollEvent(b, evMeta, evPayload) && evMeta[EV_TYPE] == EVENT_GRANT, "client b grant event");
+			long[] subMeta = new long[SUBMISSION_META_WORDS];
+			byte[] subPayload = new byte[256];
 			long[] pubInfo = new long[PUBLISHER_WORDS];
 
-			// Stream 3: direct preview -> authoritative coverage.
+			// Stream 3: publish -> submission notification -> preview -> digest verdict -> coverage.
 			byte[] block = new byte[BLOCK_ELEMENT];
 			for (int i = 0; i < block.length; i++) block[i] = (byte)(i + 1);
-			check(clientPublishCovered(a, BLOCK_STREAM, 1, block, BLOCK_ELEMENT, now, sentOut) == OK && sentOut[0] == 1,
-				"block publish failed");
+			check(clientPublish(a, BLOCK_STREAM, block, BLOCK_ELEMENT, now, outSequence) == OK
+				&& outSequence[0] == 1, "block publish failed");
 			pump(server, a, b, now);
+			pollSubmission(server, subMeta, subPayload, 1, sessionA, 101, BLOCK_STREAM, 1, block);
 			expectEvent(b, evMeta, evPayload, EVENT_PREVIEW, BLOCK_STREAM, 1, BLOCK_ELEMENT, BLOCK_ELEMENT, block);
+			byte[] digest = sha256(block);
+			check(serverVerdict(server, 1, BLOCK_STREAM, 1, true, digest, digest.length) == OK, "verdict failed");
+			check(serverCoverage(server, 1, BLOCK_STREAM, 1) == OK, "coverage failed");
+			pump(server, a, b, now);
+			expectVerdict(b, evMeta, evPayload, BLOCK_STREAM, 1, true, digest);
+			expectEvent(b, evMeta, evPayload, EVENT_COVERAGE, BLOCK_STREAM, 1, BLOCK_ELEMENT, 0, null);
+			expectVerdict(a, evMeta, evPayload, BLOCK_STREAM, 1, true, digest);
 			check(clientPublisherCount(b, BLOCK_STREAM) == 1, "block publisher count");
 			check(clientPublisherInfoBySession(b, BLOCK_STREAM, sessionA, pubInfo) == 1, "block publisher info");
-			check(pubInfo[PUB_SESSION] == sessionA && pubInfo[PUB_COVERAGE] == 0 && pubInfo[PUB_NEWEST] == 1
-				&& pubInfo[PUB_LAST_RELAYED] == 0, "block publisher info values");
-			check(clientPublisherLatest(b, BLOCK_STREAM, sessionA, now, outBuffer, outSequence, outLength) == 1
-				&& outSequence[0] == 1 && outLength[0] == BLOCK_ELEMENT, "block latest query");
-			check(Arrays.equals(Arrays.copyOf(outBuffer, BLOCK_ELEMENT), block), "block latest bytes");
-			check(clientPublisherElement(b, BLOCK_STREAM, sessionA, 1, outBuffer, outLength) == 1
-				&& outLength[0] == BLOCK_ELEMENT, "block element query");
-			check(serverCoverageStream(server, 1, BLOCK_STREAM, 1) == OK, "block coverage failed");
-			check(serverCoverageStream(server, 1, OPERATION_STREAM, 1) != OK, "stream 2 coverage accepted");
-			pump(server, a, b, now);
-			expectEvent(b, evMeta, evPayload, EVENT_CHECKPOINT, BLOCK_STREAM, 1, BLOCK_ELEMENT, 0, null);
-			check(clientPublisherInfoBySession(b, BLOCK_STREAM, sessionA, pubInfo) == 1 && pubInfo[PUB_COVERAGE] == 1,
-				"block coverage not applied");
-			check(clientPublisherLatest(b, BLOCK_STREAM, sessionA, now, outBuffer, outSequence, outLength) == 0,
-				"covered block preview still returned");
+			check(pubInfo[PUB_SESSION] == sessionA && pubInfo[PUB_COVERAGE] == 1 && pubInfo[PUB_NEWEST] == 1,
+				"block publisher info values");
+			check(clientState(b, state) == OK && state[CS_COVERAGE_RECEIVED] == 1, "coverage metric");
 
-			// Stream 1: the original movement element still works on the same peer route.
+			// Mismatching and empty digests offered as accepted are relayed as rejections.
+			check(clientPublish(a, BLOCK_STREAM, block, BLOCK_ELEMENT, now, outSequence) == OK
+				&& outSequence[0] == 2, "block publish 2 failed");
+			pump(server, a, b, now);
+			pollSubmission(server, subMeta, subPayload, 1, sessionA, 101, BLOCK_STREAM, 2, block);
+			expectEvent(b, evMeta, evPayload, EVENT_PREVIEW, BLOCK_STREAM, 2, BLOCK_ELEMENT, BLOCK_ELEMENT, block);
+			byte[] wrong = digest.clone();
+			wrong[0] ^= 0x55;
+			check(serverVerdict(server, 1, BLOCK_STREAM, 2, true, wrong, wrong.length) == OK, "wrong verdict");
+			pump(server, a, b, now);
+			expectVerdict(b, evMeta, evPayload, BLOCK_STREAM, 2, false, null);
+			expectVerdict(a, evMeta, evPayload, BLOCK_STREAM, 2, false, null);
+			check(clientPublish(a, BLOCK_STREAM, block, BLOCK_ELEMENT, now, outSequence) == OK
+				&& outSequence[0] == 3, "block publish 3 failed");
+			pump(server, a, b, now);
+			pollSubmission(server, subMeta, subPayload, 1, sessionA, 101, BLOCK_STREAM, 3, block);
+			expectEvent(b, evMeta, evPayload, EVENT_PREVIEW, BLOCK_STREAM, 3, BLOCK_ELEMENT, BLOCK_ELEMENT, block);
+			check(serverVerdict(server, 1, BLOCK_STREAM, 3, true, null, 0) == OK, "empty digest verdict");
+			pump(server, a, b, now);
+			expectVerdict(b, evMeta, evPayload, BLOCK_STREAM, 3, false, null);
+			expectVerdict(a, evMeta, evPayload, BLOCK_STREAM, 3, false, null);
+
+			// Explicit rejection and a second accepted element.
+			check(clientPublish(a, BLOCK_STREAM, block, BLOCK_ELEMENT, now, outSequence) == OK
+				&& outSequence[0] == 4, "block publish 4 failed");
+			pump(server, a, b, now);
+			pollSubmission(server, subMeta, subPayload, 1, sessionA, 101, BLOCK_STREAM, 4, block);
+			expectEvent(b, evMeta, evPayload, EVENT_PREVIEW, BLOCK_STREAM, 4, BLOCK_ELEMENT, BLOCK_ELEMENT, block);
+			check(serverVerdict(server, 1, BLOCK_STREAM, 4, false, digest, digest.length) == OK, "reject verdict");
+			pump(server, a, b, now);
+			expectVerdict(b, evMeta, evPayload, BLOCK_STREAM, 4, false, null);
+			expectVerdict(a, evMeta, evPayload, BLOCK_STREAM, 4, false, null);
+			check(clientPublish(a, BLOCK_STREAM, block, BLOCK_ELEMENT, now, outSequence) == OK
+				&& outSequence[0] == 5, "block publish 5 failed");
+			pump(server, a, b, now);
+			pollSubmission(server, subMeta, subPayload, 1, sessionA, 101, BLOCK_STREAM, 5, block);
+			expectEvent(b, evMeta, evPayload, EVENT_PREVIEW, BLOCK_STREAM, 5, BLOCK_ELEMENT, BLOCK_ELEMENT, block);
+			check(serverVerdict(server, 1, BLOCK_STREAM, 5, true, digest, digest.length) == OK, "accept verdict 5");
+			pump(server, a, b, now);
+			expectVerdict(b, evMeta, evPayload, BLOCK_STREAM, 5, true, digest);
+			expectVerdict(a, evMeta, evPayload, BLOCK_STREAM, 5, true, digest);
+
+			// A preview at or below coverage is dropped by client validation.
+			check(clientPreview(a, BLOCK_STREAM, sessionA, 1, block, BLOCK_ELEMENT, now, sentOut) == OK
+				&& sentOut[0] == 1, "late preview send failed");
+			pump(server, a, b, now);
+			check(clientState(b, state) == OK && state[CS_PREVIEWS_LATE] >= 1, "late preview not counted");
+
+			// Stream-aware relay validates elements and reaches relay-mode subscribers.
+			check(serverRelay(server, 1, BLOCK_STREAM, 6, block, BLOCK_ELEMENT) == OK, "block relay failed");
+			check(serverRelay(server, 1, BLOCK_STREAM, 7, block, 5) != OK, "bad relay element size accepted");
+			check(serverRelay(server, 1, 2, 1, small, small.length) != OK, "stream 2 relay accepted");
+			pump(server, a, b, now);
+			expectEvent(b, evMeta, evPayload, EVENT_PREVIEW, BLOCK_STREAM, 6, BLOCK_ELEMENT, BLOCK_ELEMENT, block);
+			check(clientPublisherInfoBySession(b, BLOCK_STREAM, sessionA, pubInfo) == 1
+				&& pubInfo[PUB_NEWEST] == 6 && pubInfo[PUB_LAST_RELAYED] > 0, "relayed publisher info");
+
+			// Stream 1 movement and stream 4 status elements work on the same route.
 			byte[] movement = new byte[MOVEMENT_ELEMENT];
 			for (int i = 0; i < movement.length; i++) movement[i] = (byte)(i + 11);
-			check(clientPublishCovered(a, MOVEMENT_STREAM, 1, movement, MOVEMENT_ELEMENT, now, sentOut) == OK
-				&& sentOut[0] == 1, "movement publish failed");
+			check(clientPublish(a, MOVEMENT_STREAM, movement, MOVEMENT_ELEMENT, now, outSequence) == OK
+				&& outSequence[0] == 1, "movement publish failed");
 			pump(server, a, b, now);
+			pollSubmission(server, subMeta, subPayload, 1, sessionA, 101, MOVEMENT_STREAM, 1, movement);
 			expectEvent(b, evMeta, evPayload, EVENT_PREVIEW, MOVEMENT_STREAM, 1, MOVEMENT_ELEMENT, MOVEMENT_ELEMENT, movement);
-			check(serverCoverageStream(server, 1, MOVEMENT_STREAM, 1) == OK, "movement coverage failed");
+			byte[] moveDigest = sha256(movement);
+			check(serverVerdict(server, 1, MOVEMENT_STREAM, 1, true, moveDigest, moveDigest.length) == OK, "move verdict");
+			check(serverCoverage(server, 1, MOVEMENT_STREAM, 1) == OK, "move coverage");
 			pump(server, a, b, now);
-			expectEvent(b, evMeta, evPayload, EVENT_CHECKPOINT, MOVEMENT_STREAM, 1, MOVEMENT_ELEMENT, 0, null);
+			expectVerdict(b, evMeta, evPayload, MOVEMENT_STREAM, 1, true, moveDigest);
+			expectEvent(b, evMeta, evPayload, EVENT_COVERAGE, MOVEMENT_STREAM, 1, MOVEMENT_ELEMENT, 0, null);
+			expectVerdict(a, evMeta, evPayload, MOVEMENT_STREAM, 1, true, moveDigest);
 
-			// Stream 4: status preview expires without coverage, reporting stream and element size.
 			byte[] statusBytes = new byte[STATUS_ELEMENT];
 			for (int i = 0; i < statusBytes.length; i++) statusBytes[i] = (byte)(i + 21);
-			check(clientPublishCovered(a, STATUS_STREAM, 1, statusBytes, STATUS_ELEMENT, now, sentOut) == OK
-				&& sentOut[0] == 1, "status publish failed");
+			check(clientPublish(a, STATUS_STREAM, statusBytes, STATUS_ELEMENT, now, outSequence) == OK
+				&& outSequence[0] == 1, "status publish failed");
 			pump(server, a, b, now);
+			pollSubmission(server, subMeta, subPayload, 1, sessionA, 101, STATUS_STREAM, 1, statusBytes);
 			expectEvent(b, evMeta, evPayload, EVENT_PREVIEW, STATUS_STREAM, 1, STATUS_ELEMENT, STATUS_ELEMENT, statusBytes);
-			check(clientPublisherLatest(b, STATUS_STREAM, sessionA, now, outBuffer, outSequence, outLength) == 1
-				&& outSequence[0] == 1 && outLength[0] == STATUS_ELEMENT, "status latest query");
-			long later = now + 1_500_000L;
-			check(clientService(a, now) == OK, "clientService a failed");
-			check(clientService(b, later) == OK, "clientService b failed");
-			boolean sawExpire = false;
-			for (int i = 0; i < 8; i++) {
-				if (!pollEvent(b, evMeta, evPayload)) break;
-				if (evMeta[EV_TYPE] == EVENT_EXPIRE) {
-					check(evMeta[EV_STREAM] == STATUS_STREAM && evMeta[EV_SEQUENCE] == 1
-						&& evMeta[EV_ELEMENT] == STATUS_ELEMENT, "unexpected expire event");
-					sawExpire = true;
-					break;
-				}
-			}
-			check(sawExpire, "status preview expiry event missing");
-			check(clientPublisherLatest(b, STATUS_STREAM, sessionA, later, outBuffer, outSequence, outLength) == 0,
-				"expired status preview still returned");
-
-			// Local checkpoint API is stream-aware.
-			check(clientCoveredCheckpoint(b, BLOCK_STREAM, sessionA, 2, now) == OK, "client checkpoint failed");
-			expectEvent(b, evMeta, evPayload, EVENT_CHECKPOINT, BLOCK_STREAM, 2, BLOCK_ELEMENT, 0, null);
-			check(clientPublisherInfoBySession(b, BLOCK_STREAM, sessionA, pubInfo) == 1 && pubInfo[PUB_COVERAGE] == 2,
-				"client checkpoint not applied");
-
-			// Stream-aware relay validates stream/element and reaches relay-mode subscribers.
-			check(serverRelayStream(server, 1, BLOCK_STREAM, 3, block, BLOCK_ELEMENT) == OK, "block relay failed");
-			check(serverRelayStream(server, 1, BLOCK_STREAM, 4, block, 5) != OK, "bad relay element size accepted");
-			check(serverRelayStream(server, 1, OPERATION_STREAM, 3, small, small.length) != OK, "stream 2 relay accepted");
+			check(serverVerdict(server, 1, STATUS_STREAM, 1, false, null, 0) == OK, "status reject");
 			pump(server, a, b, now);
-			expectEvent(b, evMeta, evPayload, EVENT_PREVIEW, BLOCK_STREAM, 3, BLOCK_ELEMENT, BLOCK_ELEMENT, block);
+			expectVerdict(b, evMeta, evPayload, STATUS_STREAM, 1, false, null);
+			expectVerdict(a, evMeta, evPayload, STATUS_STREAM, 1, false, null);
 
 			long[] members = new long[512 * MEMBER_WORDS];
 			int memberCount = serverMembers(server, members);
@@ -373,7 +459,10 @@ public final class NativeLmp {
 			long[] sessions = new long[256 * SESSION_WORDS];
 			check(serverSessions(server, sessions) == 2, "sessions query");
 			long[] metrics = new long[SERVER_METRIC_WORDS];
-			check(serverMetrics(server, metrics) == OK && metrics[6] == 0, "server metrics");
+			check(serverMetrics(server, metrics) == OK, "server metrics status");
+			check(metrics[SM_SUBMISSIONS] == 7 && metrics[SM_VERDICTS] == 7, "submission/verdict metrics");
+			check(metrics[SM_ACCEPTED] == 3 && metrics[SM_REJECTED] == 4, "accepted/rejected metrics");
+			check(metrics[SM_MISMATCHES] == 2 && metrics[SM_INVALID] == 1, "mismatch/invalid metrics");
 
 			check(serverReceive(server, 1, 3, new byte[0], 0, now) < 0, "malformed length accepted");
 			check(clientStart(0) < 0, "null client handle accepted");
