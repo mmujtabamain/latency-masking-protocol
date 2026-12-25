@@ -17,27 +17,20 @@ Fabric mod integration for the reduced LMP client-preview surface.
   owner-thread wrappers that drain native outboxes/events into bounded Java queues.
   `CoreServer` also exposes `setTiming` / `advertiseTiming` wrappers over
   `lmp_server_set_timing` / `lmp_server_advertise_timing`.
-- **Client:** `ClientLmp` owns one `LmpClientSession` per play join. It registers
-  `lmp-netplay:lmp` and `lmp-netplay:seq`, starts a direct `PeerLinkManager` listener before
-  HELLO, publishes local movement/status/predicted-block observations (streams 1/3/4) through
-  `publish_covered` plus upstream `lmp-netplay:seq`, drains peer events/dials/hangups on the
-  client thread, and maps core events into `PreviewPolicy`.
-- **Client apply:** `ClientPreviewHooks` and the client mixins apply remote movement previews
-  through the player's vanilla interpolation handler (smooth render interpolation, walking/body/head
-  animation) with direct pose/flags/on-ground application; genuine authoritative replacements and
-  coverage/expiry/route-loss restores cancel interpolation and snap directly. Literal block apply
-  (`UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE` only), status living-flags/hand-stack setters, and
-  authoritative replacement barriers/coverage/expiry/restore are direct. Local player state is
-  never written. A tail hook re-applies the active preview's pose/shared flags after delayed
-  entity-data updates so pose doesn't flicker back.
-- **Movement reconciliation** uses the publisher's stream 1 sequence. Fabric handles the
-  marker after preceding vanilla actions on the ordered game connection. At tick end the
-  server sends tracking clients its resulting pose and latest processed sequence in
-  `lmp-mc:movement-result` before native coverage. Multiple movements in one tick share
-  that cumulative result. Vanilla deltas still advance the position codec and rollback base.
-  A result through X leaves a newer preview visible. Once covered, a matching pose keeps
-  its interpolation and a mismatch restores the server pose, even if vanilla skipped its
-  movement broadcast. Explicit teleports take effect immediately.
+- **Client events** come from immutable snapshots taken at the start of a vanilla send.
+  At send return, `PreviewPacketFilter` dispatches registered serverbound packets on the
+  client thread. The asynchronous capture worker is outside the publication path.
+- **Publication** uses a per-stream sequence. The vanilla action goes first, followed by
+  its `lmp-netplay:seq` marker. The native `preview_covered` call sends just the current
+  element on ordered TCP peer links. A newly subscribed viewer never needs to replay a
+  previous click to receive the next one.
+- **Reconciliation** uses one bounded `PacketReconciler` per play session. The key is
+  `(publisher entity ID, stream, sequence)`. Successful application records the affected
+  fields and immutable preview bytes. Vanilla updates maintain the latest authoritative
+  values independently. An accepted verdict removes the packet without a second write.
+  Rejection, expiry or route loss restores the current server values only for fields still
+  owned by that packet. Explicit teleports take priority. Coverage filters late arrivals
+  independently of the per-packet verdict.
 - **Server:** `ServerLmp` / `LmpServerSession` run one `CoreServer` per server run, connect and
   disconnect players, feed upstream records from typed play receivers on the server thread,
   derive player tracking interest from Fabric's `EntityTrackingEvents` (clientbound player spawn
@@ -45,6 +38,38 @@ Fabric mod integration for the reduced LMP client-preview surface.
   direct-preview admission (plus mesh/random mode support and caps), emit per-stream coverage at
   tick end, and drain outbox records to each player's `LmpPayload`.
   Stream 2, relay and gameplay simulation are not wired.
+
+## Minecraft event binding
+
+Use this build on both clients and the server. The mod extends the base COVERED binding
+with a clientbound `lmp-mc:verdict` and tagged player actions. The native ABI and
+stream sizes are unchanged. Vanilla remains responsible for all gameplay effects.
+
+| Captured event | Peer preview |
+| --- | --- |
+| Move player | Position and rotation via vanilla interpolation on stream 1 |
+| Use item, use on block, player action | Predicted block on stream 3 when the vanilla action sequence matches |
+| Held slot, use, interaction, player action | Changed use flags and hands on stream 4 |
+| Player input | Shift press or release, including when stationary |
+| Punch | One main-hand attack animation per punch packet |
+| Use item, use on block, interact | Interaction animation for the indicated hand |
+
+Stream 4 retains the 123-byte status format. Discrete actions use a first byte of
+`0x80` (sneak), `0x81` (stand), `0x82` (punch), `0x83` (main-hand use) or
+`0x84` (off-hand use) followed by 122 zero bytes. A use packet can predict a swing
+that vanilla declines. The server checks whether the corresponding handler actually
+started a new swing. The client suppresses matching vanilla swing echoes while the
+preview is pending. Damage, inventory changes and other side effects stay with vanilla.
+
+The server checks each marker against the outcome of the preceding vanilla action.
+The verdict carries the publisher ID (varint), stream (byte), sequence (varlong) and
+length-prefixed digest. An empty digest rejects the preview. Success carries the SHA-256
+digest of the checked element so a different peer payload cannot pass under that ID.
+The verdict contains no rollback state. Pending previews expire after eight seconds.
+
+To add a vanilla trigger for an existing effect, register its snapshot class in
+`PreviewPacketFilter`. New types of effects also need an encoding, a client display
+adapter and a server outcome check. All effects use the same pending packet queue.
 
 ## Settings
 
@@ -261,8 +286,8 @@ in-game pass:
    and direct correction on rejection, expiry or revocation.
 5. Literal block-state stream 3 preview with no neighbor/redstone/sound/particle/block-entity
    effects, and direct reversion on a rejected or overridden placement.
-6. Status stream 4 living flags/hand stacks (over-60-byte stacks omitted) and no health/inventory
-   changes.
+6. Status stream 4 living flags and hands, stationary Shift press/release, repeated punches
+   and both use hands. Check for a single swing per click with a one-second server delay.
 7. Live `lmp` toggling without rejoin (off restores previews/links and server grants; on
    re-grants without rejoining), repeated toggles, and toggles during respawn/world change/
    disconnect.
