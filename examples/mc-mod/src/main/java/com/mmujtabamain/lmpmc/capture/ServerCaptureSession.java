@@ -4,9 +4,9 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
- * Minecraft-free server capture lifecycle: one middleware, owner-thread intake and owner-thread
- * pump per server run. Starting/stopping a server replaces the whole session, which guarantees
- * taps, queues and the worker thread from an earlier run cannot leak into the next one.
+ * Minecraft-free server capture lifecycle: one middleware, owner-thread intake and owner-thread pump per server run.
+ * Starting/stopping a server replaces the whole session, which guarantees taps, queues and the worker thread from an
+ * earlier run cannot leak into the next one.
  */
 public final class ServerCaptureSession implements AutoCloseable
 {
@@ -23,12 +23,14 @@ public final class ServerCaptureSession implements AutoCloseable
 
     public ServerCaptureSession(Thread ownerThread, Consumer<PacketSnapshot> ownerSink)
     {
-        this(ownerThread, DEFAULT_CONNECTION_QUEUE_CAPACITY, DEFAULT_OWNER_INTAKE_CAPACITY,
-            DEFAULT_WORKER_NAME, ownerSink);
+        this(
+                ownerThread, DEFAULT_CONNECTION_QUEUE_CAPACITY, DEFAULT_OWNER_INTAKE_CAPACITY,
+                DEFAULT_WORKER_NAME, ownerSink
+        );
     }
 
     public ServerCaptureSession(Thread ownerThread, int connectionQueueCapacity, int ownerIntakeCapacity,
-        String workerName, Consumer<PacketSnapshot> ownerSink)
+                                String workerName, Consumer<PacketSnapshot> ownerSink)
     {
         this.ownerThread = Objects.requireNonNull(ownerThread, "ownerThread");
         Objects.requireNonNull(ownerSink, "ownerSink");

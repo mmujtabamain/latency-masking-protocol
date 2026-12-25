@@ -9,8 +9,8 @@ import java.util.function.Consumer;
  * Bounded owner-thread hand-off for observer-produced preview elements.
  *
  * <p>Unlike packet snapshots, observations are only produced on the client owner thread by the
- * read-only observers, but the same non-blocking offer/drain and owner-thread drain contract is
- * kept so later LMP policy wiring stays on the owner thread.</p>
+ * read-only observers, but the same non-blocking offer/drain and owner-thread drain contract is kept so later LMP
+ * policy wiring stays on the owner thread.</p>
  */
 public final class ObservationIntake
 {

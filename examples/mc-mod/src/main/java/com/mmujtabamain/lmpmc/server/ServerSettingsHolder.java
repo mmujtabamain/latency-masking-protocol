@@ -3,8 +3,9 @@ package com.mmujtabamain.lmpmc.server;
 import com.mmujtabamain.lmpmc.config.ConfigPaths;
 import com.mmujtabamain.lmpmc.config.ServerSettings;
 import com.mmujtabamain.lmpmc.config.SettingsStore;
-import java.nio.file.Path;
 import net.fabricmc.loader.api.FabricLoader;
+
+import java.nio.file.Path;
 
 /** Loads/saves the dedicated/integrated server settings under config/lmp-mc/server.json. */
 public final class ServerSettingsHolder

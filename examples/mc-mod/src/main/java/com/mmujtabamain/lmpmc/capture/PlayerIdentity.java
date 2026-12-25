@@ -3,8 +3,8 @@ package com.mmujtabamain.lmpmc.capture;
 import java.util.Objects;
 
 /**
- * Immutable copy of the player identity bound to a server connection at join time.
- * The hook thread can read this without touching mutable server state.
+ * Immutable copy of the player identity bound to a server connection at join time. The hook thread can read this
+ * without touching mutable server state.
  */
 public record PlayerIdentity(long entityId, String uuid)
 {

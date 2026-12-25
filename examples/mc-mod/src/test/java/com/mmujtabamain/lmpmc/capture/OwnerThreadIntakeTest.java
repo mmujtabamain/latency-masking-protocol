@@ -1,15 +1,12 @@
 package com.mmujtabamain.lmpmc.capture;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class OwnerThreadIntakeTest
 {
@@ -19,10 +16,12 @@ class OwnerThreadIntakeTest
         OwnerThreadIntake intake = new OwnerThreadIntake(64);
         Thread owner = Thread.currentThread();
         AtomicReference<Thread> handlerThread = new AtomicReference<>();
-        try (CaptureMiddleware middleware = new CaptureMiddleware(snapshot -> {
-            handlerThread.set(Thread.currentThread());
-            assertTrue(intake.offer(snapshot));
-        }, 64, "test-owner-worker", true))
+        try (CaptureMiddleware middleware = new CaptureMiddleware(
+                snapshot -> {
+                    handlerThread.set(Thread.currentThread());
+                    assertTrue(intake.offer(snapshot));
+                }, 64, "test-owner-worker", true
+        ))
         {
             ConnectionTap tap = middleware.attach(CaptureMask.OUTBOUND);
             for (int i = 1; i <= 20; i++)
@@ -55,7 +54,7 @@ class OwnerThreadIntakeTest
     }
 
     @Test
-    void ownerIntakeOverflowIsBoundedAndCounted() 
+    void ownerIntakeOverflowIsBoundedAndCounted()
     {
         OwnerThreadIntake intake = new OwnerThreadIntake(2);
         assertTrue(intake.offer(new PacketSnapshot.Generic(1, 1, WireFlow.SERVERBOUND, "test")));
@@ -68,7 +67,7 @@ class OwnerThreadIntakeTest
     }
 
     @Test
-    void ownerDrainIsolatesSinkExceptions() 
+    void ownerDrainIsolatesSinkExceptions()
     {
         OwnerThreadIntake intake = new OwnerThreadIntake(8);
         for (int i = 1; i <= 4; i++)
@@ -87,23 +86,25 @@ class OwnerThreadIntakeTest
     }
 
     @Test
-    void policyGatesRunOnOwnerThreadAndKeepDuplicatesOutOfSink() 
+    void policyGatesRunOnOwnerThreadAndKeepDuplicatesOutOfSink()
     {
         OwnerThreadIntake intake = new OwnerThreadIntake(16);
         Thread owner = Thread.currentThread();
         List<Long> preHandled = new ArrayList<>();
         List<Long> sunk = new ArrayList<>();
         AtomicReference<Thread> gateThread = new AtomicReference<>();
-        OwnerThreadCapturePump pump = new OwnerThreadCapturePump(intake,
-            snapshot -> snapshot.sequence() % 2 == 0,
-            snapshot -> {
-                gateThread.set(Thread.currentThread());
-                preHandled.add(snapshot.sequence());
-            },
-            snapshot -> {
-                assertSame(owner, Thread.currentThread());
-                sunk.add(snapshot.sequence());
-            });
+        OwnerThreadCapturePump pump = new OwnerThreadCapturePump(
+                intake,
+                snapshot -> snapshot.sequence() % 2 == 0,
+                snapshot -> {
+                    gateThread.set(Thread.currentThread());
+                    preHandled.add(snapshot.sequence());
+                },
+                snapshot -> {
+                    assertSame(owner, Thread.currentThread());
+                    sunk.add(snapshot.sequence());
+                }
+        );
         for (int i = 1; i <= 4; i++)
             intake.offer(new PacketSnapshot.Generic(1, i, WireFlow.SERVERBOUND, "test"));
 

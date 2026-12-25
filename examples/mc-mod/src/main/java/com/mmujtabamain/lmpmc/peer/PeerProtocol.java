@@ -2,11 +2,10 @@ package com.mmujtabamain.lmpmc.peer;
 
 /**
  * Wire constants for direct peer links (docs/spec/lmp.md section 10.2).
- *
- * A peer TCP connection uses Minecraft's varint-21 frame length prefix. The dialer's first frame
- * is the raw 4-byte {@link #PEER_VERSION}; every later frame is one channel byte followed by one
- * whole LMP record (4..1200 bytes). Record contents stay opaque here: LMP decoding and policy
- * live outside the transport.
+ * <p>
+ * A peer TCP connection uses Minecraft's varint-21 frame length prefix. The dialer's first frame is the raw 4-byte
+ * {@link #PEER_VERSION}; every later frame is one channel byte followed by one whole LMP record (4..1200 bytes). Record
+ * contents stay opaque here: LMP decoding and policy live outside the transport.
  */
 public final class PeerProtocol
 {

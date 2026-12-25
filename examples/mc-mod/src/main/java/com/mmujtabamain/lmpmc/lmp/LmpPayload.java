@@ -1,7 +1,6 @@
 package com.mmujtabamain.lmpmc.lmp;
 
 import com.mmujtabamain.lmpmc.capture.OwnedBytes;
-import java.util.Objects;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -9,13 +8,15 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
+import java.util.Objects;
+
 /**
  * Minimal Minecraft custom-payload binding for LMP (docs/spec/lmp.md section 10.2).
- *
- * Body layout: one channel byte (0..4) followed by one whole LMP record (4..1200 bytes). The
- * payload carries bytes only; protocol decoding/action handling and any sender/receiver live
- * outside this branch. Registration is performed for both play directions in the main entrypoint
- * so both client and server capture see the typed payload instead of a DiscardedPayload.
+ * <p>
+ * Body layout: one channel byte (0..4) followed by one whole LMP record (4..1200 bytes). The payload carries bytes
+ * only; protocol decoding/action handling and any sender/receiver live outside this branch. Registration is performed
+ * for both play directions in the main entrypoint so both client and server capture see the typed payload instead of a
+ * DiscardedPayload.
  */
 public record LmpPayload(int channel, OwnedBytes record) implements CustomPacketPayload
 {
@@ -34,8 +35,8 @@ public record LmpPayload(int channel, OwnedBytes record) implements CustomPacket
     public static final int MAX_BODY_BYTES = 1 + PACKET_CEILING;
     public static final int MIN_BODY_BYTES = 1 + MIN_RECORD_BYTES;
 
-    public static final StreamCodec<RegistryFriendlyByteBuf, LmpPayload> STREAM_CODEC =
-        CustomPacketPayload.codec((payload, buf) -> payload.write(buf), LmpPayload::decode);
+    public static final StreamCodec<RegistryFriendlyByteBuf, LmpPayload> STREAM_CODEC = //
+            CustomPacketPayload.codec(LmpPayload::write, LmpPayload::decode);
 
     private static volatile boolean registered;
 
@@ -47,7 +48,7 @@ public record LmpPayload(int channel, OwnedBytes record) implements CustomPacket
         if (length < MIN_RECORD_BYTES || length > PACKET_CEILING)
         {
             throw new IllegalArgumentException(
-                "LMP record length must be " + MIN_RECORD_BYTES + ".." + PACKET_CEILING
+                    "LMP record length must be " + MIN_RECORD_BYTES + ".." + PACKET_CEILING
                     + ", got " + length);
         }
     }
@@ -108,7 +109,7 @@ public record LmpPayload(int channel, OwnedBytes record) implements CustomPacket
         if (bodyLength < MIN_BODY_BYTES || bodyLength > MAX_BODY_BYTES)
         {
             throw new IllegalArgumentException(
-                "LMP payload body length must be " + MIN_BODY_BYTES + ".." + MAX_BODY_BYTES
+                    "LMP payload body length must be " + MIN_BODY_BYTES + ".." + MAX_BODY_BYTES
                     + ", got " + bodyLength);
         }
         int channel = buf.readUnsignedByte();
@@ -117,7 +118,7 @@ public record LmpPayload(int channel, OwnedBytes record) implements CustomPacket
         if (recordLength < MIN_RECORD_BYTES || recordLength > PACKET_CEILING)
         {
             throw new IllegalArgumentException(
-                "LMP record length must be " + MIN_RECORD_BYTES + ".." + PACKET_CEILING
+                    "LMP record length must be " + MIN_RECORD_BYTES + ".." + PACKET_CEILING
                     + ", got " + recordLength);
         }
         byte[] record = new byte[recordLength];
@@ -130,7 +131,7 @@ public record LmpPayload(int channel, OwnedBytes record) implements CustomPacket
         if (channel < MIN_CHANNEL || channel > MAX_CHANNEL)
         {
             throw new IllegalArgumentException(
-                "LMP channel must be " + MIN_CHANNEL + ".." + MAX_CHANNEL + ", got " + channel);
+                    "LMP channel must be " + MIN_CHANNEL + ".." + MAX_CHANNEL + ", got " + channel);
         }
     }
 }

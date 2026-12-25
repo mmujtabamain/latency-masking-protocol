@@ -5,14 +5,15 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
 import io.netty.util.ReferenceCountUtil;
 import io.netty.util.concurrent.ScheduledFuture;
+
 import java.util.ArrayDeque;
 import java.util.function.IntSupplier;
 
 /**
- * Simulated transport latency: holds every inbound or outbound message of a Netty channel for the
- * live delay of that direction. Each direction is one FIFO queue with monotonic due times, so a
- * message never overtakes the one ahead of it even when the live delay shrinks to zero. There is
- * no jitter. The handler is Minecraft-free and releases held buffers when removed.
+ * Simulated transport latency: holds every inbound or outbound message of a Netty channel for the live delay of that
+ * direction. Each direction is one FIFO queue with monotonic due times, so a message never overtakes the one ahead of
+ * it even when the live delay shrinks to zero. There is no jitter. The handler is Minecraft-free and releases held
+ * buffers when removed.
  */
 public final class DelayHandler extends ChannelDuplexHandler
 {
@@ -125,8 +126,10 @@ public final class DelayHandler extends ChannelDuplexHandler
         if (any) ctx.fireChannelReadComplete();
         if (!in.isEmpty() && !removed)
         {
-            inTimer = ctx.executor().schedule(() -> releaseIn(ctx),
-                Math.max(0L, in.peek().due - now), java.util.concurrent.TimeUnit.NANOSECONDS);
+            inTimer = ctx.executor().schedule(
+                    () -> releaseIn(ctx),
+                    Math.max(0L, in.peek().due - now), java.util.concurrent.TimeUnit.NANOSECONDS
+            );
         }
     }
 
@@ -145,8 +148,10 @@ public final class DelayHandler extends ChannelDuplexHandler
         if (any) ctx.flush();
         if (!out.isEmpty() && !removed)
         {
-            outTimer = ctx.executor().schedule(() -> releaseOut(ctx),
-                Math.max(0L, out.peek().due - now), java.util.concurrent.TimeUnit.NANOSECONDS);
+            outTimer = ctx.executor().schedule(
+                    () -> releaseOut(ctx),
+                    Math.max(0L, out.peek().due - now), java.util.concurrent.TimeUnit.NANOSECONDS
+            );
         }
     }
 

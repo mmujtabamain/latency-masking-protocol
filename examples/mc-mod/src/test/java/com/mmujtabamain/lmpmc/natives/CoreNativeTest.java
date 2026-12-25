@@ -1,19 +1,12 @@
 package com.mmujtabamain.lmpmc.natives;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import java.util.Arrays;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class CoreNativeTest
 {
@@ -24,8 +17,10 @@ class CoreNativeTest
     @BeforeAll
     static void requireNative()
     {
-        Assumptions.assumeTrue(NativeLoader.isAvailable(),
-            () -> "native library not staged: " + NativeLoader.failureReason());
+        Assumptions.assumeTrue(
+                NativeLoader.isAvailable(),
+                () -> "native library not staged: " + NativeLoader.failureReason()
+        );
     }
 
     private static long[] defaultConfig()
@@ -86,8 +81,10 @@ class CoreNativeTest
         assertEquals(NativeLmp.INVALID_HANDLE, NativeLmp.serverDisconnect(0, 1, -1));
         assertTrue(NativeLmp.serverReceive(0, 1, 3, new byte[0], 0, 0) < 0);
 
-        CoreClient client = new CoreClient(LmpConfig.defaults(), NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH,
-            0);
+        CoreClient client = new CoreClient(
+                LmpConfig.defaults(), NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH,
+                0
+        );
         client.start();
         client.service(1_000L);
         client.close();
@@ -104,22 +101,26 @@ class CoreNativeTest
         assertThrows(IllegalStateException.class, () -> server.service(2_000L));
 
         // Owner-thread checks fail closed.
-        CoreClient owner = new CoreClient(LmpConfig.defaults(), NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH,
-            0);
+        CoreClient owner = new CoreClient(
+                LmpConfig.defaults(), NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH,
+                0
+        );
         try
         {
             AtomicReference<Throwable> failure = new AtomicReference<>();
-            Thread other = new Thread(() ->
-            {
-                try
-                {
-                    owner.service(1_000L);
-                }
-                catch (Throwable error)
-                {
-                    failure.set(error);
-                }
-            }, "lmp-native-off-owner");
+            Thread other = new Thread(
+                    () ->
+                    {
+                        try
+                        {
+                            owner.service(1_000L);
+                        }
+                        catch (Throwable error)
+                        {
+                            failure.set(error);
+                        }
+                    }, "lmp-native-off-owner"
+            );
             other.start();
             try
             {
@@ -144,8 +145,10 @@ class CoreNativeTest
         for (int i = 0; i < 20; i++)
         {
             CoreServer server = new CoreServer(LmpConfig.defaults(), 100L + i);
-            CoreClient client = new CoreClient(LmpConfig.defaults(),
-                NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, 41000 + i);
+            CoreClient client = new CoreClient(
+                    LmpConfig.defaults(),
+                    NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, 41000 + i
+            );
             try
             {
                 client.start();
@@ -169,10 +172,14 @@ class CoreNativeTest
     void streamsOneThreeFourPreviewCoverageExpiryAndStreamTwoUnavailable()
     {
         CoreServer server = new CoreServer(LmpConfig.defaults(), 7L);
-        CoreClient a = new CoreClient(LmpConfig.defaults(), NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH,
-            40000);
-        CoreClient b = new CoreClient(LmpConfig.defaults(), NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH,
-            40001);
+        CoreClient a = new CoreClient(
+                LmpConfig.defaults(), NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH,
+                40000
+        );
+        CoreClient b = new CoreClient(
+                LmpConfig.defaults(), NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH,
+                40001
+        );
         try
         {
             long now = 1_000_000L;
@@ -235,14 +242,20 @@ class CoreNativeTest
 
             // Stream 2 is not offered and is rejected on publish and coverage.
             byte[] small = new byte[4];
-            NativeLmpException publish2 = assertThrows(NativeLmpException.class,
-                () -> a.publishCovered(NativeLmp.OPERATION_STREAM, 1, small, now));
+            NativeLmpException publish2 = assertThrows(
+                    NativeLmpException.class,
+                    () -> a.publishCovered(NativeLmp.OPERATION_STREAM, 1, small, now)
+            );
             assertEquals(NativeLmp.UNSUPPORTED, publish2.status());
-            NativeLmpException coverage2 = assertThrows(NativeLmpException.class,
-                () -> server.coverageStream(1, NativeLmp.OPERATION_STREAM, 1));
+            NativeLmpException coverage2 = assertThrows(
+                    NativeLmpException.class,
+                    () -> server.coverageStream(1, NativeLmp.OPERATION_STREAM, 1)
+            );
             assertEquals(NativeLmp.NOT_FOUND, coverage2.status());
-            NativeLmpException badSize = assertThrows(NativeLmpException.class,
-                () -> a.publishCovered(NativeLmp.BLOCK_STREAM, 1, new byte[5], now));
+            NativeLmpException badSize = assertThrows(
+                    NativeLmpException.class,
+                    () -> a.publishCovered(NativeLmp.BLOCK_STREAM, 1, new byte[5], now)
+            );
             assertEquals(NativeLmp.INVALID_ARGUMENT, badSize.status());
 
             // Interest, introduction, dial polling, grant and peer open.
@@ -274,29 +287,39 @@ class CoreNativeTest
             for (int i = 0; i < blockPayload.length; i++) blockPayload[i] = (byte) (i + 1);
             assertEquals(1, a.publishCovered(NativeLmp.BLOCK_STREAM, 1, blockPayload, now));
             pump(server, a, b, now);
-            CoreClient.Event preview = pollEvent(b, NativeLmp.EVENT_PREVIEW,
-                NativeLmp.BLOCK_STREAM);
+            CoreClient.Event preview = pollEvent(
+                    b, NativeLmp.EVENT_PREVIEW,
+                    NativeLmp.BLOCK_STREAM
+            );
             assertEquals(1, preview.sequence());
             assertEquals(NativeLmp.BLOCK_ELEMENT, preview.element());
             assertArrayEquals(blockPayload, preview.payload());
             assertEquals(1, b.publisherCount(NativeLmp.BLOCK_STREAM));
-            CoreClient.PublisherRow info = b.publisherInfoBySession(NativeLmp.BLOCK_STREAM,
-                sessionA);
+            CoreClient.PublisherRow info = b.publisherInfoBySession(
+                    NativeLmp.BLOCK_STREAM,
+                    sessionA
+            );
             assertNotNull(info);
             assertEquals(0L, info.coverage());
             assertEquals(1L, info.newest());
-            CoreClient.PublisherLatest latest = b.publisherLatest(NativeLmp.BLOCK_STREAM, sessionA,
-                now);
+            CoreClient.PublisherLatest latest = b.publisherLatest(
+                    NativeLmp.BLOCK_STREAM, sessionA,
+                    now
+            );
             assertNotNull(latest);
             assertEquals(1L, latest.sequence());
             assertArrayEquals(blockPayload, latest.element());
-            assertArrayEquals(blockPayload,
-                b.publisherElement(NativeLmp.BLOCK_STREAM, sessionA, 1));
+            assertArrayEquals(
+                    blockPayload,
+                    b.publisherElement(NativeLmp.BLOCK_STREAM, sessionA, 1)
+            );
 
             server.coverageStream(1, NativeLmp.BLOCK_STREAM, 1);
             pump(server, a, b, now);
-            CoreClient.Event checkpoint = pollEvent(b, NativeLmp.EVENT_CHECKPOINT,
-                NativeLmp.BLOCK_STREAM);
+            CoreClient.Event checkpoint = pollEvent(
+                    b, NativeLmp.EVENT_CHECKPOINT,
+                    NativeLmp.BLOCK_STREAM
+            );
             assertEquals(1, checkpoint.sequence());
             assertNull(b.publisherLatest(NativeLmp.BLOCK_STREAM, sessionA, now));
 
@@ -305,41 +328,59 @@ class CoreNativeTest
             for (int i = 0; i < movement.length; i++) movement[i] = (byte) (i + 11);
             assertEquals(1, a.publishCovered(NativeLmp.MOVEMENT_STREAM, 1, movement, now));
             pump(server, a, b, now);
-            CoreClient.Event movePreview = pollEvent(b, NativeLmp.EVENT_PREVIEW,
-                NativeLmp.MOVEMENT_STREAM);
+            CoreClient.Event movePreview = pollEvent(
+                    b, NativeLmp.EVENT_PREVIEW,
+                    NativeLmp.MOVEMENT_STREAM
+            );
             assertEquals(1, movePreview.sequence());
             assertArrayEquals(movement, movePreview.payload());
             server.coverageStream(1, NativeLmp.MOVEMENT_STREAM, 1);
             pump(server, a, b, now);
-            assertEquals(1, pollEvent(b, NativeLmp.EVENT_CHECKPOINT,
-                NativeLmp.MOVEMENT_STREAM).sequence());
+            assertEquals(
+                    1, pollEvent(
+                            b, NativeLmp.EVENT_CHECKPOINT,
+                            NativeLmp.MOVEMENT_STREAM
+                    ).sequence()
+            );
 
             // Stream 4 preview expires without coverage and reports stream/element size.
             byte[] status = new byte[NativeLmp.STATUS_ELEMENT];
             for (int i = 0; i < status.length; i++) status[i] = (byte) (i + 21);
             assertEquals(1, a.publishCovered(NativeLmp.STATUS_STREAM, 1, status, now));
             pump(server, a, b, now);
-            CoreClient.Event statusPreview = pollEvent(b, NativeLmp.EVENT_PREVIEW,
-                NativeLmp.STATUS_STREAM);
+            CoreClient.Event statusPreview = pollEvent(
+                    b, NativeLmp.EVENT_PREVIEW,
+                    NativeLmp.STATUS_STREAM
+            );
             assertEquals(NativeLmp.STATUS_ELEMENT, statusPreview.element());
             assertArrayEquals(status, statusPreview.payload());
             long later = now + 5_500_000L;
             a.service(now);
             b.service(later);
-            CoreClient.Event expire = pollEvent(b, NativeLmp.EVENT_EXPIRE,
-                NativeLmp.STATUS_STREAM);
+            CoreClient.Event expire = pollEvent(
+                    b, NativeLmp.EVENT_EXPIRE,
+                    NativeLmp.STATUS_STREAM
+            );
             assertEquals(1, expire.sequence());
             assertEquals(NativeLmp.STATUS_ELEMENT, expire.element());
             assertNull(b.publisherLatest(NativeLmp.STATUS_STREAM, sessionA, later));
 
             // Local covered checkpoint is stream-aware and rejects stream 2.
             b.coveredCheckpoint(NativeLmp.BLOCK_STREAM, sessionA, 2, now);
-            assertEquals(2, pollEvent(b, NativeLmp.EVENT_CHECKPOINT,
-                NativeLmp.BLOCK_STREAM).sequence());
-            assertThrows(NativeLmpException.class,
-                () -> b.coveredCheckpoint(NativeLmp.OPERATION_STREAM, sessionA, 2, now));
-            assertEquals(2L, b.publisherInfoBySession(NativeLmp.BLOCK_STREAM, sessionA)
-                .coverage());
+            assertEquals(
+                    2, pollEvent(
+                            b, NativeLmp.EVENT_CHECKPOINT,
+                            NativeLmp.BLOCK_STREAM
+                    ).sequence()
+            );
+            assertThrows(
+                    NativeLmpException.class,
+                    () -> b.coveredCheckpoint(NativeLmp.OPERATION_STREAM, sessionA, 2, now)
+            );
+            assertEquals(
+                    2L, b.publisherInfoBySession(NativeLmp.BLOCK_STREAM, sessionA)
+                         .coverage()
+            );
 
             server.disconnect(1, later);
             server.disconnect(2, later);
@@ -358,10 +399,14 @@ class CoreNativeTest
     void peerHangupQueueAndDisconnectCleanup()
     {
         CoreServer server = new CoreServer(LmpConfig.defaults(), 9L);
-        CoreClient a = new CoreClient(LmpConfig.defaults(),
-            NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, 42000);
-        CoreClient b = new CoreClient(LmpConfig.defaults(),
-            NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, 42001);
+        CoreClient a = new CoreClient(
+                LmpConfig.defaults(),
+                NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, 42000
+        );
+        CoreClient b = new CoreClient(
+                LmpConfig.defaults(),
+                NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, 42001
+        );
         try
         {
             long now = 5_000_000L;

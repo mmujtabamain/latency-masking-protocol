@@ -1,14 +1,11 @@
 package com.mmujtabamain.lmpmc.capture;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
-import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class CoexistenceTest
 {
@@ -17,20 +14,24 @@ class CoexistenceTest
     {
         List<PacketSnapshot> clientSunk = new ArrayList<>();
         List<PacketSnapshot> serverSunk = new ArrayList<>();
-        ServerCaptureSession clientSession = new ServerCaptureSession(Thread.currentThread(), 16, 32,
-            "test-client-coexist", snapshot -> {
-                synchronized (clientSunk)
-                {
-                    clientSunk.add(snapshot);
-                }
-            });
-        ServerCaptureSession serverSession = new ServerCaptureSession(Thread.currentThread(), 16, 32,
-            "test-server-coexist", snapshot -> {
-                synchronized (serverSunk)
-                {
-                    serverSunk.add(snapshot);
-                }
-            });
+        ServerCaptureSession clientSession = new ServerCaptureSession(
+                Thread.currentThread(), 16, 32,
+                "test-client-coexist", snapshot -> {
+            synchronized (clientSunk)
+            {
+                clientSunk.add(snapshot);
+            }
+        }
+        );
+        ServerCaptureSession serverSession = new ServerCaptureSession(
+                Thread.currentThread(), 16, 32,
+                "test-server-coexist", snapshot -> {
+            synchronized (serverSunk)
+            {
+                serverSunk.add(snapshot);
+            }
+        }
+        );
         CaptureRouter router = new CaptureRouter();
         try
         {
@@ -51,15 +52,23 @@ class CoexistenceTest
             assertTrue(serverBinding.tap().capturesInbound());
             assertTrue(serverBinding.tap().capturesOutbound());
 
-            assertTrue(client.capture(clientBinding.tap(), new PacketSnapshot.Generic(
-                PlayerIdentity.NONE, clientBinding.connectionId(), clientBinding.tap().nextSequence(),
-                WireFlow.SERVERBOUND, "client-packet")));
-            assertTrue(server.capture(serverBinding.tap(), new PacketSnapshot.Generic(
-                alice, serverBinding.connectionId(), serverBinding.tap().nextSequence(),
-                WireFlow.CLIENTBOUND, "server-packet")));
+            assertTrue(client.capture(
+                    clientBinding.tap(), new PacketSnapshot.Generic(
+                            PlayerIdentity.NONE, clientBinding.connectionId(), clientBinding.tap().nextSequence(),
+                            WireFlow.SERVERBOUND, "client-packet"
+                    )
+            ));
+            assertTrue(server.capture(
+                    serverBinding.tap(), new PacketSnapshot.Generic(
+                            alice, serverBinding.connectionId(), serverBinding.tap().nextSequence(),
+                            WireFlow.CLIENTBOUND, "server-packet"
+                    )
+            ));
 
-            CaptureTestSupport.await(() -> clientSession.intake().pendingCount() == 1
-                && serverSession.intake().pendingCount() == 1, "separate intake queues");
+            CaptureTestSupport.await(
+                    () -> clientSession.intake().pendingCount() == 1
+                          && serverSession.intake().pendingCount() == 1, "separate intake queues"
+            );
             assertEquals(1, clientSession.drain(8));
             assertEquals(1, serverSession.drain(8));
             synchronized (clientSunk)
@@ -80,14 +89,22 @@ class CoexistenceTest
             assertFalse(router.isEnabled(CaptureSide.CLIENT));
             assertTrue(router.isEnabled(CaptureSide.SERVER));
             assertTrue(router.anyEnabled());
-            assertFalse(client.capture(clientBinding.tap(), new PacketSnapshot.Generic(
-                PlayerIdentity.NONE, clientBinding.connectionId(), clientBinding.tap().nextSequence(),
-                WireFlow.SERVERBOUND, "client-disabled")));
-            assertTrue(server.capture(serverBinding.tap(), new PacketSnapshot.Generic(
-                alice, serverBinding.connectionId(), serverBinding.tap().nextSequence(),
-                WireFlow.SERVERBOUND, "server-still-on")));
-            CaptureTestSupport.await(() -> serverSession.intake().pendingCount() == 1,
-                "server still captures");
+            assertFalse(client.capture(
+                    clientBinding.tap(), new PacketSnapshot.Generic(
+                            PlayerIdentity.NONE, clientBinding.connectionId(), clientBinding.tap().nextSequence(),
+                            WireFlow.SERVERBOUND, "client-disabled"
+                    )
+            ));
+            assertTrue(server.capture(
+                    serverBinding.tap(), new PacketSnapshot.Generic(
+                            alice, serverBinding.connectionId(), serverBinding.tap().nextSequence(),
+                            WireFlow.SERVERBOUND, "server-still-on"
+                    )
+            ));
+            CaptureTestSupport.await(
+                    () -> serverSession.intake().pendingCount() == 1,
+                    "server still captures"
+            );
             assertEquals(1, serverSession.drain(8));
             assertEquals(1, clientSunk.size());
 
@@ -95,14 +112,22 @@ class CoexistenceTest
             router.setEnabled(CaptureSide.SERVER, false);
             assertTrue(router.isEnabled(CaptureSide.CLIENT));
             assertFalse(router.isEnabled(CaptureSide.SERVER));
-            assertTrue(client.capture(clientBinding.tap(), new PacketSnapshot.Generic(
-                PlayerIdentity.NONE, clientBinding.connectionId(), clientBinding.tap().nextSequence(),
-                WireFlow.SERVERBOUND, "client-back-on")));
-            assertFalse(server.capture(serverBinding.tap(), new PacketSnapshot.Generic(
-                alice, serverBinding.connectionId(), serverBinding.tap().nextSequence(),
-                WireFlow.SERVERBOUND, "server-off")));
-            CaptureTestSupport.await(() -> clientSession.intake().pendingCount() == 1,
-                "client back on");
+            assertTrue(client.capture(
+                    clientBinding.tap(), new PacketSnapshot.Generic(
+                            PlayerIdentity.NONE, clientBinding.connectionId(), clientBinding.tap().nextSequence(),
+                            WireFlow.SERVERBOUND, "client-back-on"
+                    )
+            ));
+            assertFalse(server.capture(
+                    serverBinding.tap(), new PacketSnapshot.Generic(
+                            alice, serverBinding.connectionId(), serverBinding.tap().nextSequence(),
+                            WireFlow.SERVERBOUND, "server-off"
+                    )
+            ));
+            CaptureTestSupport.await(
+                    () -> clientSession.intake().pendingCount() == 1,
+                    "client back on"
+            );
             assertEquals(1, clientSession.drain(8));
 
             // Detaching/closing the client side leaves the server binding and worker intact.
@@ -118,8 +143,10 @@ class CoexistenceTest
             assertTrue(clientSession.middleware().workerThread().isAlive());
 
             // Uninstalling the old client middleware cannot remove a replacement or the server.
-            CaptureMiddleware replacement = new CaptureMiddleware(snapshot -> { }, 4,
-                "test-client-replacement", true);
+            CaptureMiddleware replacement = new CaptureMiddleware(
+                    snapshot -> { }, 4,
+                    "test-client-replacement", true
+            );
             try
             {
                 router.install(CaptureSide.CLIENT, replacement);
@@ -151,17 +178,22 @@ class CoexistenceTest
             ConnectionTap firstTap = first.attach(CaptureMask.BOTH);
             ConnectionTap secondTap = second.attach(CaptureMask.BOTH);
             CaptureBinding firstBinding = new CaptureBinding(first, firstTap, PlayerIdentity.NONE);
-            CaptureBinding secondBinding = new CaptureBinding(second, secondTap,
-                new PlayerIdentity(9L, "uuid-second"));
+            CaptureBinding secondBinding = new CaptureBinding(
+                    second, secondTap,
+                    new PlayerIdentity(9L, "uuid-second")
+            );
 
             firstBinding.release();
             assertTrue(firstTap.isClosed());
             assertEquals(0, first.activeConnections());
             assertFalse(secondTap.isClosed());
             assertEquals(1, second.activeConnections());
-            assertTrue(second.capture(secondTap, new PacketSnapshot.Generic(
-                secondBinding.playerIdentity(), secondBinding.connectionId(),
-                secondTap.nextSequence(), WireFlow.CLIENTBOUND, "still-owned")));
+            assertTrue(second.capture(
+                    secondTap, new PacketSnapshot.Generic(
+                            secondBinding.playerIdentity(), secondBinding.connectionId(),
+                            secondTap.nextSequence(), WireFlow.CLIENTBOUND, "still-owned"
+                    )
+            ));
         }
         finally
         {

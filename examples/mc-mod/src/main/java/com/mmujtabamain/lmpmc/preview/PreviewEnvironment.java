@@ -1,18 +1,18 @@
 package com.mmujtabamain.lmpmc.preview;
 
-import com.mmujtabamain.lmpmc.preview.PreviewElements.BlockElement;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.EncodedStack;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.Hand;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.MovementElement;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.StatusElement;
+
 import java.util.Objects;
 
 /**
  * Narrow Minecraft-facing adapter used by the pure preview policy state machine.
  *
  * <p>Every method is called on the client owner thread. Implementations for Minecraft will use
- * vanilla direct setters/snap helpers only; there is deliberately no interpolation/smoothing
- * operation in this interface.
+ * vanilla direct setters/snap helpers only; there is deliberately no interpolation/smoothing operation in this
+ * interface.
  */
 public interface PreviewEnvironment
 {
@@ -70,7 +70,7 @@ public interface PreviewEnvironment
     void applyBlockAuthoritativeDirect(long blockPos, int newStateId);
 
     record MovementState(double x, double y, double z, float yRot, float xRot, float headYaw,
-        int flags)
+                         int flags)
     {
         public MovementState
         {
@@ -83,15 +83,17 @@ public interface PreviewEnvironment
             if ((flags & ~MovementElement.FLAG_MASK) != 0)
             {
                 throw new IllegalArgumentException(
-                    "movement flags contain reserved bits: " + Integer.toHexString(flags));
+                        "movement flags contain reserved bits: " + Integer.toHexString(flags));
             }
         }
 
         public static MovementState from(MovementElement element)
         {
             Objects.requireNonNull(element, "element");
-            return new MovementState(element.x(), element.y(), element.z(), element.yRot(),
-                element.xRot(), element.headYaw(), element.flags());
+            return new MovementState(
+                    element.x(), element.y(), element.z(), element.yRot(),
+                    element.xRot(), element.headYaw(), element.flags()
+            );
         }
 
         public MovementElement toElement()
@@ -113,7 +115,7 @@ public interface PreviewEnvironment
                 || (livingFlags & ~StatusElement.LIVING_FLAG_MASK) != 0)
             {
                 throw new IllegalArgumentException(
-                    "living flags contain reserved bits: " + Integer.toHexString(livingFlags));
+                        "living flags contain reserved bits: " + Integer.toHexString(livingFlags));
             }
         }
 
@@ -124,12 +126,12 @@ public interface PreviewEnvironment
     }
 
     /**
-     * Partial/absolute authoritative movement update. The Minecraft adapter computes absolute
-     * endpoint values and sets the corresponding present flags.
+     * Partial/absolute authoritative movement update. The Minecraft adapter computes absolute endpoint values and sets
+     * the corresponding present flags.
      */
     record AuthoritativeMovement(boolean hasPosition, double x, double y, double z,
-        boolean hasRotation, float yRot, float xRot, boolean hasHeadYaw, float headYaw,
-        boolean hasOnGround, boolean onGround, boolean hasFlags, int flags)
+                                 boolean hasRotation, float yRot, float xRot, boolean hasHeadYaw, float headYaw,
+                                 boolean hasOnGround, boolean onGround, boolean hasFlags, int flags)
     {
         public AuthoritativeMovement
         {
@@ -151,7 +153,7 @@ public interface PreviewEnvironment
             if (hasFlags && (flags & ~MovementElement.FLAG_MASK) != 0)
             {
                 throw new IllegalArgumentException(
-                    "movement flags contain reserved bits: " + Integer.toHexString(flags));
+                        "movement flags contain reserved bits: " + Integer.toHexString(flags));
             }
         }
 
@@ -168,8 +170,8 @@ public interface PreviewEnvironment
             if (hasOnGround)
             {
                 nFlags = onGround
-                    ? (nFlags | MovementElement.FLAG_ON_GROUND)
-                    : (nFlags & ~MovementElement.FLAG_ON_GROUND);
+                         ? (nFlags | MovementElement.FLAG_ON_GROUND)
+                         : (nFlags & ~MovementElement.FLAG_ON_GROUND);
             }
             return new MovementState(nx, ny, nz, nyRot, nxRot, nHeadYaw, nFlags);
         }

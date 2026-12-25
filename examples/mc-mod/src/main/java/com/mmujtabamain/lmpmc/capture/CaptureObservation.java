@@ -7,9 +7,9 @@ import java.util.Objects;
  * Immutable client-generated preview elements produced by read-only local observers.
  *
  * <p>These are not packet snapshots: they are owned, bounded primitive/byte copies produced on
- * the client owner thread and handed to the owner-thread LMP sink. Element layouts follow the
- * reduced client-preview plan (stream 1 movement 40 bytes, stream 3 block state 12 bytes,
- * stream 4 status 123 bytes) and never retain Minecraft objects.</p>
+ * the client owner thread and handed to the owner-thread LMP sink. Element layouts follow the reduced client-preview
+ * plan (stream 1 movement 40 bytes, stream 3 block state 12 bytes, stream 4 status 123 bytes) and never retain
+ * Minecraft objects.</p>
  */
 public sealed interface CaptureObservation
 {
@@ -38,8 +38,8 @@ public sealed interface CaptureObservation
     byte[] encodeElement();
 
     record Movement(double x, double y, double z, float yRot, float xRot, float headYaw,
-        boolean onGround, boolean sneaking, boolean sprinting, boolean swimming, boolean fallFlying)
-        implements CaptureObservation
+                    boolean onGround, boolean sneaking, boolean sprinting, boolean swimming, boolean fallFlying)
+            implements CaptureObservation
     {
         public Movement
         {
@@ -98,7 +98,7 @@ public sealed interface CaptureObservation
     }
 
     record Status(int livingFlags, OwnedBytes mainHand, OwnedBytes offHand)
-        implements CaptureObservation
+            implements CaptureObservation
     {
         public Status
         {

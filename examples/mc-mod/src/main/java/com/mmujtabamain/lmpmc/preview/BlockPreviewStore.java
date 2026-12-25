@@ -5,8 +5,8 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 
 /**
- * Bounded per-block-pos preview overlay with the confirmed state captured before the first
- * preview and refreshed on authoritative updates.
+ * Bounded per-block-pos preview overlay with the confirmed state captured before the first preview and refreshed on
+ * authoritative updates.
  */
 public final class BlockPreviewStore
 {

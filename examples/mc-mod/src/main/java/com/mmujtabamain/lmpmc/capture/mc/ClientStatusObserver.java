@@ -2,6 +2,7 @@ package com.mmujtabamain.lmpmc.capture.mc;
 
 import com.mmujtabamain.lmpmc.capture.CaptureObservation;
 import com.mmujtabamain.lmpmc.capture.OwnedBytes;
+
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -10,9 +11,8 @@ import java.util.function.Consumer;
  * Read-only owner-thread tracker for local player status stream-4 elements.
  *
  * <p>Accepts only the bounded primitive/byte encoding of the local living flags and the
- * main/off-hand stacks. Encoded stacks over 60 bytes are omitted by the caller (never truncated);
- * empty hand encodings are valid one-byte values. Publishes only when the normalized status
- * changes.</p>
+ * main/off-hand stacks. Encoded stacks over 60 bytes are omitted by the caller (never truncated); empty hand encodings
+ * are valid one-byte values. Publishes only when the normalized status changes.</p>
  */
 public final class ClientStatusObserver
 {

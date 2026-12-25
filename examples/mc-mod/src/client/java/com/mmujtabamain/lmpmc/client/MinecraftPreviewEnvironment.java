@@ -1,6 +1,5 @@
 package com.mmujtabamain.lmpmc.client;
 
-import com.mmujtabamain.lmpmc.capture.OwnedBytes;
 import com.mmujtabamain.lmpmc.capture.mc.ItemStackSnapshots;
 import com.mmujtabamain.lmpmc.client.mixin.EntityAccessor;
 import com.mmujtabamain.lmpmc.client.mixin.LivingEntityAccessor;
@@ -8,8 +7,6 @@ import com.mmujtabamain.lmpmc.preview.PreviewElements.EncodedStack;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.Hand;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.MovementElement;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment;
-import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.MovementState;
-import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.StatusState;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import net.minecraft.client.Minecraft;
@@ -28,11 +25,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Minecraft client adapter for the pure {@code PreviewPolicy}. All methods run on the client
- * owner thread. Authoritative/restore movement and block/status writes use direct vanilla paths
- * with no tween or smoothing; preview movement uses vanilla's own remote-player interpolation
- * handler so walking animation and tick-to-render interpolation stay natural. No neighbor shape
- * updates, redstone, sounds, particles, block events, block entities or local-player writes.
+ * Minecraft client adapter for the pure {@code PreviewPolicy}. All methods run on the client owner thread.
+ * Authoritative/restore movement and block/status writes use direct vanilla paths with no tween or smoothing; preview
+ * movement uses vanilla's own remote-player interpolation handler so walking animation and tick-to-render interpolation
+ * stay natural. No neighbor shape updates, redstone, sounds, particles, block events, block entities or local-player
+ * writes.
  */
 final class MinecraftPreviewEnvironment implements PreviewEnvironment
 {
@@ -127,8 +124,10 @@ final class MinecraftPreviewEnvironment implements PreviewEnvironment
         if (player.isSprinting()) flags |= MovementElement.FLAG_SPRINTING;
         if (player.isSwimming()) flags |= MovementElement.FLAG_SWIMMING;
         if (player.isFallFlying()) flags |= MovementElement.FLAG_ELYTRA;
-        return new MovementState(player.getX(), player.getY(), player.getZ(), player.getYRot(),
-            player.getXRot(), player.getYHeadRot(), flags);
+        return new MovementState(
+                player.getX(), player.getY(), player.getZ(), player.getYRot(),
+                player.getXRot(), player.getYHeadRot(), flags
+        );
     }
 
     @Override
@@ -154,7 +153,7 @@ final class MinecraftPreviewEnvironment implements PreviewEnvironment
     {
         if (stack == null) return null;
         ItemStackSnapshots.EncodedStack encoded =
-            ItemStackSnapshots.encode(stack, EncodedStack.MAX_CONFIRMED_BYTES);
+                ItemStackSnapshots.encode(stack, EncodedStack.MAX_CONFIRMED_BYTES);
         if (encoded.truncated() || encoded.bytes().length() < 1
             || encoded.bytes().length() > EncodedStack.MAX_CONFIRMED_BYTES)
         {
@@ -212,10 +211,9 @@ final class MinecraftPreviewEnvironment implements PreviewEnvironment
     }
 
     /**
-     * Preview movement goes through the player's vanilla interpolation handler exactly like a
-     * vanilla remote movement packet: no snap, queued steps advance on the entity tick, render
-     * interpolation uses old/new position and rotation, and RemotePlayer's tick sees a nonzero
-     * displacement so the walk animation/body turn run normally.
+     * Preview movement goes through the player's vanilla interpolation handler exactly like a vanilla remote movement
+     * packet: no snap, queued steps advance on the entity tick, render interpolation uses old/new position and
+     * rotation, and RemotePlayer's tick sees a nonzero displacement so the walk animation/body turn run normally.
      */
     private static void applyMovementPreview(Player player, MovementState state)
     {
@@ -225,16 +223,18 @@ final class MinecraftPreviewEnvironment implements PreviewEnvironment
             applyMovementSnapped(player, state);
             return;
         }
-        player.moveOrInterpolateTo(new Vec3(state.x(), state.y(), state.z()), state.yRot(),
-            state.xRot());
+        player.moveOrInterpolateTo(
+                new Vec3(state.x(), state.y(), state.z()), state.yRot(),
+                state.xRot()
+        );
         player.lerpHeadTo(state.headYaw());
         player.setOnGround(state.onGround());
         applyPoseFlags(player, state);
     }
 
     /**
-     * Direct/authoritative/restore movement: cancel vanilla interpolation and snap position,
-     * body rotation, old position and head rotation together so no tween or smoothing occurs.
+     * Direct/authoritative/restore movement: cancel vanilla interpolation and snap position, body rotation, old
+     * position and head rotation together so no tween or smoothing occurs.
      */
     private static void applyMovementSnapped(Player player, MovementState state)
     {
@@ -261,9 +261,9 @@ final class MinecraftPreviewEnvironment implements PreviewEnvironment
         accessor.lmp$setSharedFlag(4, swimming);
         accessor.lmp$setSharedFlag(7, elytra);
         Pose pose = elytra ? Pose.FALL_FLYING
-            : swimming ? Pose.SWIMMING
-            : sneaking ? Pose.CROUCHING
-            : Pose.STANDING;
+                           : swimming ? Pose.SWIMMING
+                                      : sneaking ? Pose.CROUCHING
+                                                 : Pose.STANDING;
         player.setPose(pose);
     }
 
@@ -309,7 +309,7 @@ final class MinecraftPreviewEnvironment implements PreviewEnvironment
         if (hand == null) throw new IllegalArgumentException("null hand");
         ItemStack stack = decodeStack(encodedStack);
         EquipmentSlot slot = hand == Hand.MAIN_HAND ? EquipmentSlot.MAINHAND
-            : EquipmentSlot.OFFHAND;
+                                                    : EquipmentSlot.OFFHAND;
         player.setItemSlot(slot, stack);
     }
 

@@ -4,8 +4,8 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Per-connection capture state. The hook thread only assigns a sequence, builds a snapshot and
- * calls {@link #offer(PacketSnapshot)}, which is always non-blocking.
+ * Per-connection capture state. The hook thread only assigns a sequence, builds a snapshot and calls
+ * {@link #offer(PacketSnapshot)}, which is always non-blocking.
  */
 public final class ConnectionTap
 {

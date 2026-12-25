@@ -1,17 +1,14 @@
 package com.mmujtabamain.lmpmc.config;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class SettingsTest
 {
@@ -29,9 +26,13 @@ class SettingsTest
         assertEquals(0, settings.receivingDelayMs);
         assertEquals(0, settings.peerSendingDelayMs);
         assertEquals(0, settings.peerReceivingDelayMs);
-        assertEquals(List.of("lmp", "showHud", "showServerHitboxes", "sendingDelayMs",
-            "receivingDelayMs", "peerSendingDelayMs", "peerReceivingDelayMs"),
-            Settings.of(settings).stream().map(Setting::name).toList());
+        assertEquals(
+                List.of(
+                        "lmp", "showHud", "showServerHitboxes", "sendingDelayMs",
+                        "receivingDelayMs", "peerSendingDelayMs", "peerReceivingDelayMs"
+                ),
+                Settings.of(settings).stream().map(Setting::name).toList()
+        );
         assertEquals("true|false", Settings.find(settings, "lmp").range());
         assertEquals("true|false", Settings.find(settings, "showHud").range());
         assertEquals("true|false", Settings.find(settings, "showServerHitboxes").range());
@@ -39,12 +40,18 @@ class SettingsTest
         assertEquals("0..2000", Settings.find(settings, "receivingDelayMs").range());
         assertEquals("0..2000", Settings.find(settings, "peerSendingDelayMs").range());
         assertEquals("0..2000", Settings.find(settings, "peerReceivingDelayMs").range());
-        assertEquals(List.of("true", "false", "on", "off"),
-            Settings.find(settings, "lmp").suggestions());
-        assertEquals(List.of("0", "50", "100", "250", "500", "1000", "2000"),
-            Settings.find(settings, "sendingDelayMs").suggestions());
-        assertEquals(List.of("0", "50", "100", "250", "500", "1000", "2000"),
-            Settings.find(settings, "peerSendingDelayMs").suggestions());
+        assertEquals(
+                List.of("true", "false", "on", "off"),
+                Settings.find(settings, "lmp").suggestions()
+        );
+        assertEquals(
+                List.of("0", "50", "100", "250", "500", "1000", "2000"),
+                Settings.find(settings, "sendingDelayMs").suggestions()
+        );
+        assertEquals(
+                List.of("0", "50", "100", "250", "500", "1000", "2000"),
+                Settings.find(settings, "peerSendingDelayMs").suggestions()
+        );
     }
 
     @Test
@@ -52,8 +59,10 @@ class SettingsTest
     {
         ServerSettings settings = new ServerSettings();
         assertEquals(0, settings.processingDelayMs);
-        assertEquals(List.of("processingDelayMs"),
-            Settings.of(settings).stream().map(Setting::name).toList());
+        assertEquals(
+                List.of("processingDelayMs"),
+                Settings.of(settings).stream().map(Setting::name).toList()
+        );
         assertEquals("0..2000", Settings.find(settings, "processingDelayMs").range());
         assertNull(Settings.find(settings, "relayEnabled"));
     }
@@ -62,16 +71,21 @@ class SettingsTest
     void describesValuesAndRanges()
     {
         ClientSettings settings = new ClientSettings();
-        assertEquals(List.of(
-            "lmp = true  (true|false)",
-            "showHud = true  (true|false)",
-            "showServerHitboxes = false  (true|false)",
-            "sendingDelayMs = 0  (0..2000)",
-            "receivingDelayMs = 0  (0..2000)",
-            "peerSendingDelayMs = 0  (0..2000)",
-            "peerReceivingDelayMs = 0  (0..2000)"), Settings.describe(settings));
-        assertEquals(List.of("processingDelayMs = 0  (0..2000)"),
-            Settings.describe(new ServerSettings()));
+        assertEquals(
+                List.of(
+                        "lmp = true  (true|false)",
+                        "showHud = true  (true|false)",
+                        "showServerHitboxes = false  (true|false)",
+                        "sendingDelayMs = 0  (0..2000)",
+                        "receivingDelayMs = 0  (0..2000)",
+                        "peerSendingDelayMs = 0  (0..2000)",
+                        "peerReceivingDelayMs = 0  (0..2000)"
+                ), Settings.describe(settings)
+        );
+        assertEquals(
+                List.of("processingDelayMs = 0  (0..2000)"),
+                Settings.describe(new ServerSettings())
+        );
     }
 
     @Test
@@ -115,18 +129,30 @@ class SettingsTest
     void refusesBadValuesAndLeavesSettingsAlone()
     {
         ClientSettings client = new ClientSettings();
-        assertEquals("sendingDelayMs must be within 0..2000",
-            Settings.set(client, Settings.find(client, "sendingDelayMs"), "2001"));
-        assertEquals("sendingDelayMs must be within 0..2000",
-            Settings.set(client, Settings.find(client, "sendingDelayMs"), "-1"));
-        assertEquals("sendingDelayMs takes a whole number, 0..2000",
-            Settings.set(client, Settings.find(client, "sendingDelayMs"), "fast"));
-        assertEquals("peerSendingDelayMs must be within 0..2000",
-            Settings.set(client, Settings.find(client, "peerSendingDelayMs"), "2001"));
-        assertEquals("peerReceivingDelayMs takes a whole number, 0..2000",
-            Settings.set(client, Settings.find(client, "peerReceivingDelayMs"), "fast"));
-        assertEquals("lmp takes true or false (on/off)",
-            Settings.set(client, Settings.find(client, "lmp"), "maybe"));
+        assertEquals(
+                "sendingDelayMs must be within 0..2000",
+                Settings.set(client, Settings.find(client, "sendingDelayMs"), "2001")
+        );
+        assertEquals(
+                "sendingDelayMs must be within 0..2000",
+                Settings.set(client, Settings.find(client, "sendingDelayMs"), "-1")
+        );
+        assertEquals(
+                "sendingDelayMs takes a whole number, 0..2000",
+                Settings.set(client, Settings.find(client, "sendingDelayMs"), "fast")
+        );
+        assertEquals(
+                "peerSendingDelayMs must be within 0..2000",
+                Settings.set(client, Settings.find(client, "peerSendingDelayMs"), "2001")
+        );
+        assertEquals(
+                "peerReceivingDelayMs takes a whole number, 0..2000",
+                Settings.set(client, Settings.find(client, "peerReceivingDelayMs"), "fast")
+        );
+        assertEquals(
+                "lmp takes true or false (on/off)",
+                Settings.set(client, Settings.find(client, "lmp"), "maybe")
+        );
         assertEquals("unknown setting nope", Settings.set(client, "nope", "1"));
         assertEquals(0, client.sendingDelayMs);
         assertEquals(0, client.peerSendingDelayMs);
@@ -135,8 +161,10 @@ class SettingsTest
         assertNull(Settings.find(client, "nonexistent"));
 
         ServerSettings server = new ServerSettings();
-        assertEquals("processingDelayMs must be within 0..2000",
-            Settings.set(server, "processingDelayMs", "9001"));
+        assertEquals(
+                "processingDelayMs must be within 0..2000",
+                Settings.set(server, "processingDelayMs", "9001")
+        );
         assertEquals(0, server.processingDelayMs);
     }
 
@@ -192,12 +220,14 @@ class SettingsTest
         assertTrue(malformed.lmp);
         assertEquals(0, malformed.sendingDelayMs);
 
-        Files.writeString(clientFile,
-            "{\"lmp\":\"off\",\"showHud\":\"off\",\"showServerHitboxes\":\"yes\","
+        Files.writeString(
+                clientFile,
+                "{\"lmp\":\"off\",\"showHud\":\"off\",\"showServerHitboxes\":\"yes\","
                 + "\"sendingDelayMs\":99999,"
                 + "\"receivingDelayMs\":-50,\"peerSendingDelayMs\":99999,"
                 + "\"peerReceivingDelayMs\":-50,\"exampleToggle\":true}",
-            StandardCharsets.UTF_8);
+                StandardCharsets.UTF_8
+        );
         ClientSettings clamped = SettingsStore.loadClient(clientFile);
         assertFalse(clamped.lmp);
         assertFalse(clamped.showHud);
@@ -222,10 +252,12 @@ class SettingsTest
     {
         Path clientFile = ConfigPaths.clientFile(tempDir);
         Files.createDirectories(clientFile.getParent());
-        Files.writeString(clientFile,
-            "{\"lmp\":false,\"showServerHitboxes\":true,\"sendingDelayMs\":250,"
+        Files.writeString(
+                clientFile,
+                "{\"lmp\":false,\"showServerHitboxes\":true,\"sendingDelayMs\":250,"
                 + "\"receivingDelayMs\":500}",
-            StandardCharsets.UTF_8);
+                StandardCharsets.UTF_8
+        );
         ClientSettings legacy = SettingsStore.loadClient(clientFile);
         assertFalse(legacy.lmp);
         assertTrue(legacy.showHud);

@@ -14,8 +14,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Read-only capture seam at both terminal packet funnels. HEAD injections only observe: no cancel,
- * no argument mutation, no delay and no reorder of vanilla forwarding.
+ * Read-only capture seam at both terminal packet funnels. HEAD injections only observe: no cancel, no argument
+ * mutation, no delay and no reorder of vanilla forwarding.
  */
 @Mixin(Connection.class)
 public abstract class ConnectionCaptureMixin implements ConnectionTapHolder
@@ -23,8 +23,10 @@ public abstract class ConnectionCaptureMixin implements ConnectionTapHolder
     @Unique
     private volatile CaptureBinding lmp$captureBinding;
 
-    @Inject(method = "channelRead0(Lio/netty/channel/ChannelHandlerContext;Lnet/minecraft/network/protocol/Packet;)V",
-        at = @At("HEAD"))
+    @Inject(
+            method = "channelRead0(Lio/netty/channel/ChannelHandlerContext;Lnet/minecraft/network/protocol/Packet;)V",
+            at = @At("HEAD")
+    )
     private void lmp$captureInbound(ChannelHandlerContext ctx, Packet<?> packet, CallbackInfo ci)
     {
         try
@@ -37,10 +39,12 @@ public abstract class ConnectionCaptureMixin implements ConnectionTapHolder
         }
     }
 
-    @Inject(method = "send(Lnet/minecraft/network/protocol/Packet;Lio/netty/channel/ChannelFutureListener;Z)V",
-        at = @At("HEAD"))
+    @Inject(
+            method = "send(Lnet/minecraft/network/protocol/Packet;Lio/netty/channel/ChannelFutureListener;Z)V",
+            at = @At("HEAD")
+    )
     private void lmp$captureOutbound(Packet<?> packet, ChannelFutureListener listener, boolean flush,
-        CallbackInfo ci)
+                                     CallbackInfo ci)
     {
         try
         {

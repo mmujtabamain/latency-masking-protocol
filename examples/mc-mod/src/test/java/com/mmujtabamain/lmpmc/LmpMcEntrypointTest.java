@@ -1,13 +1,13 @@
 package com.mmujtabamain.lmpmc;
 
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import com.mmujtabamain.lmpmc.capture.mc.ServerCapture;
 import com.mmujtabamain.lmpmc.lmp.LmpPayload;
 import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
 import net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl;
 import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LmpMcEntrypointTest
 {

@@ -4,22 +4,17 @@ import com.mmujtabamain.lmpmc.natives.CoreServer;
 import com.mmujtabamain.lmpmc.natives.LmpConfig;
 import com.mmujtabamain.lmpmc.natives.NativeLmp;
 import com.mmujtabamain.lmpmc.natives.NativeLmpException;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+
+import java.util.*;
 
 /**
  * Owner-thread server coordination session around the ABI v2 server core.
  *
  * <p>The server is matchmaker/authority only: it connects/disconnects players, relays upstream
- * LMP records into the core, derives minimal tracking interest from AddEntity/RemoveEntities
- * observations, applies adaptive saving-based direct-preview admission (with explicit mesh/random
- * mode support) and emits
- * per-stream COVERAGE after the tick's authoritative updates. It never simulates gameplay,
- * computes previews, offers stream 2 or wires server relay.</p>
+ * LMP records into the core, derives minimal tracking interest from AddEntity/RemoveEntities observations, applies
+ * adaptive saving-based direct-preview admission (with explicit mesh/random mode support) and emits per-stream COVERAGE
+ * after the tick's authoritative updates. It never simulates gameplay, computes previews, offers stream 2 or wires
+ * server relay.</p>
  */
 public final class LmpServerSession implements AutoCloseable
 {
@@ -30,8 +25,10 @@ public final class LmpServerSession implements AutoCloseable
 
     public static final long INTRODUCE_RETRY_MICROS = 250_000L;
     public static final long SERVER_WAIT_MICROS = 50_000L;
-    private static final long[] COVERED_STREAMS = { NativeLmp.MOVEMENT_STREAM,
-        NativeLmp.BLOCK_STREAM, NativeLmp.STATUS_STREAM };
+    private static final long[] COVERED_STREAMS = {
+            NativeLmp.MOVEMENT_STREAM,
+            NativeLmp.BLOCK_STREAM, NativeLmp.STATUS_STREAM
+    };
     private static final int MAX_STREAMS_INDEX = 5;
 
     private final Thread ownerThread;
@@ -117,8 +114,8 @@ public final class LmpServerSession implements AutoCloseable
     }
 
     /**
-     * Applies server timing on the owner thread: server wait ~50ms, processing delay ms*1000us.
-     * When {@code advertise} is true the updated timing is sent to all current sessions.
+     * Applies server timing on the owner thread: server wait ~50ms, processing delay ms*1000us. When {@code advertise}
+     * is true the updated timing is sent to all current sessions.
      */
     public void applyTiming(int processingDelayMs, boolean advertise)
     {
@@ -430,7 +427,7 @@ public final class LmpServerSession implements AutoCloseable
 
             long pairKey = pairKey(interest.publisherConn(), interest.subscriberConn());
             CoreServer.MeasurementRow measured =
-                measurements.get(unorderedKey(interest.publisherConn(), interest.subscriberConn()));
+                    measurements.get(unorderedKey(interest.publisherConn(), interest.subscriberConn()));
             if (measured == null || !measured.ok())
             {
                 introduceIfDue(interest, pairKey, now);
@@ -445,21 +442,27 @@ public final class LmpServerSession implements AutoCloseable
             if (random && !deterministicRandomEligible(pubS.session(), subS.session())) continue;
             if (!mesh && !random)
             {
-                long saving = adaptiveSavingMicros(pubS.rtt(), subS.rtt(), SERVER_WAIT_MICROS,
-                    appliedProcessingDelayMicros, measured.rtt());
+                long saving = adaptiveSavingMicros(
+                        pubS.rtt(), subS.rtt(), SERVER_WAIT_MICROS,
+                        appliedProcessingDelayMicros, measured.rtt()
+                );
                 if (saving < config.enterSaving()) continue;
             }
             if (!mesh && !capsAllow(grants, pubS, subS)) continue;
 
             try
             {
-                long grant = core.grant(interest.publisherConn(), interest.subscriberConn(), 0L,
-                    now);
+                long grant = core.grant(
+                        interest.publisherConn(), interest.subscriberConn(), 0L,
+                        now
+                );
                 if (grant != 0)
                 {
                     grantsIssued++;
-                    grants.add(new CoreServer.GrantRow(grant, interest.publisherConn(),
-                        interest.subscriberConn(), 0L, 0L, 0L, 0L));
+                    grants.add(new CoreServer.GrantRow(
+                            grant, interest.publisherConn(),
+                            interest.subscriberConn(), 0L, 0L, 0L, 0L
+                    ));
                 }
             }
             catch (Throwable failure)
@@ -477,8 +480,10 @@ public final class LmpServerSession implements AutoCloseable
         introductionsAttempted++;
         try
         {
-            long pair = core.introduce(interest.publisherConn(), interest.subscriberConn(), 0L,
-                now);
+            long pair = core.introduce(
+                    interest.publisherConn(), interest.subscriberConn(), 0L,
+                    now
+            );
             if (pair != 0) introductionsCreated++;
         }
         catch (Throwable failure)
@@ -498,7 +503,7 @@ public final class LmpServerSession implements AutoCloseable
     }
 
     private boolean capsAllow(List<CoreServer.GrantRow> grants, CoreServer.SessionRow pubS,
-        CoreServer.SessionRow subS)
+                              CoreServer.SessionRow subS)
     {
         int outCount = 0;
         int inCount = 0;
@@ -513,15 +518,14 @@ public final class LmpServerSession implements AutoCloseable
     }
 
     /**
-     * Expected saving of a direct peer path over the server path (spec 9.4): half of each
-     * endpoint's server RTT plus server wait and processing delay, minus half the measured
-     * direct RTT, all in microseconds.
+     * Expected saving of a direct peer path over the server path (spec 9.4): half of each endpoint's server RTT plus
+     * server wait and processing delay, minus half the measured direct RTT, all in microseconds.
      */
     static long adaptiveSavingMicros(long publisherRtt, long subscriberRtt, long serverWait,
-        long processingDelay, long directRtt)
+                                     long processingDelay, long directRtt)
     {
         return publisherRtt / 2 + serverWait + processingDelay + subscriberRtt / 2
-            - directRtt / 2;
+               - directRtt / 2;
     }
 
     private static long unorderedKey(int aConn, int bConn)
@@ -595,7 +599,7 @@ public final class LmpServerSession implements AutoCloseable
     private static boolean isCoveredStream(int stream)
     {
         return stream == NativeLmp.MOVEMENT_STREAM || stream == NativeLmp.BLOCK_STREAM
-            || stream == NativeLmp.STATUS_STREAM;
+               || stream == NativeLmp.STATUS_STREAM;
     }
 
     public int connectionCount()

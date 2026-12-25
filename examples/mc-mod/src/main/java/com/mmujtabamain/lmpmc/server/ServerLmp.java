@@ -4,44 +4,37 @@ import com.mmujtabamain.lmpmc.LmpMc;
 import com.mmujtabamain.lmpmc.capture.PacketSnapshot;
 import com.mmujtabamain.lmpmc.capture.mc.ServerCapture;
 import com.mmujtabamain.lmpmc.capture.mc.ServerCaptureObserver;
-import com.mmujtabamain.lmpmc.lmp.LmpPayload;
-import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
-import com.mmujtabamain.lmpmc.lmp.LmpServerSession;
-import com.mmujtabamain.lmpmc.lmp.LmpTime;
-import com.mmujtabamain.lmpmc.lmp.ServerDelayPayload;
+import com.mmujtabamain.lmpmc.lmp.*;
 import com.mmujtabamain.lmpmc.mixin.ConnectionAccessor;
 import com.mmujtabamain.lmpmc.mixin.ServerCommonPacketListenerImplAccessor;
 import com.mmujtabamain.lmpmc.natives.LmpConfig;
 import com.mmujtabamain.lmpmc.natives.NativeLoader;
 import com.mmujtabamain.lmpmc.net.DelayHandler;
 import io.netty.channel.Channel;
-import java.net.Inet4Address;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.SocketAddress;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.atomic.AtomicLong;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.EntityTrackingEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.Connection;
-import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.entity.Entity;
+
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Common server entrypoint glue for the reduced LMP direct-preview coordination surface.
  *
  * <p>One {@link LmpServerSession} exists per server run and is driven only on the server thread
- * from the server capture owner pump and tick hook. Inbound {@code lmp-netplay:lmp} /
- * {@code lmp-netplay:seq} records are consumed from the captured immutable snapshots; outbound
- * records are drained to the connected player's typed {@link LmpPayload}.</p>
+ * from the server capture owner pump and tick hook. Inbound {@code lmp-netplay:lmp} / {@code lmp-netplay:seq} records
+ * are consumed from the captured immutable snapshots; outbound records are drained to the connected player's typed
+ * {@link LmpPayload}.</p>
  */
 public final class ServerLmp
 {
@@ -70,7 +63,7 @@ public final class ServerLmp
     private ServerLmp() { }
 
     private record PlayerHandle(int connId, ServerPlayer player, Connection connection,
-        int entityId, String uuid)
+                                int entityId, String uuid)
     {
     }
 
@@ -82,30 +75,34 @@ public final class ServerLmp
         ServerCapture.setObserver(new Observer());
         // Registration consumes the typed play payloads in both directions; the actual record
         // intake/ordering runs on the server thread from immutable capture snapshots.
-        ServerPlayNetworking.registerGlobalReceiver(LmpPayload.TYPE, (payload, context) ->
-        {
-            // Intentionally empty: captured owner-thread snapshot path feeds the core in order.
-        });
-        ServerPlayNetworking.registerGlobalReceiver(LmpSeqPayload.TYPE, (payload, context) ->
-        {
-            // Intentionally empty: captured owner-thread snapshot path tracks upstream sequences.
-        });
+        ServerPlayNetworking.registerGlobalReceiver(
+                LmpPayload.TYPE, (payload, context) ->
+                {
+                    // Intentionally empty: captured owner-thread snapshot path feeds the core in order.
+                }
+        );
+        ServerPlayNetworking.registerGlobalReceiver(
+                LmpSeqPayload.TYPE, (payload, context) ->
+                {
+                    // Intentionally empty: captured owner-thread snapshot path tracks upstream sequences.
+                }
+        );
         // Simulated processing delay is installed for every player independently of native
         // availability and of the capture observer; clients also receive the live delay for HUD.
         ServerLifecycleEvents.SERVER_STARTED.register(server -> activeServer = server);
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> activeServer = null);
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
-        {
-            activeServer = server;
-            installDelay(handler);
-            sendServerDelay(handler.getPlayer());
-        });
+                                                 {
+                                                     activeServer = server;
+                                                     installDelay(handler);
+                                                     sendServerDelay(handler.getPlayer());
+                                                 });
         // Minecraft entity tracking is the ground truth for who should see whose previews.
         // Clientbound player spawn packets can be bundled, so do not infer this from capture.
         EntityTrackingEvents.START_TRACKING.register((entity, viewer) ->
-            onTrackingChange(entity, viewer, true));
+                                                             onTrackingChange(entity, viewer, true));
         EntityTrackingEvents.STOP_TRACKING.register((entity, viewer) ->
-            onTrackingChange(entity, viewer, false));
+                                                            onTrackingChange(entity, viewer, false));
     }
 
     private static long trackingPair(int publisherEntityId, int viewerEntityId)
@@ -134,7 +131,7 @@ public final class ServerLmp
             }
             else
             {
-                current.onRemoveEntities(viewerId, new int[] { publisherId }, now);
+                current.onRemoveEntities(viewerId, new int[]{publisherId}, now);
             }
         }
         catch (Throwable failure)
@@ -167,7 +164,7 @@ public final class ServerLmp
     private static void dropTrackingFor(int entityId)
     {
         tracking.removeIf(key -> (int) (key >> 32) == entityId
-            || (int) (long) key == entityId);
+                                 || (int) (long) key == entityId);
     }
 
     private static void sendServerDelay(ServerPlayer player)
@@ -176,8 +173,10 @@ public final class ServerLmp
         try
         {
             if (!ServerPlayNetworking.canSend(player, ServerDelayPayload.TYPE)) return;
-            ServerPlayNetworking.send(player,
-                new ServerDelayPayload(ServerSettingsHolder.get().processingDelayMs));
+            ServerPlayNetworking.send(
+                    player,
+                    new ServerDelayPayload(ServerSettingsHolder.get().processingDelayMs)
+            );
         }
         catch (Throwable ignored)
         {
@@ -200,18 +199,23 @@ public final class ServerLmp
         try
         {
             Connection connection =
-                ((ServerCommonPacketListenerImplAccessor) handler).lmp$captureConnection();
+                    ((ServerCommonPacketListenerImplAccessor) handler).lmp$captureConnection();
             if (connection == null || connection.isMemoryConnection()) return;
             Channel channel = ((ConnectionAccessor) connection).lmp$channel();
             if (channel == null || channel.pipeline().get(DelayHandler.NAME) != null) return;
-            channel.pipeline().addFirst(DelayHandler.NAME, new DelayHandler(
-                new DelayHandler.Direction(
-                    () -> ServerSettingsHolder.get().processingDelayMs), null));
+            channel.pipeline().addFirst(
+                    DelayHandler.NAME, new DelayHandler(
+                            new DelayHandler.Direction(
+                                    () -> ServerSettingsHolder.get().processingDelayMs), null
+                    )
+            );
         }
         catch (Throwable failure)
         {
-            LmpMc.LOGGER.warn("LMP MC: could not install server processing delay: {}",
-                failure.toString());
+            LmpMc.LOGGER.warn(
+                    "LMP MC: could not install server processing delay: {}",
+                    failure.toString()
+            );
         }
     }
 
@@ -231,13 +235,16 @@ public final class ServerLmp
                 }
                 long seed = System.nanoTime() ^ (runCounter.incrementAndGet() * 0x9E3779B97F4A7C15L);
                 long run = Math.max(1L, seed & 0xffffffffL);
-                LmpServerSession created = new LmpServerSession(LmpConfig.defaults(), run,
-                    ServerLmp::sendOutbound);
+                LmpServerSession created = new LmpServerSession(
+                        LmpConfig.defaults(), run,
+                        ServerLmp::sendOutbound
+                );
                 session = created;
                 applyTiming(created, ServerSettingsHolder.get().processingDelayMs, false);
                 LmpMc.LOGGER.info(
-                    "LMP server preview coordination started (run {}, processing delay {} ms)",
-                    run, ServerSettingsHolder.get().processingDelayMs);
+                        "LMP server preview coordination started (run {}, processing delay {} ms)",
+                        run, ServerSettingsHolder.get().processingDelayMs
+                );
             }
             catch (Throwable failure)
             {
@@ -275,7 +282,7 @@ public final class ServerLmp
                         {
                             byte[] bytes = v4.getAddress();
                             ipv4 = ((bytes[0] & 0xFF) << 24) | ((bytes[1] & 0xFF) << 16)
-                                | ((bytes[2] & 0xFF) << 8) | (bytes[3] & 0xFF);
+                                   | ((bytes[2] & 0xFF) << 8) | (bytes[3] & 0xFF);
                         }
                     }
                 }
@@ -284,8 +291,10 @@ public final class ServerLmp
                     // Loopback/in-memory addresses may not expose an Inet4Address; 0 falls back.
                 }
                 String uuid = player.getUUID() == null ? "" : player.getUUID().toString();
-                int connId = current.connect(entityId, uuid, ipv4, port,
-                    LmpTime.monotonicMicros());
+                int connId = current.connect(
+                        entityId, uuid, ipv4, port,
+                        LmpTime.monotonicMicros()
+                );
                 if (connId <= 0)
                 {
                     observerFailures.incrementAndGet();
@@ -409,7 +418,7 @@ public final class ServerLmp
     }
 
     private static void applyTiming(LmpServerSession current, int processingDelayMs,
-        boolean advertise)
+                                    boolean advertise)
     {
         try
         {
@@ -426,13 +435,13 @@ public final class ServerLmp
     private static final class WireFlowCompat
     {
         static final com.mmujtabamain.lmpmc.capture.WireFlow SERVERBOUND =
-            com.mmujtabamain.lmpmc.capture.WireFlow.SERVERBOUND;
+                com.mmujtabamain.lmpmc.capture.WireFlow.SERVERBOUND;
         static final com.mmujtabamain.lmpmc.capture.WireFlow CLIENTBOUND =
-            com.mmujtabamain.lmpmc.capture.WireFlow.CLIENTBOUND;
+                com.mmujtabamain.lmpmc.capture.WireFlow.CLIENTBOUND;
     }
 
     private static void handleInboundPayload(LmpServerSession current, PlayerHandle handle,
-        PacketSnapshot.CustomPayload payload, long now)
+                                             PacketSnapshot.CustomPayload payload, long now)
     {
         if (payload.payloadTruncated()) return;
         String typeId = payload.payloadTypeId();
@@ -552,13 +561,14 @@ public final class ServerLmp
             observerFailures.incrementAndGet();
         }
         LmpMc.LOGGER.info(
-            "LMP server preview stopped ({}): connects={} disconnects={} inbound={} seq={} "
+                "LMP server preview stopped ({}): connects={} disconnects={} inbound={} seq={} "
                 + "invalid={} interests={} introductions={} grants={} coverages={} outbound={} "
                 + "outDropped={} tickFailures={}",
-            reason, current.connects(), current.disconnects(), current.inboundRecords(),
-            current.seqRecords(), current.invalidRecords(), current.interestsAdded(),
-            current.introductionsCreated(), current.grantsIssued(), current.coveragesSent(),
-            current.outboundRecords(), current.outboundDropped(), current.tickFailures());
+                reason, current.connects(), current.disconnects(), current.inboundRecords(),
+                current.seqRecords(), current.invalidRecords(), current.interestsAdded(),
+                current.introductionsCreated(), current.grantsIssued(), current.coveragesSent(),
+                current.outboundRecords(), current.outboundDropped(), current.tickFailures()
+        );
     }
 
     public static boolean isSessionActive()

@@ -1,15 +1,14 @@
 package com.mmujtabamain.lmpmc.capture;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class CaptureServiceTest
 {
@@ -18,13 +17,15 @@ class CaptureServiceTest
     {
         List<PacketSnapshot> received = new ArrayList<>();
         CountDownLatch done = new CountDownLatch(50);
-        try (CaptureMiddleware middleware = new CaptureMiddleware(snapshot -> {
-            synchronized (received)
-            {
-                received.add(snapshot);
-            }
-            done.countDown();
-        }, 128, "test-capture-order", true))
+        try (CaptureMiddleware middleware = new CaptureMiddleware(
+                snapshot -> {
+                    synchronized (received)
+                    {
+                        received.add(snapshot);
+                    }
+                    done.countDown();
+                }, 128, "test-capture-order", true
+        ))
         {
             ConnectionTap tap = middleware.attach(CaptureMask.OUTBOUND);
             for (int i = 1; i <= 50; i++)
@@ -51,18 +52,20 @@ class CaptureServiceTest
         CountDownLatch releaseHandler = new CountDownLatch(1);
         List<Long> received = new ArrayList<>();
         CountDownLatch done = new CountDownLatch(5);
-        try (CaptureMiddleware middleware = new CaptureMiddleware(snapshot -> {
-            synchronized (received)
-            {
-                received.add(snapshot.sequence());
-            }
-            if (snapshot.sequence() == 1)
-            {
-                enteredHandler.countDown();
-                assertTrue(releaseHandler.await(5, TimeUnit.SECONDS));
-            }
-            done.countDown();
-        }, 4, "test-capture-overflow", true))
+        try (CaptureMiddleware middleware = new CaptureMiddleware(
+                snapshot -> {
+                    synchronized (received)
+                    {
+                        received.add(snapshot.sequence());
+                    }
+                    if (snapshot.sequence() == 1)
+                    {
+                        enteredHandler.countDown();
+                        assertTrue(releaseHandler.await(5, TimeUnit.SECONDS));
+                    }
+                    done.countDown();
+                }, 4, "test-capture-overflow", true
+        ))
         {
             ConnectionTap tap = middleware.attach(CaptureMask.OUTBOUND);
             assertTrue(middleware.capture(tap, CaptureTestSupport.generic(tap, 1)));
@@ -97,18 +100,20 @@ class CaptureServiceTest
         List<Long> received = new ArrayList<>();
         AtomicInteger failures = new AtomicInteger();
         CountDownLatch done = new CountDownLatch(5);
-        try (CaptureMiddleware middleware = new CaptureMiddleware(snapshot -> {
-            synchronized (received)
-            {
-                received.add(snapshot.sequence());
-            }
-            done.countDown();
-            if (snapshot.sequence() == 2)
-            {
-                failures.incrementAndGet();
-                throw new IllegalStateException("boom");
-            }
-        }, 16, "test-capture-errors", true))
+        try (CaptureMiddleware middleware = new CaptureMiddleware(
+                snapshot -> {
+                    synchronized (received)
+                    {
+                        received.add(snapshot.sequence());
+                    }
+                    done.countDown();
+                    if (snapshot.sequence() == 2)
+                    {
+                        failures.incrementAndGet();
+                        throw new IllegalStateException("boom");
+                    }
+                }, 16, "test-capture-errors", true
+        ))
         {
             ConnectionTap tap = middleware.attach(CaptureMask.OUTBOUND);
             for (int i = 1; i <= 5; i++)
@@ -131,10 +136,12 @@ class CaptureServiceTest
     {
         CountDownLatch done = new CountDownLatch(1);
         Thread[] seen = new Thread[1];
-        try (CaptureMiddleware middleware = new CaptureMiddleware(snapshot -> {
-            seen[0] = Thread.currentThread();
-            done.countDown();
-        }, 8, "test-capture-thread", true))
+        try (CaptureMiddleware middleware = new CaptureMiddleware(
+                snapshot -> {
+                    seen[0] = Thread.currentThread();
+                    done.countDown();
+                }, 8, "test-capture-thread", true
+        ))
         {
             ConnectionTap tap = middleware.attach(CaptureMask.OUTBOUND);
             assertTrue(middleware.capture(tap, CaptureTestSupport.generic(tap, 1)));

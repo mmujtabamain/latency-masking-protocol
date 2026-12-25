@@ -1,12 +1,7 @@
 package com.mmujtabamain.lmpmc.config;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import com.google.gson.JsonPrimitive;
-import java.io.IOException;
+import com.google.gson.*;
+
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -14,8 +9,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
 /**
- * JSON persistence with validation/clamping and atomic replace. Missing, malformed or out-of-range
- * values never throw: they fall back to defaults or clamp with a warning.
+ * JSON persistence with validation/clamping and atomic replace. Missing, malformed or out-of-range values never throw:
+ * they fall back to defaults or clamp with a warning.
  */
 public final class SettingsStore
 {
@@ -72,12 +67,16 @@ public final class SettingsStore
             Path temp = Files.createTempFile(parent, file.getFileName().toString(), ".tmp");
             try
             {
-                Files.writeString(temp, GSON.toJson(object) + System.lineSeparator(),
-                    StandardCharsets.UTF_8);
+                Files.writeString(
+                        temp, GSON.toJson(object) + System.lineSeparator(),
+                        StandardCharsets.UTF_8
+                );
                 try
                 {
-                    Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(
+                            temp, file, StandardCopyOption.ATOMIC_MOVE,
+                            StandardCopyOption.REPLACE_EXISTING
+                    );
                 }
                 catch (AtomicMoveNotSupportedException fallback)
                 {
@@ -92,8 +91,10 @@ public final class SettingsStore
         }
         catch (Throwable failure)
         {
-            LOG.log(System.Logger.Level.WARNING,
-                "Could not save LMP MC settings to " + file + ": " + failure, failure);
+            LOG.log(
+                    System.Logger.Level.WARNING,
+                    "Could not save LMP MC settings to " + file + ": " + failure, failure
+            );
             return false;
         }
     }
@@ -114,16 +115,20 @@ public final class SettingsStore
             JsonElement parsed = JsonParser.parseString(text);
             if (!parsed.isJsonObject())
             {
-                LOG.log(System.Logger.Level.WARNING,
-                    "Ignoring LMP MC settings " + file + ": root is not a JSON object");
+                LOG.log(
+                        System.Logger.Level.WARNING,
+                        "Ignoring LMP MC settings " + file + ": root is not a JSON object"
+                );
                 return;
             }
             object = parsed.getAsJsonObject();
         }
         catch (Throwable failure)
         {
-            LOG.log(System.Logger.Level.WARNING,
-                "Ignoring malformed LMP MC settings " + file + ": " + failure);
+            LOG.log(
+                    System.Logger.Level.WARNING,
+                    "Ignoring malformed LMP MC settings " + file + ": " + failure
+            );
             return;
         }
         for (Setting setting : model.settings())
@@ -132,9 +137,11 @@ public final class SettingsStore
             if (element == null || element.isJsonNull()) continue;
             if (!element.isJsonPrimitive())
             {
-                LOG.log(System.Logger.Level.WARNING,
-                    "Invalid LMP MC setting " + setting.name() + " in " + file
-                        + ": expected a primitive, keeping default");
+                LOG.log(
+                        System.Logger.Level.WARNING,
+                        "Invalid LMP MC setting " + setting.name() + " in " + file
+                        + ": expected a primitive, keeping default"
+                );
                 continue;
             }
             JsonPrimitive primitive = element.getAsJsonPrimitive();
@@ -151,9 +158,11 @@ public final class SettingsStore
                 }
                 if (value == null)
                 {
-                    LOG.log(System.Logger.Level.WARNING,
-                        "Invalid LMP MC setting " + setting.name() + " in " + file
-                            + ": expected true/false, keeping default");
+                    LOG.log(
+                            System.Logger.Level.WARNING,
+                            "Invalid LMP MC setting " + setting.name() + " in " + file
+                            + ": expected true/false, keeping default"
+                    );
                     continue;
                 }
                 try
@@ -162,8 +171,10 @@ public final class SettingsStore
                 }
                 catch (Throwable failure)
                 {
-                    LOG.log(System.Logger.Level.WARNING,
-                        "Could not apply LMP MC setting " + setting.name() + ": " + failure);
+                    LOG.log(
+                            System.Logger.Level.WARNING,
+                            "Could not apply LMP MC setting " + setting.name() + ": " + failure
+                    );
                 }
             }
             else
@@ -192,17 +203,21 @@ public final class SettingsStore
                 }
                 catch (Throwable failure)
                 {
-                    LOG.log(System.Logger.Level.WARNING,
-                        "Invalid LMP MC setting " + setting.name() + " in " + file
-                            + ": expected an integer, keeping default");
+                    LOG.log(
+                            System.Logger.Level.WARNING,
+                            "Invalid LMP MC setting " + setting.name() + " in " + file
+                            + ": expected an integer, keeping default"
+                    );
                     continue;
                 }
                 int clamped = Math.max(setting.min(), Math.min(setting.max(), value));
                 if (clamped != value)
                 {
-                    LOG.log(System.Logger.Level.WARNING,
-                        "Clamped LMP MC setting " + setting.name() + " from " + value + " to "
-                            + clamped + " (" + setting.range() + ")");
+                    LOG.log(
+                            System.Logger.Level.WARNING,
+                            "Clamped LMP MC setting " + setting.name() + " from " + value + " to "
+                            + clamped + " (" + setting.range() + ")"
+                    );
                 }
                 try
                 {
@@ -210,8 +225,10 @@ public final class SettingsStore
                 }
                 catch (Throwable failure)
                 {
-                    LOG.log(System.Logger.Level.WARNING,
-                        "Could not apply LMP MC setting " + setting.name() + ": " + failure);
+                    LOG.log(
+                            System.Logger.Level.WARNING,
+                            "Could not apply LMP MC setting " + setting.name() + ": " + failure
+                    );
                 }
             }
         }

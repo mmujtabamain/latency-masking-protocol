@@ -11,8 +11,10 @@ public final class ServerSettings implements SettingsModel
     public volatile int processingDelayMs = 0;
 
     private final List<Setting> settings = List.of(
-        Setting.integer("processingDelayMs", MIN_DELAY_MS, MAX_DELAY_MS, 0,
-            () -> processingDelayMs, this::setProcessingDelayMs));
+            Setting.integer(
+                    "processingDelayMs", MIN_DELAY_MS, MAX_DELAY_MS, 0,
+                    () -> processingDelayMs, this::setProcessingDelayMs
+            ));
 
     public static int clampDelayMs(int value)
     {

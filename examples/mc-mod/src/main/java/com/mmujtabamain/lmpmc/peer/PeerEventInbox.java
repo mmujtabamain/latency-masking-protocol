@@ -9,10 +9,9 @@ import java.util.function.Consumer;
 
 /**
  * Bounded non-blocking hand-off from Netty threads to the owner thread for immutable peer events.
- *
- * Any thread may {@link #offer(PeerEvent)}; overflow drops the newest event and increments a
- * counter without blocking the network thread. Draining requires the owner thread and isolates
- * exceptions per event.
+ * <p>
+ * Any thread may {@link #offer(PeerEvent)}; overflow drops the newest event and increments a counter without blocking
+ * the network thread. Draining requires the owner thread and isolates exceptions per event.
  */
 public final class PeerEventInbox
 {

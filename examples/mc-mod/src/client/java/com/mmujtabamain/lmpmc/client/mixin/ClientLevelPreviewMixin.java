@@ -1,7 +1,6 @@
 package com.mmujtabamain.lmpmc.client.mixin;
 
 import com.mmujtabamain.lmpmc.client.ClientLevelLiteralSetter;
-
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.prediction.BlockStatePredictionHandler;
 import net.minecraft.core.BlockPos;
@@ -10,13 +9,12 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.Unique;
 
 /**
  * Literal preview block apply path. Only the exact block at {@code pos} is changed with
- * {@code UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE} (render update only, no neighbor/shape updates,
- * drops or block-entity side effects). Block-entity states and active vanilla prediction
- * sequences fail closed instead of entering this path.
+ * {@code UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE} (render update only, no neighbor/shape updates, drops or block-entity
+ * side effects). Block-entity states and active vanilla prediction sequences fail closed instead of entering this
+ * path.
  */
 @Mixin(ClientLevel.class)
 public abstract class ClientLevelPreviewMixin implements ClientLevelLiteralSetter

@@ -1,21 +1,22 @@
 package com.mmujtabamain.lmpmc.natives;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Fail-closed loader for the staged host {@code liblmpjni} built by {@code protocol/ffi/build_native.sh}.
  *
  * <p>Search order: the exact file in {@code -Dlmp.native.path}, {@code -Dlmp.native.dir} /
- * {@code -DlmpNativeDir} (or Gradle {@code -PlmpNativeDir}), {@code LMP_NATIVE_DIR}, then the
- * staged {@code examples/mc-mod/build/native/<platform>/} directory relative to the working
- * directory and its parent. A missing, unloadable or ABI-mismatched library is logged once and
- * disables LMP preview instead of throwing into game startup.</p>
+ * {@code -DlmpNativeDir} (or Gradle {@code -PlmpNativeDir}), {@code LMP_NATIVE_DIR}, then the staged
+ * {@code examples/mc-mod/build/native/<platform>/} directory relative to the working directory and its parent. A
+ * missing, unloadable or ABI-mismatched library is logged once and disables LMP preview instead of throwing into game
+ * startup.</p>
  */
 public final class NativeLoader
 {
@@ -110,14 +111,14 @@ public final class NativeLoader
             catch (Throwable error)
             {
                 failures.add(absolute + ": " + error.getClass().getSimpleName()
-                    + (error.getMessage() == null ? "" : " " + error.getMessage()));
+                             + (error.getMessage() == null ? "" : " " + error.getMessage()));
             }
         }
 
         if (failures.isEmpty())
         {
             failure = "staged " + library + " not found for " + platform
-                + " (run protocol/ffi/build_native.sh or set -Dlmp.native.path)";
+                      + " (run protocol/ffi/build_native.sh or set -Dlmp.native.path)";
         }
         else
         {
@@ -138,33 +139,47 @@ public final class NativeLoader
             return candidates;
         }
 
-        for (String property : new String[] { "lmp.native.dir", "lmpNativeDir" })
+        for (String property : new String[]{"lmp.native.dir", "lmpNativeDir"})
         {
             String dir = System.getProperty(property);
-            if (dir != null && !dir.isBlank()) addDirCandidates(candidates, Path.of(dir.trim()), platform,
-                library);
+            if (dir != null && !dir.isBlank()) addDirCandidates(
+                    candidates, Path.of(dir.trim()), platform,
+                    library
+            );
         }
         String env = System.getenv("LMP_NATIVE_DIR");
-        if (env != null && !env.isBlank()) addDirCandidates(candidates, Path.of(env.trim()), platform,
-            library);
+        if (env != null && !env.isBlank()) addDirCandidates(
+                candidates, Path.of(env.trim()), platform,
+                library
+        );
 
         Path cwd = Path.of("").toAbsolutePath().normalize();
         addDirCandidates(candidates, cwd.resolve("build").resolve("native"), platform, library);
-        addDirCandidates(candidates, cwd.resolve("examples").resolve("mc-mod").resolve("build")
-            .resolve("native"), platform, library);
-        addDirCandidates(candidates, cwd.resolve("..").resolve("build").resolve("native").normalize(),
-            platform, library);
-        addDirCandidates(candidates, cwd.resolve("..").resolve("..").resolve("build").resolve("native")
-            .normalize(), platform, library);
-        addDirCandidates(candidates, cwd.resolve("..").resolve("examples").resolve("mc-mod").resolve("build")
-            .resolve("native").normalize(), platform, library);
-        addDirCandidates(candidates, cwd.resolve("..").resolve("..").resolve("examples").resolve("mc-mod")
-            .resolve("build").resolve("native").normalize(), platform, library);
+        addDirCandidates(
+                candidates, cwd.resolve("examples").resolve("mc-mod").resolve("build")
+                               .resolve("native"), platform, library
+        );
+        addDirCandidates(
+                candidates, cwd.resolve("..").resolve("build").resolve("native").normalize(),
+                platform, library
+        );
+        addDirCandidates(
+                candidates, cwd.resolve("..").resolve("..").resolve("build").resolve("native")
+                               .normalize(), platform, library
+        );
+        addDirCandidates(
+                candidates, cwd.resolve("..").resolve("examples").resolve("mc-mod").resolve("build")
+                               .resolve("native").normalize(), platform, library
+        );
+        addDirCandidates(
+                candidates, cwd.resolve("..").resolve("..").resolve("examples").resolve("mc-mod")
+                               .resolve("build").resolve("native").normalize(), platform, library
+        );
         return candidates;
     }
 
     private static void addDirCandidates(List<Path> candidates, Path dir, String platform,
-        String library)
+                                         String library)
     {
         if (dir == null) return;
         candidates.add(dir.resolve(library));

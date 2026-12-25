@@ -5,12 +5,13 @@ import com.mmujtabamain.lmpmc.net.DelayHandler;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.buffer.ByteBuf;
-import io.netty.channel.Channel;
-import io.netty.channel.ChannelFuture;
-import io.netty.channel.ChannelHandlerContext;
-import io.netty.channel.ChannelInitializer;
-import io.netty.channel.ChannelOption;
-import io.netty.channel.SimpleChannelInboundHandler;
+import io.netty.channel.*;
+import net.minecraft.network.Varint21FrameDecoder;
+import net.minecraft.network.Varint21LengthFieldPrepender;
+import net.minecraft.server.network.EventLoopGroupHolder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -23,21 +24,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
-import net.minecraft.network.Varint21FrameDecoder;
-import net.minecraft.network.Varint21LengthFieldPrepender;
-import net.minecraft.server.network.EventLoopGroupHolder;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Direct client-to-client peer-link transport (docs/spec/lmp.md section 10.2).
- *
- * Uses Minecraft's own Netty event-loop/channel holder and its varint-21 frame codecs. A dialer
- * sends the 4-byte {@link #PEER_VERSION} as the first frame; the acceptor refuses any other first
- * frame. Every later frame is one channel byte plus one opaque LMP record (4..1200 bytes), copied
- * and validated on the network thread and handed off as an immutable {@link PeerEvent} through a
- * bounded owner-thread inbox. No LMP record decoding, policy, native call or Minecraft world
- * access happens here or on Netty threads.
+ * <p>
+ * Uses Minecraft's own Netty event-loop/channel holder and its varint-21 frame codecs. A dialer sends the 4-byte
+ * {@link #PEER_VERSION} as the first frame; the acceptor refuses any other first frame. Every later frame is one
+ * channel byte plus one opaque LMP record (4..1200 bytes), copied and validated on the network thread and handed off as
+ * an immutable {@link PeerEvent} through a bounded owner-thread inbox. No LMP record decoding, policy, native call or
+ * Minecraft world access happens here or on Netty threads.
  */
 public final class PeerLinkManager implements AutoCloseable
 {
@@ -52,7 +47,7 @@ public final class PeerLinkManager implements AutoCloseable
     public static final int MAX_FRAME_BYTES = PeerProtocol.MAX_FRAME_BYTES;
     public static final int DEFAULT_EVENT_CAPACITY = PeerProtocol.DEFAULT_EVENT_CAPACITY;
     public static final int DEFAULT_CONNECT_TIMEOUT_MILLIS =
-        PeerProtocol.DEFAULT_CONNECT_TIMEOUT_MILLIS;
+            PeerProtocol.DEFAULT_CONNECT_TIMEOUT_MILLIS;
 
     private static final Logger LOGGER = LoggerFactory.getLogger("lmp-mc-peer");
 
@@ -104,8 +99,8 @@ public final class PeerLinkManager implements AutoCloseable
     }
 
     public PeerLinkManager(EventLoopGroupHolder loops, int eventCapacity, Thread ownerThread,
-        java.util.function.IntSupplier inboundDelayMs,
-        java.util.function.IntSupplier outboundDelayMs)
+                           java.util.function.IntSupplier inboundDelayMs,
+                           java.util.function.IntSupplier outboundDelayMs)
     {
         this.loops = Objects.requireNonNull(loops, "loops");
         this.inboundDelayMs = inboundDelayMs;
@@ -119,9 +114,8 @@ public final class PeerLinkManager implements AutoCloseable
     }
 
     /**
-     * Listens on all interfaces. {@code requestedPort} 0 picks an ephemeral port. Returns the
-     * bound port, or 0 when disabled/failed; never throws and never leaves a listener behind on
-     * failure.
+     * Listens on all interfaces. {@code requestedPort} 0 picks an ephemeral port. Returns the bound port, or 0 when
+     * disabled/failed; never throws and never leaves a listener behind on failure.
      */
     public int listen(int requestedPort)
     {
@@ -162,25 +156,27 @@ public final class PeerLinkManager implements AutoCloseable
                     address = new InetSocketAddress(InetAddress.getByName(bindAddress), requestedPort);
                 }
                 ServerBootstrap bootstrap = new ServerBootstrap()
-                    .group(loops.eventLoopGroup())
-                    .channel(loops.serverChannelCls())
-                    .childOption(ChannelOption.TCP_NODELAY, true)
-                    .childHandler(new ChannelInitializer<Channel>()
-                    {
-                        @Override
-                        protected void initChannel(Channel channel)
+                        .group(loops.eventLoopGroup())
+                        .channel(loops.serverChannelCls())
+                        .childOption(ChannelOption.TCP_NODELAY, true)
+                        .childHandler(new ChannelInitializer<Channel>()
                         {
-                            accept(channel);
-                        }
-                    });
+                            @Override
+                            protected void initChannel(Channel channel)
+                            {
+                                accept(channel);
+                            }
+                        });
                 bindFuture = bootstrap.bind(address);
                 bindFuture.awaitUninterruptibly();
                 if (!bindFuture.isSuccess())
                 {
                     recordError();
-                    LOGGER.warn("LMP peer listener could not bind on port {}: {}",
-                        requestedPort, bindFuture.cause() == null ? "unknown error"
-                            : bindFuture.cause().toString());
+                    LOGGER.warn(
+                            "LMP peer listener could not bind on port {}: {}",
+                            requestedPort, bindFuture.cause() == null ? "unknown error"
+                                                                      : bindFuture.cause().toString()
+                    );
                     closeQuietly(bindFuture.channel());
                     return 0;
                 }
@@ -199,8 +195,10 @@ public final class PeerLinkManager implements AutoCloseable
             {
                 recordError();
                 if (bindFuture != null) closeQuietly(bindFuture.channel());
-                LOGGER.warn("LMP peer listener failed on port {}: {}", requestedPort,
-                    failure.toString());
+                LOGGER.warn(
+                        "LMP peer listener failed on port {}: {}", requestedPort,
+                        failure.toString()
+                );
                 return 0;
             }
         }
@@ -237,7 +235,7 @@ public final class PeerLinkManager implements AutoCloseable
         try
         {
             byte[] bytes = {
-                (byte) (ipv4 >>> 24), (byte) (ipv4 >>> 16), (byte) (ipv4 >>> 8), (byte) ipv4
+                    (byte) (ipv4 >>> 24), (byte) (ipv4 >>> 16), (byte) (ipv4 >>> 8), (byte) ipv4
             };
             InetAddress address = InetAddress.getByAddress(bytes);
             return dialWithId(linkId, pair, new InetSocketAddress(address, targetPort));
@@ -320,38 +318,38 @@ public final class PeerLinkManager implements AutoCloseable
         try
         {
             Bootstrap bootstrap = new Bootstrap()
-                .group(loops.eventLoopGroup())
-                .channel(loops.channelCls())
-                .option(ChannelOption.TCP_NODELAY, true)
-                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, DEFAULT_CONNECT_TIMEOUT_MILLIS)
-                .handler(new ChannelInitializer<Channel>()
-                {
-                    @Override
-                    protected void initChannel(Channel channel)
+                    .group(loops.eventLoopGroup())
+                    .channel(loops.channelCls())
+                    .option(ChannelOption.TCP_NODELAY, true)
+                    .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, DEFAULT_CONNECT_TIMEOUT_MILLIS)
+                    .handler(new ChannelInitializer<Channel>()
                     {
-                        installPipeline(channel, link);
-                    }
-                });
+                        @Override
+                        protected void initChannel(Channel channel)
+                        {
+                            installPipeline(channel, link);
+                        }
+                    });
             ChannelFuture connectFuture = bootstrap.connect(address);
             connectFuture.addListener(future ->
-            {
-                try
-                {
-                    if (!future.isSuccess())
-                    {
-                        dialFailures.incrementAndGet();
-                        recordError();
-                        emitClosed(link, false);
-                        closeQuietly(connectFuture.channel());
-                    }
-                }
-                catch (Throwable failure)
-                {
-                    recordError();
-                    emitClosed(link, false);
-                    closeQuietly(connectFuture.channel());
-                }
-            });
+                                      {
+                                          try
+                                          {
+                                              if (!future.isSuccess())
+                                              {
+                                                  dialFailures.incrementAndGet();
+                                                  recordError();
+                                                  emitClosed(link, false);
+                                                  closeQuietly(connectFuture.channel());
+                                              }
+                                          }
+                                          catch (Throwable failure)
+                                          {
+                                              recordError();
+                                              emitClosed(link, false);
+                                              closeQuietly(connectFuture.channel());
+                                          }
+                                      });
             return linkId;
         }
         catch (Throwable failure)
@@ -410,16 +408,18 @@ public final class PeerLinkManager implements AutoCloseable
             if (inboundDelayMs != null || outboundDelayMs != null)
             {
                 DelayHandler.Direction inbound = inboundDelayMs == null ? null
-                    : new DelayHandler.Direction(inboundDelayMs);
+                                                                        : new DelayHandler.Direction(inboundDelayMs);
                 DelayHandler.Direction outbound = outboundDelayMs == null ? null
-                    : new DelayHandler.Direction(outboundDelayMs);
-                channel.pipeline().addFirst(DelayHandler.NAME,
-                    new DelayHandler(inbound, outbound));
+                                                                          : new DelayHandler.Direction(outboundDelayMs);
+                channel.pipeline().addFirst(
+                        DelayHandler.NAME,
+                        new DelayHandler(inbound, outbound)
+                );
             }
             channel.pipeline()
-                .addLast("lmp-peer-splitter", new Varint21FrameDecoder(null))
-                .addLast("lmp-peer-prepender", new Varint21LengthFieldPrepender())
-                .addLast("lmp-peer-handler", new Handler(link));
+                   .addLast("lmp-peer-splitter", new Varint21FrameDecoder(null))
+                   .addLast("lmp-peer-prepender", new Varint21LengthFieldPrepender())
+                   .addLast("lmp-peer-handler", new Handler(link));
         }
         catch (Throwable failure)
         {
@@ -430,8 +430,8 @@ public final class PeerLinkManager implements AutoCloseable
     }
 
     /**
-     * Sends one bounded, copied frame to an open link. Returns false when the link is unknown,
-     * not open, backpressured or the frame is invalid; never throws.
+     * Sends one bounded, copied frame to an open link. Returns false when the link is unknown, not open, backpressured
+     * or the frame is invalid; never throws.
      */
     public boolean send(int linkId, int channel, byte[] record)
     {
@@ -494,16 +494,16 @@ public final class PeerLinkManager implements AutoCloseable
             buffer = null;
             sentFrames.incrementAndGet();
             future.addListener(written ->
-            {
-                try
-                {
-                    if (!written.isSuccess()) recordError();
-                }
-                catch (Throwable failure)
-                {
-                    recordError();
-                }
-            });
+                               {
+                                   try
+                                   {
+                                       if (!written.isSuccess()) recordError();
+                                   }
+                                   catch (Throwable failure)
+                                   {
+                                       recordError();
+                                   }
+                               });
             return true;
         }
         catch (Throwable failure)
@@ -786,9 +786,9 @@ public final class PeerLinkManager implements AutoCloseable
                         {
                             byte[] bytes = address.getAddress();
                             ipv4 = ((bytes[0] & 0xFF) << 24)
-                                | ((bytes[1] & 0xFF) << 16)
-                                | ((bytes[2] & 0xFF) << 8)
-                                | (bytes[3] & 0xFF);
+                                   | ((bytes[1] & 0xFF) << 16)
+                                   | ((bytes[2] & 0xFF) << 8)
+                                   | (bytes[3] & 0xFF);
                         }
                     }
                 }
@@ -897,28 +897,28 @@ public final class PeerLinkManager implements AutoCloseable
                 version.writeInt(PEER_VERSION);
                 ChannelFuture written = context.writeAndFlush(version);
                 written.addListener(future ->
-                {
-                    try
-                    {
-                        if (future.isSuccess())
-                        {
-                            open(context, link);
-                        }
-                        else
-                        {
-                            dialFailures.incrementAndGet();
-                            recordError();
-                            emitClosed(link, false);
-                            closeQuietly(context.channel());
-                        }
-                    }
-                    catch (Throwable failure)
-                    {
-                        recordError();
-                        emitClosed(link, false);
-                        closeQuietly(context.channel());
-                    }
-                });
+                                    {
+                                        try
+                                        {
+                                            if (future.isSuccess())
+                                            {
+                                                open(context, link);
+                                            }
+                                            else
+                                            {
+                                                dialFailures.incrementAndGet();
+                                                recordError();
+                                                emitClosed(link, false);
+                                                closeQuietly(context.channel());
+                                            }
+                                        }
+                                        catch (Throwable failure)
+                                        {
+                                            recordError();
+                                            emitClosed(link, false);
+                                            closeQuietly(context.channel());
+                                        }
+                                    });
             }
             catch (Throwable failure)
             {

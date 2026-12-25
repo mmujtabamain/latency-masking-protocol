@@ -1,16 +1,7 @@
 package com.mmujtabamain.lmpmc.capture.mc;
 
-import com.mmujtabamain.lmpmc.capture.CaptureBinding;
-import com.mmujtabamain.lmpmc.capture.CaptureMask;
-import com.mmujtabamain.lmpmc.capture.CaptureSide;
-import com.mmujtabamain.lmpmc.capture.PacketSnapshot;
-import com.mmujtabamain.lmpmc.capture.PlayerIdentity;
-import com.mmujtabamain.lmpmc.capture.ServerCaptureSession;
+import com.mmujtabamain.lmpmc.capture.*;
 import com.mmujtabamain.lmpmc.mixin.ServerCommonPacketListenerImplAccessor;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
@@ -19,31 +10,36 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
  * Server-side read-only capture lifecycle.
- *
- * Each server run gets a fresh {@link ServerCaptureSession} (middleware, worker, owner intake and
- * owner pump). Play join attaches a both-direction tap bound to an immutable {@link PlayerIdentity}
- * snapshot; play disconnect and connection teardown release the binding from its owning middleware.
- * The owner pump is drained only on the server thread each server tick, and server stop closes the
- * session and releases all tracked bindings so repeated integrated-server start/stop cannot leak.
- *
- * The owner-thread sink below is the documented extension point for the future native server core;
- * this branch intentionally calls no JNI or native code.
+ * <p>
+ * Each server run gets a fresh {@link ServerCaptureSession} (middleware, worker, owner intake and owner pump). Play
+ * join attaches a both-direction tap bound to an immutable {@link PlayerIdentity} snapshot; play disconnect and
+ * connection teardown release the binding from its owning middleware. The owner pump is drained only on the server
+ * thread each server tick, and server stop closes the session and releases all tracked bindings so repeated
+ * integrated-server start/stop cannot leak.
+ * <p>
+ * The owner-thread sink below is the documented extension point for the future native server core; this branch
+ * intentionally calls no JNI or native code.
  */
 public final class ServerCapture
 {
     public static final int CONNECTION_QUEUE_CAPACITY =
-        ServerCaptureSession.DEFAULT_CONNECTION_QUEUE_CAPACITY;
+            ServerCaptureSession.DEFAULT_CONNECTION_QUEUE_CAPACITY;
     public static final int OWNER_INTAKE_CAPACITY =
-        ServerCaptureSession.DEFAULT_OWNER_INTAKE_CAPACITY;
+            ServerCaptureSession.DEFAULT_OWNER_INTAKE_CAPACITY;
     public static final int DRAIN_BUDGET_PER_TICK =
-        ServerCaptureSession.DEFAULT_DRAIN_BUDGET_PER_TICK;
+            ServerCaptureSession.DEFAULT_DRAIN_BUDGET_PER_TICK;
     public static final String WORKER_NAME = ServerCaptureSession.DEFAULT_WORKER_NAME;
 
     private static final Object LOCK = new Object();
     private static final ConcurrentHashMap<Connection, CaptureBinding> ATTACHED =
-        new ConcurrentHashMap<>();
+            new ConcurrentHashMap<>();
     private static volatile ServerCaptureSession session;
     private static volatile ServerCaptureObserver observer;
     private static boolean registered;
@@ -92,9 +88,11 @@ public final class ServerCapture
         synchronized (LOCK)
         {
             stopLocked();
-            ServerCaptureSession created = new ServerCaptureSession(Thread.currentThread(),
-                CONNECTION_QUEUE_CAPACITY, OWNER_INTAKE_CAPACITY, WORKER_NAME,
-                ServerCapture::acceptOwnerSnapshot);
+            ServerCaptureSession created = new ServerCaptureSession(
+                    Thread.currentThread(),
+                    CONNECTION_QUEUE_CAPACITY, OWNER_INTAKE_CAPACITY, WORKER_NAME,
+                    ServerCapture::acceptOwnerSnapshot
+            );
             session = created;
             ConnectionCaptureHooks.install(CaptureSide.SERVER, created.middleware());
         }
@@ -136,7 +134,7 @@ public final class ServerCapture
             ServerPlayer player = handler.getPlayer();
             if (player == null) return;
             Connection connection =
-                ((ServerCommonPacketListenerImplAccessor) handler).lmp$captureConnection();
+                    ((ServerCommonPacketListenerImplAccessor) handler).lmp$captureConnection();
             if (connection == null) return;
 
             // Copy immutable identity once on the server thread; hooks never look up the player.
@@ -165,7 +163,7 @@ public final class ServerCapture
         try
         {
             Connection connection =
-                ((ServerCommonPacketListenerImplAccessor) handler).lmp$captureConnection();
+                    ((ServerCommonPacketListenerImplAccessor) handler).lmp$captureConnection();
             if (connection == null) return;
             ServerPlayer player = handler.getPlayer();
             if (player != null) notifyObserver(obs -> obs.onPlayerDisconnect(player, connection));
@@ -203,8 +201,8 @@ public final class ServerCapture
     }
 
     /**
-     * Owner-thread sink extension point for the future native server core. Invoked only on the
-     * server thread through OwnerThreadCapturePump, after explicit duplicate/pre-handle gates.
+     * Owner-thread sink extension point for the future native server core. Invoked only on the server thread through
+     * OwnerThreadCapturePump, after explicit duplicate/pre-handle gates.
      */
     private static void acceptOwnerSnapshot(PacketSnapshot snapshot)
     {

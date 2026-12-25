@@ -3,8 +3,8 @@ package com.mmujtabamain.lmpmc.capture;
 import java.util.Objects;
 
 /**
- * Minecraft-free routing for the independent client and server hook channels. Installing,
- * uninstalling, toggling or closing one side never alters the other side.
+ * Minecraft-free routing for the independent client and server hook channels. Installing, uninstalling, toggling or
+ * closing one side never alters the other side.
  */
 public final class CaptureRouter
 {

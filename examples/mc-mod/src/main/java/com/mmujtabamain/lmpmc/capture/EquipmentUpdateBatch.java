@@ -42,7 +42,7 @@ public final class EquipmentUpdateBatch
     public boolean equals(Object other)
     {
         return this == other
-            || (other instanceof EquipmentUpdateBatch batch && Arrays.equals(updates, batch.updates));
+               || (other instanceof EquipmentUpdateBatch batch && Arrays.equals(updates, batch.updates));
     }
 
     @Override

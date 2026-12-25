@@ -1,14 +1,13 @@
 package com.mmujtabamain.lmpmc.lmp;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-
 import io.netty.buffer.Unpooled;
-import java.util.Arrays;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.junit.jupiter.api.Test;
+
+import java.util.Arrays;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class LmpPayloadTest
 {
@@ -17,7 +16,7 @@ class LmpPayloadTest
     {
         assertEquals("lmp-netplay:lmp", LmpPayload.ID.toString());
         assertEquals(LmpPayload.ID, LmpPayload.TYPE.id());
-        assertEquals("lmp-netplay:lmp", new LmpPayload(0, new byte[] { 1, 0, 0, 0 }).type().id().toString());
+        assertEquals("lmp-netplay:lmp", new LmpPayload(0, new byte[]{1, 0, 0, 0}).type().id().toString());
     }
 
     @Test
@@ -63,15 +62,17 @@ class LmpPayloadTest
     @Test
     void constructorAndDecoderRejectInvalidChannelAndBoundsSafely()
     {
-        byte[] minRecord = { 1, 0, 0, 0 };
+        byte[] minRecord = {1, 0, 0, 0};
         assertThrows(IllegalArgumentException.class, () -> new LmpPayload(-1, minRecord));
         assertThrows(IllegalArgumentException.class, () -> new LmpPayload(5, minRecord));
-        assertThrows(IllegalArgumentException.class, () -> new LmpPayload(0, new byte[] { 1, 0, 0 }));
-        assertThrows(IllegalArgumentException.class,
-            () -> new LmpPayload(0, new byte[LmpPayload.PACKET_CEILING + 1]));
+        assertThrows(IllegalArgumentException.class, () -> new LmpPayload(0, new byte[]{1, 0, 0}));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new LmpPayload(0, new byte[LmpPayload.PACKET_CEILING + 1])
+        );
 
         // Body shorter than channel + minimum record.
-        assertDecodeRejected(buf -> buf.writeBytes(new byte[] { 0, 1, 0, 0 }));
+        assertDecodeRejected(buf -> buf.writeBytes(new byte[]{0, 1, 0, 0}));
         // Body longer than channel + packet ceiling.
         assertDecodeRejected(buf -> {
             buf.writeByte(0);
@@ -84,7 +85,7 @@ class LmpPayloadTest
         });
 
         // Exact minimum and maximum bounds are accepted.
-        assertEquals(4, decodeRaw(new byte[] { 0, 1, 0, 0, 0 }).recordLength());
+        assertEquals(4, decodeRaw(new byte[]{0, 1, 0, 0, 0}).recordLength());
         byte[] maxRecord = new byte[LmpPayload.PACKET_CEILING];
         maxRecord[0] = 1;
         assertEquals(LmpPayload.PACKET_CEILING, decodeRaw(withChannel(4, maxRecord)).recordLength());
@@ -93,18 +94,18 @@ class LmpPayloadTest
     @Test
     void payloadBodyAndCopiesDoNotExposeMutableBackingStorage()
     {
-        byte[] source = { 1, 2, 3, 4, 5 };
+        byte[] source = {1, 2, 3, 4, 5};
         LmpPayload payload = new LmpPayload(2, source);
         source[0] = 99;
 
         byte[] record = payload.recordBytes();
-        assertArrayEquals(new byte[] { 1, 2, 3, 4, 5 }, record);
+        assertArrayEquals(new byte[]{1, 2, 3, 4, 5}, record);
         record[1] = 88;
-        assertArrayEquals(new byte[] { 1, 2, 3, 4, 5 }, payload.recordBytes());
+        assertArrayEquals(new byte[]{1, 2, 3, 4, 5}, payload.recordBytes());
 
         byte[] body = payload.encodedBody().copy();
         assertEquals(2, body[0]);
-        assertArrayEquals(new byte[] { 1, 2, 3, 4, 5 }, Arrays.copyOfRange(body, 1, body.length));
+        assertArrayEquals(new byte[]{1, 2, 3, 4, 5}, Arrays.copyOfRange(body, 1, body.length));
         body[0] = 4;
         assertEquals(2, payload.encodedBody().byteAt(0));
     }

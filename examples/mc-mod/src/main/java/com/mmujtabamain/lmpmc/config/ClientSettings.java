@@ -3,8 +3,8 @@ package com.mmujtabamain.lmpmc.config;
 import java.util.List;
 
 /**
- * Minecraft-free client settings. Fields are volatile so Netty/render/tick threads can read live
- * values safely; all writes go through validated/clamped setters.
+ * Minecraft-free client settings. Fields are volatile so Netty/render/tick threads can read live values safely; all
+ * writes go through validated/clamped setters.
  */
 public final class ClientSettings implements SettingsModel
 {
@@ -20,18 +20,29 @@ public final class ClientSettings implements SettingsModel
     public volatile int peerReceivingDelayMs = 0;
 
     private final List<Setting> settings = List.of(
-        Setting.bool("lmp", true, () -> lmp, this::setLmp),
-        Setting.bool("showHud", true, () -> showHud, this::setShowHud),
-        Setting.bool("showServerHitboxes", false, () -> showServerHitboxes,
-            this::setShowServerHitboxes),
-        Setting.integer("sendingDelayMs", MIN_DELAY_MS, MAX_DELAY_MS, 0,
-            () -> sendingDelayMs, this::setSendingDelayMs),
-        Setting.integer("receivingDelayMs", MIN_DELAY_MS, MAX_DELAY_MS, 0,
-            () -> receivingDelayMs, this::setReceivingDelayMs),
-        Setting.integer("peerSendingDelayMs", MIN_DELAY_MS, MAX_DELAY_MS, 0,
-            () -> peerSendingDelayMs, this::setPeerSendingDelayMs),
-        Setting.integer("peerReceivingDelayMs", MIN_DELAY_MS, MAX_DELAY_MS, 0,
-            () -> peerReceivingDelayMs, this::setPeerReceivingDelayMs));
+            Setting.bool("lmp", true, () -> lmp, this::setLmp),
+            Setting.bool("showHud", true, () -> showHud, this::setShowHud),
+            Setting.bool(
+                    "showServerHitboxes", false, () -> showServerHitboxes,
+                    this::setShowServerHitboxes
+            ),
+            Setting.integer(
+                    "sendingDelayMs", MIN_DELAY_MS, MAX_DELAY_MS, 0,
+                    () -> sendingDelayMs, this::setSendingDelayMs
+            ),
+            Setting.integer(
+                    "receivingDelayMs", MIN_DELAY_MS, MAX_DELAY_MS, 0,
+                    () -> receivingDelayMs, this::setReceivingDelayMs
+            ),
+            Setting.integer(
+                    "peerSendingDelayMs", MIN_DELAY_MS, MAX_DELAY_MS, 0,
+                    () -> peerSendingDelayMs, this::setPeerSendingDelayMs
+            ),
+            Setting.integer(
+                    "peerReceivingDelayMs", MIN_DELAY_MS, MAX_DELAY_MS, 0,
+                    () -> peerReceivingDelayMs, this::setPeerReceivingDelayMs
+            )
+    );
 
     public static int clampDelayMs(int value)
     {

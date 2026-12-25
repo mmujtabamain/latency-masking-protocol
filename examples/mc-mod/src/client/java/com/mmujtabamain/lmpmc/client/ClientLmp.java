@@ -3,11 +3,7 @@ package com.mmujtabamain.lmpmc.client;
 import com.mmujtabamain.lmpmc.LmpMc;
 import com.mmujtabamain.lmpmc.capture.CaptureObservation;
 import com.mmujtabamain.lmpmc.capture.PacketSnapshot;
-import com.mmujtabamain.lmpmc.lmp.LmpClientSession;
-import com.mmujtabamain.lmpmc.lmp.LmpPayload;
-import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
-import com.mmujtabamain.lmpmc.lmp.LmpTime;
-import com.mmujtabamain.lmpmc.lmp.ServerDelayPayload;
+import com.mmujtabamain.lmpmc.lmp.*;
 import com.mmujtabamain.lmpmc.mixin.ConnectionAccessor;
 import com.mmujtabamain.lmpmc.natives.LmpConfig;
 import com.mmujtabamain.lmpmc.natives.NativeLmp;
@@ -16,22 +12,22 @@ import com.mmujtabamain.lmpmc.net.DelayHandler;
 import com.mmujtabamain.lmpmc.peer.PeerLinkManagerTransport;
 import com.mmujtabamain.lmpmc.preview.PreviewClock;
 import io.netty.channel.Channel;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.Connection;
+
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Client play-session lifecycle and transport wiring for the reduced LMP preview surface.
  *
  * <p>Everything here runs on the client owner thread. The capture seam remains read-only: this
- * class only consumes its owner-thread snapshot/observation callbacks and registers the typed
- * upstream payload receivers.</p>
+ * class only consumes its owner-thread snapshot/observation callbacks and registers the typed upstream payload
+ * receivers.</p>
  */
 public final class ClientLmp
 {
@@ -43,7 +39,7 @@ public final class ClientLmp
     private static volatile boolean appliedLmp = true;
     private static volatile ClientCaptureSink installedSink;
     private static final ConcurrentLinkedQueue<PendingRecord> pendingInbound =
-        new ConcurrentLinkedQueue<>();
+            new ConcurrentLinkedQueue<>();
     private static final AtomicInteger pendingInboundCount = new AtomicInteger();
     private static final AtomicLong joins = new AtomicLong();
     private static final AtomicLong disconnects = new AtomicLong();
@@ -100,30 +96,36 @@ public final class ClientLmp
         ClientCapture.setSink(captureSink);
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) ->
-        {
-            installDelay(handler.getConnection());
-            startSession(client);
-        });
+                                                 {
+                                                     installDelay(handler.getConnection());
+                                                     startSession(client);
+                                                 });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> stopSession("disconnect"));
 
-        ClientPlayNetworking.registerGlobalReceiver(LmpPayload.TYPE, (payload, context) ->
-            context.client().execute(() -> onInboundPayload(payload)));
-        ClientPlayNetworking.registerGlobalReceiver(LmpSeqPayload.TYPE, (payload, context) ->
-            context.client().execute(() ->
-            {
-                inboundSeqIgnored.incrementAndGet();
-            }));
-        ClientPlayNetworking.registerGlobalReceiver(ServerDelayPayload.TYPE, (payload, context) ->
-            context.client().execute(() ->
-                ClientHud.setServerProcessingDelay(payload.processingDelayMs())));
+        ClientPlayNetworking.registerGlobalReceiver(
+                LmpPayload.TYPE, (payload, context) ->
+                        context.client().execute(() -> onInboundPayload(payload))
+        );
+        ClientPlayNetworking.registerGlobalReceiver(
+                LmpSeqPayload.TYPE, (payload, context) ->
+                        context.client().execute(() ->
+                                                 {
+                                                     inboundSeqIgnored.incrementAndGet();
+                                                 })
+        );
+        ClientPlayNetworking.registerGlobalReceiver(
+                ServerDelayPayload.TYPE, (payload, context) ->
+                        context.client().execute(() ->
+                                                         ClientHud.setServerProcessingDelay(payload.processingDelayMs()))
+        );
 
         ClientTickEvents.END_CLIENT_TICK.register(client ->
-        {
-            // ClientCapture's own END_CLIENT_TICK listener already invokes onTickEnd; this guard
-            // only services the session if the capture listener was disabled somewhere.
-            if (ClientCapture.isCaptureEnabled()) return;
-            tickClient();
-        });
+                                                  {
+                                                      // ClientCapture's own END_CLIENT_TICK listener already invokes onTickEnd; this guard
+                                                      // only services the session if the capture listener was disabled somewhere.
+                                                      if (ClientCapture.isCaptureEnabled()) return;
+                                                      tickClient();
+                                                  });
     }
 
     private static void startSession(Minecraft client)
@@ -174,11 +176,14 @@ public final class ClientLmp
                     }
                 }
             };
-            LmpClientSession created = new LmpClientSession(LmpConfig.defaults(),
-                NativeLmp.MODE_PEERS, environment, clock, upstream,
-                () -> PeerLinkManagerTransport.create(
-                    () -> ClientSettingsHolder.get().peerReceivingDelayMs,
-                    () -> ClientSettingsHolder.get().peerSendingDelayMs));
+            LmpClientSession created = new LmpClientSession(
+                    LmpConfig.defaults(),
+                    NativeLmp.MODE_PEERS, environment, clock, upstream,
+                    () -> PeerLinkManagerTransport.create(
+                            () -> ClientSettingsHolder.get().peerReceivingDelayMs,
+                            () -> ClientSettingsHolder.get().peerSendingDelayMs
+                    )
+            );
             session = created;
             long now = LmpTime.monotonicMicros();
             boolean startEnabled = ClientSettingsHolder.get().lmp;
@@ -191,8 +196,10 @@ public final class ClientLmp
                 return;
             }
             appliedLmp = startEnabled;
-            LmpMc.LOGGER.info("LMP preview session started (LMP {}, peer port {})",
-                startEnabled ? "on" : "off", created.peerPort());
+            LmpMc.LOGGER.info(
+                    "LMP preview session started (LMP {}, peer port {})",
+                    startEnabled ? "on" : "off", created.peerPort()
+            );
         }
         catch (Throwable failure)
         {
@@ -223,14 +230,15 @@ public final class ClientLmp
             }
             disconnects.incrementAndGet();
             LmpMc.LOGGER.info(
-                "LMP preview session stopped ({}): published={} dropped={} inbound={} invalid={} "
+                    "LMP preview session stopped ({}): published={} dropped={} inbound={} invalid={} "
                     + "peerEvents={} outbound={} outDropped={} dials={} dialFailures={} hangups={} "
                     + "coreEvents={} policyFailures={}",
-                reason, current.observationsPublished(), current.observationsDropped(),
-                current.upstreamRecords(), current.upstreamInvalid(), current.peerEvents(),
-                current.outboundRecords(), current.outboundDropped(), current.dials(),
-                current.dialFailures(), current.hangups(), current.coreEvents(),
-                current.policyFailures());
+                    reason, current.observationsPublished(), current.observationsDropped(),
+                    current.upstreamRecords(), current.upstreamInvalid(), current.peerEvents(),
+                    current.outboundRecords(), current.outboundDropped(), current.dials(),
+                    current.dialFailures(), current.hangups(), current.coreEvents(),
+                    current.policyFailures()
+            );
         }
     }
 
@@ -301,8 +309,10 @@ public final class ClientLmp
             long streak = consecutiveTickFailures.incrementAndGet();
             if (streak == 1 || streak == MAX_CONSECUTIVE_TICK_FAILURES)
             {
-                LmpMc.LOGGER.warn("LMP preview tick failure (streak {}): {}", streak,
-                    failure.toString());
+                LmpMc.LOGGER.warn(
+                        "LMP preview tick failure (streak {}): {}", streak,
+                        failure.toString()
+                );
             }
             if (streak >= MAX_CONSECUTIVE_TICK_FAILURES)
             {
@@ -337,7 +347,7 @@ public final class ClientLmp
             if (minecraft == null || minecraft.player == null
                 || minecraft.getConnection() == null) return;
             net.minecraft.client.multiplayer.PlayerInfo info =
-                minecraft.getConnection().getPlayerInfo(minecraft.player.getUUID());
+                    minecraft.getConnection().getPlayerInfo(minecraft.player.getUUID());
             if (info == null) return;
             int latencyMs = info.getLatency();
             if (latencyMs < 0) return;
@@ -365,8 +375,10 @@ public final class ClientLmp
         else
         {
             appliedLmp = want;
-            LmpMc.LOGGER.warn("LMP preview failed to switch {} (staying fail-closed)",
-                want ? "on" : "off");
+            LmpMc.LOGGER.warn(
+                    "LMP preview failed to switch {} (staying fail-closed)",
+                    want ? "on" : "off"
+            );
         }
     }
 
@@ -379,14 +391,19 @@ public final class ClientLmp
             Channel channel = ((ConnectionAccessor) connection).lmp$channel();
             if (channel == null) return;
             if (channel.pipeline().get(DelayHandler.NAME) != null) return;
-            channel.pipeline().addFirst(DelayHandler.NAME, new DelayHandler(
-                new DelayHandler.Direction(() -> ClientSettingsHolder.get().receivingDelayMs),
-                new DelayHandler.Direction(() -> ClientSettingsHolder.get().sendingDelayMs)));
+            channel.pipeline().addFirst(
+                    DelayHandler.NAME, new DelayHandler(
+                            new DelayHandler.Direction(() -> ClientSettingsHolder.get().receivingDelayMs),
+                            new DelayHandler.Direction(() -> ClientSettingsHolder.get().sendingDelayMs)
+                    )
+            );
         }
         catch (Throwable failure)
         {
-            LmpMc.LOGGER.warn("LMP MC: could not install simulated connection delay: {}",
-                failure.toString());
+            LmpMc.LOGGER.warn(
+                    "LMP MC: could not install simulated connection delay: {}",
+                    failure.toString()
+            );
         }
     }
 

@@ -1,22 +1,16 @@
 package com.mmujtabamain.lmpmc.preview;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import com.mmujtabamain.lmpmc.preview.PreviewElements.BlockElement;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.EncodedStack;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.MovementElement;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.StatusElement;
+import org.junit.jupiter.api.Test;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
-import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class PreviewElementsTest
 {
@@ -42,10 +36,12 @@ class PreviewElementsTest
     @Test
     void movementRoundTripsExactLayoutAndFlags()
     {
-        MovementElement element = new MovementElement(1.5, 64.0, -2.25, 30.0F, -12.5F, 45.0F,
-            MovementElement.FLAG_ON_GROUND | MovementElement.FLAG_SNEAKING
+        MovementElement element = new MovementElement(
+                1.5, 64.0, -2.25, 30.0F, -12.5F, 45.0F,
+                MovementElement.FLAG_ON_GROUND | MovementElement.FLAG_SNEAKING
                 | MovementElement.FLAG_SPRINTING | MovementElement.FLAG_SWIMMING
-                | MovementElement.FLAG_ELYTRA);
+                | MovementElement.FLAG_ELYTRA
+        );
         byte[] encoded = PreviewElements.encodeMovement(element);
         assertEquals(40, encoded.length);
 
@@ -74,28 +70,46 @@ class PreviewElementsTest
     void movementIgnoresTrailingBytesAndRejectsShortOrNonFinite()
     {
         byte[] encoded = PreviewElements.encodeMovement(
-            new MovementElement(0.0, 0.0, 0.0, 0.0F, 0.0F, 0.0F, 0));
+                new MovementElement(0.0, 0.0, 0.0, 0.0F, 0.0F, 0.0F, 0));
         byte[] longer = Arrays.copyOf(encoded, 48);
         Arrays.fill(longer, 40, longer.length, (byte) 0x55);
-        assertEquals(new MovementElement(0.0, 0.0, 0.0, 0.0F, 0.0F, 0.0F, 0),
-            PreviewElements.decodeMovement(longer));
+        assertEquals(
+                new MovementElement(0.0, 0.0, 0.0, 0.0F, 0.0F, 0.0F, 0),
+                PreviewElements.decodeMovement(longer)
+        );
 
-        assertThrows(IllegalArgumentException.class,
-            () -> PreviewElements.decodeMovement(Arrays.copyOf(encoded, 39)));
-        assertThrows(IllegalArgumentException.class,
-            () -> PreviewElements.decodeMovement(null));
-        assertThrows(IllegalArgumentException.class,
-            () -> new MovementElement(Double.NaN, 0, 0, 0, 0, 0, 0));
-        assertThrows(IllegalArgumentException.class,
-            () -> new MovementElement(0, Double.POSITIVE_INFINITY, 0, 0, 0, 0, 0));
-        assertThrows(IllegalArgumentException.class,
-            () -> new MovementElement(0, 0, 0, Float.NaN, 0, 0, 0));
-        assertThrows(IllegalArgumentException.class,
-            () -> new MovementElement(0, 0, 0, 0, Float.NEGATIVE_INFINITY, 0, 0));
-        assertThrows(IllegalArgumentException.class,
-            () -> new MovementElement(0, 0, 0, 0, 0, Float.NaN, 0));
-        assertThrows(IllegalArgumentException.class,
-            () -> new MovementElement(0, 0, 0, 0, 0, 0, 0x20));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PreviewElements.decodeMovement(Arrays.copyOf(encoded, 39))
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PreviewElements.decodeMovement(null)
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new MovementElement(Double.NaN, 0, 0, 0, 0, 0, 0)
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new MovementElement(0, Double.POSITIVE_INFINITY, 0, 0, 0, 0, 0)
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new MovementElement(0, 0, 0, Float.NaN, 0, 0, 0)
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new MovementElement(0, 0, 0, 0, Float.NEGATIVE_INFINITY, 0, 0)
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new MovementElement(0, 0, 0, 0, 0, Float.NaN, 0)
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new MovementElement(0, 0, 0, 0, 0, 0, 0x20)
+        );
     }
 
     @Test
@@ -110,29 +124,38 @@ class PreviewElementsTest
         assertEquals(element, PreviewElements.decodeBlock(encoded));
 
         assertEquals(new BlockElement(0L, 0), PreviewElements.decodeBlock(new byte[12]));
-        assertThrows(IllegalArgumentException.class,
-            () -> PreviewElements.decodeBlock(new byte[11]));
-        assertThrows(IllegalArgumentException.class,
-            () -> PreviewElements.decodeBlock(new byte[13]));
-        assertThrows(IllegalArgumentException.class,
-            () -> new BlockElement(1L, -1));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PreviewElements.decodeBlock(new byte[11])
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PreviewElements.decodeBlock(new byte[13])
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new BlockElement(1L, -1)
+        );
 
         byte[] outOfRange = new byte[12];
         ByteBuffer bad = ByteBuffer.wrap(outOfRange).order(ByteOrder.BIG_ENDIAN);
         bad.putLong(1L);
         bad.putInt(0xFFFFFFFF);
-        assertThrows(IllegalArgumentException.class,
-            () -> PreviewElements.decodeBlock(outOfRange));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PreviewElements.decodeBlock(outOfRange)
+        );
     }
 
     @Test
     void statusRoundTripsExactLayoutAndEmptyStackIsPreviewable()
     {
-        byte[] main = { 1, 2, 3, 4 };
-        byte[] emptyStack = { 0 };
+        byte[] main = {1, 2, 3, 4};
+        byte[] emptyStack = {0};
         StatusElement element = StatusElement.of(
-            StatusElement.LIVING_FLAG_USING | StatusElement.LIVING_FLAG_OFFHAND_USING,
-            main, emptyStack);
+                StatusElement.LIVING_FLAG_USING | StatusElement.LIVING_FLAG_OFFHAND_USING,
+                main, emptyStack
+        );
         byte[] encoded = PreviewElements.encodeStatus(element);
         assertEquals(123, encoded.length);
         assertEquals(3, Byte.toUnsignedInt(encoded[0]));
@@ -162,9 +185,9 @@ class PreviewElementsTest
     {
         byte[] oversized = new byte[61];
         Arrays.fill(oversized, (byte) 7);
-        StatusElement element = StatusElement.of(1, oversized, new byte[] { 0 });
+        StatusElement element = StatusElement.of(1, oversized, new byte[]{0});
         assertNull(element.mainHand());
-        assertEquals(EncodedStack.ofPreview(new byte[] { 0 }), element.offHand());
+        assertEquals(EncodedStack.ofPreview(new byte[]{0}), element.offHand());
 
         byte[] encoded = PreviewElements.encodeStatus(element);
         assertEquals(0, Byte.toUnsignedInt(encoded[1]));
@@ -174,8 +197,10 @@ class PreviewElementsTest
         }
         assertNull(PreviewElements.decodeStatus(encoded).mainHand());
 
-        assertThrows(IllegalArgumentException.class,
-            () -> EncodedStack.ofPreview(oversized));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> EncodedStack.ofPreview(oversized)
+        );
         assertEquals(61, EncodedStack.ofConfirmed(oversized).length());
     }
 
@@ -183,28 +208,40 @@ class PreviewElementsTest
     void statusDecodeRejectsBadLengthsAndReservedFields()
     {
         byte[] valid = PreviewElements.encodeStatus(
-            StatusElement.of(0, new byte[] { 1 }, new byte[] { 2 }));
-        assertThrows(IllegalArgumentException.class,
-            () -> PreviewElements.decodeStatus(Arrays.copyOf(valid, 122)));
+                StatusElement.of(0, new byte[]{1}, new byte[]{2}));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PreviewElements.decodeStatus(Arrays.copyOf(valid, 122))
+        );
         byte[] trailing = Arrays.copyOf(valid, 124);
-        assertThrows(IllegalArgumentException.class,
-            () -> PreviewElements.decodeStatus(trailing));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PreviewElements.decodeStatus(trailing)
+        );
 
         byte[] oversizedLength = valid.clone();
         oversizedLength[1] = 61;
-        assertThrows(IllegalArgumentException.class,
-            () -> PreviewElements.decodeStatus(oversizedLength));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PreviewElements.decodeStatus(oversizedLength)
+        );
         byte[] badOffLength = valid.clone();
         badOffLength[62] = 61;
-        assertThrows(IllegalArgumentException.class,
-            () -> PreviewElements.decodeStatus(badOffLength));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PreviewElements.decodeStatus(badOffLength)
+        );
 
         byte[] badFlags = valid.clone();
         badFlags[0] = 4;
-        assertThrows(IllegalArgumentException.class,
-            () -> PreviewElements.decodeStatus(badFlags));
-        assertThrows(IllegalArgumentException.class,
-            () -> StatusElement.of(4, null, null));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> PreviewElements.decodeStatus(badFlags)
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> StatusElement.of(4, null, null)
+        );
 
         byte[] omitted = PreviewElements.encodeStatus(StatusElement.of(0, null, null));
         StatusElement decoded = PreviewElements.decodeStatus(omitted);
@@ -215,16 +252,16 @@ class PreviewElementsTest
     @Test
     void encodedStacksAreDefensiveAndValueEqual()
     {
-        byte[] source = { 1, 2, 3 };
+        byte[] source = {1, 2, 3};
         EncodedStack stack = EncodedStack.ofPreview(source);
         source[0] = 99;
-        assertArrayEquals(new byte[] { 1, 2, 3 }, stack.bytes());
+        assertArrayEquals(new byte[]{1, 2, 3}, stack.bytes());
         byte[] copy = stack.bytes();
         copy[1] = 88;
-        assertArrayEquals(new byte[] { 1, 2, 3 }, stack.bytes());
-        assertEquals(EncodedStack.ofPreview(new byte[] { 1, 2, 3 }), stack);
-        assertEquals(EncodedStack.ofPreview(new byte[] { 1, 2, 3 }).hashCode(), stack.hashCode());
-        assertNotEquals(EncodedStack.ofPreview(new byte[] { 1, 2, 4 }), stack);
+        assertArrayEquals(new byte[]{1, 2, 3}, stack.bytes());
+        assertEquals(EncodedStack.ofPreview(new byte[]{1, 2, 3}), stack);
+        assertEquals(EncodedStack.ofPreview(new byte[]{1, 2, 3}).hashCode(), stack.hashCode());
+        assertNotEquals(EncodedStack.ofPreview(new byte[]{1, 2, 4}), stack);
         assertNotNull(stack.toString());
     }
 }

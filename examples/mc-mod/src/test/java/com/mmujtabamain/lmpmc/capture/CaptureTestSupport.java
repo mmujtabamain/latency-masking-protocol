@@ -49,16 +49,18 @@ final class CaptureTestSupport
     static Throwable runOffThread(ThrowingRunnable action)
     {
         AtomicReference<Throwable> failure = new AtomicReference<>();
-        Thread thread = new Thread(() -> {
-            try
-            {
-                action.run();
-            }
-            catch (Throwable t)
-            {
-                failure.set(t);
-            }
-        }, "capture-test-off-thread");
+        Thread thread = new Thread(
+                () -> {
+                    try
+                    {
+                        action.run();
+                    }
+                    catch (Throwable t)
+                    {
+                        failure.set(t);
+                    }
+                }, "capture-test-off-thread"
+        );
         thread.start();
         try
         {

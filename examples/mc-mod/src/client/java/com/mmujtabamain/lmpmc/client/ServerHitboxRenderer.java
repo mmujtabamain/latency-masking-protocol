@@ -17,8 +17,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Draws cyan boxes at remote players' server-confirmed poses using Minecraft's per-tick gizmos.
- * Independent of the LMP preview toggle and of native availability; never throws into the tick.
+ * Draws cyan boxes at remote players' server-confirmed poses using Minecraft's per-tick gizmos. Independent of the LMP
+ * preview toggle and of native availability; never throws into the tick.
  */
 public final class ServerHitboxRenderer
 {
@@ -75,16 +75,21 @@ public final class ServerHitboxRenderer
         Vec3 display = entity.position();
         AABB box = confirmedDimensions(player).makeBoundingBox(display);
         ServerHitboxGeometry.Box confirmed = ServerHitboxGeometry.confirmedBox(
-            base.x, base.y, base.z, display.x, display.y, display.z,
-            box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
-        Gizmos.cuboid(new AABB(confirmed.minX(), confirmed.minY(), confirmed.minZ(),
-            confirmed.maxX(), confirmed.maxY(), confirmed.maxZ()),
-            GizmoStyle.stroke(COLOR, STROKE));
+                base.x, base.y, base.z, display.x, display.y, display.z,
+                box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ
+        );
+        Gizmos.cuboid(
+                new AABB(
+                        confirmed.minX(), confirmed.minY(), confirmed.minZ(),
+                        confirmed.maxX(), confirmed.maxY(), confirmed.maxZ()
+                ),
+                GizmoStyle.stroke(COLOR, STROKE)
+        );
     }
 
     /**
-     * Dimensions for the server-confirmed pose (preview pose flags may be ahead of the server).
-     * Falls back to the displayed entity pose when no LMP policy/confirmed state is available.
+     * Dimensions for the server-confirmed pose (preview pose flags may be ahead of the server). Falls back to the
+     * displayed entity pose when no LMP policy/confirmed state is available.
      */
     private static EntityDimensions confirmedDimensions(Player player)
     {
@@ -93,7 +98,7 @@ public final class ServerHitboxRenderer
             LmpClientSession session = ClientLmp.currentSession();
             PreviewPolicy policy = session == null ? null : session.policy();
             MovementState confirmed = policy == null ? null
-                : policy.confirmedMovementState(player.getId());
+                                                     : policy.confirmedMovementState(player.getId());
             if (confirmed != null)
             {
                 return player.getDimensions(poseForFlags(confirmed.flags()));

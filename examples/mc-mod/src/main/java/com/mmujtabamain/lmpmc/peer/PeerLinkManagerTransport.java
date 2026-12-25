@@ -18,11 +18,12 @@ public final class PeerLinkManagerTransport implements PeerTransport
     }
 
     public static PeerLinkManagerTransport create(java.util.function.IntSupplier inboundDelayMs,
-        java.util.function.IntSupplier outboundDelayMs)
+                                                  java.util.function.IntSupplier outboundDelayMs)
     {
         return new PeerLinkManagerTransport(new PeerLinkManager(
-            PeerLinkManager.defaultLoops(), PeerLinkManager.DEFAULT_EVENT_CAPACITY,
-            Thread.currentThread(), inboundDelayMs, outboundDelayMs));
+                PeerLinkManager.defaultLoops(), PeerLinkManager.DEFAULT_EVENT_CAPACITY,
+                Thread.currentThread(), inboundDelayMs, outboundDelayMs
+        ));
     }
 
     @Override

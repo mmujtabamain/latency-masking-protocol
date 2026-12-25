@@ -2,6 +2,7 @@ package com.mmujtabamain.lmpmc.preview;
 
 import com.mmujtabamain.lmpmc.preview.PreviewElements.EncodedStack;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.MovementState;
+
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -46,14 +47,14 @@ public final class RemotePreviewOverlay
     {
         PlayerEntry entry = players.get(entityId);
         return entry != null && (entry.livingFlags.active != null
-            || entry.mainHand.active != null || entry.offHand.active != null);
+                                 || entry.mainHand.active != null || entry.offHand.active != null);
     }
 
     public long activeMovementSequence(int entityId)
     {
         PlayerEntry entry = players.get(entityId);
         return entry == null || entry.movement.active == null
-            ? -1L : entry.movement.active.sequence;
+               ? -1L : entry.movement.active.sequence;
     }
 
     PlayerEntry player(int entityId)
@@ -227,7 +228,7 @@ public final class RemotePreviewOverlay
         boolean matches(int expectedStream, int publisherId)
         {
             return stream == expectedStream
-                && (this.publisherId == null || this.publisherId == publisherId);
+                   && (this.publisherId == null || this.publisherId == publisherId);
         }
     }
 
@@ -282,7 +283,7 @@ public final class RemotePreviewOverlay
         public boolean equals(Object other)
         {
             return other instanceof StreamKey key
-                && key.publisherId == publisherId && key.stream == stream;
+                   && key.publisherId == publisherId && key.stream == stream;
         }
 
         @Override

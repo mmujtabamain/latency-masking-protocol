@@ -5,9 +5,8 @@ import java.util.HashSet;
 import java.util.Objects;
 
 /**
- * Explicit owner-thread capture policy gates: a bounded recent-key duplicate filter and a
- * primitive sanity validator. The packet tap never touches these gates; the owner-thread pump
- * evaluates them before the LMP/preview sink.
+ * Explicit owner-thread capture policy gates: a bounded recent-key duplicate filter and a primitive sanity validator.
+ * The packet tap never touches these gates; the owner-thread pump evaluates them before the LMP/preview sink.
  */
 public final class SnapshotPolicyGates implements DuplicateGate, PreHandleGate
 {

@@ -1,11 +1,5 @@
 package com.mmujtabamain.lmpmc.capture.mc;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import com.mmujtabamain.lmpmc.capture.OwnedBytes;
 import com.mmujtabamain.lmpmc.capture.PacketSnapshot;
 import com.mmujtabamain.lmpmc.capture.PlayerIdentity;
@@ -13,11 +7,6 @@ import com.mmujtabamain.lmpmc.capture.WireFlow;
 import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
 import com.mojang.datafixers.util.Pair;
 import io.netty.buffer.Unpooled;
-import java.util.EnumSet;
-import java.util.List;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
 import net.minecraft.core.Holder;
 import net.minecraft.core.PositionAndRotation;
 import net.minecraft.core.RegistryAccess;
@@ -27,43 +16,22 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
-import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
-import net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket;
-import net.minecraft.network.protocol.game.ClientboundMoveEntityPacket;
-import net.minecraft.network.protocol.game.ClientboundMoveVehiclePacket;
-import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
-import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
-import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
-import net.minecraft.network.protocol.game.ClientboundPlayerRotationPacket;
-import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
-import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
-import net.minecraft.network.protocol.game.ClientboundRotateHeadPacket;
-import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
-import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
-import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
-import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
-import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
-import net.minecraft.network.protocol.game.CommonPlayerSpawnInfo;
-import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
-import net.minecraft.network.protocol.game.VecDelta;
+import net.minecraft.network.protocol.game.*;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.world.entity.EntityTypes;
-import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.Pose;
-import net.minecraft.world.entity.PositionMoveRotation;
-import net.minecraft.world.entity.PositionPath;
-import net.minecraft.world.entity.PositionStep;
-import net.minecraft.world.entity.Relative;
+import net.minecraft.world.entity.*;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+
+import java.util.*;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class MovementSnapshotFactoryTest
 {
@@ -77,15 +45,19 @@ class MovementSnapshotFactoryTest
         // Unit tests do not start a server's datapack/component reload; bind the stone item's
         // default component map so ItemStack construction behaves like in-game.
         BuiltInRegistries.ITEM.get(BuiltInRegistries.ITEM.getKey(Items.STONE))
-            .orElseThrow().bindComponents(net.minecraft.core.component.DataComponentMap.EMPTY);
+                              .orElseThrow().bindComponents(net.minecraft.core.component.DataComponentMap.EMPTY);
     }
 
     @Test
     void setCarriedItemSnapshotCopiesSlot()
     {
-        PacketSnapshot.SetCarriedItem snapshot = assertInstanceOf(PacketSnapshot.SetCarriedItem.class,
-            MinecraftSnapshotFactory.create(PLAYER, 3, 4, WireFlow.SERVERBOUND,
-                new ServerboundSetCarriedItemPacket(7)));
+        PacketSnapshot.SetCarriedItem snapshot = assertInstanceOf(
+                PacketSnapshot.SetCarriedItem.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 3, 4, WireFlow.SERVERBOUND,
+                        new ServerboundSetCarriedItemPacket(7)
+                )
+        );
         assertEquals(7, snapshot.slot());
         assertEquals(PLAYER, snapshot.playerIdentity());
         assertEquals(3, snapshot.connectionId());
@@ -97,10 +69,16 @@ class MovementSnapshotFactoryTest
     {
         PositionPath linear = PositionPath.of(new Vec3(1.25, 64.0, -2.5));
         PacketSnapshot.EntityPositionSync linearSnapshot =
-            assertInstanceOf(PacketSnapshot.EntityPositionSync.class,
-                MinecraftSnapshotFactory.create(PLAYER, 5, 1, WireFlow.CLIENTBOUND,
-                    new ClientboundEntityPositionSyncPacket(21, linear, 90.0F, -15.0F, 45.0F,
-                        true)));
+                assertInstanceOf(
+                        PacketSnapshot.EntityPositionSync.class,
+                        MinecraftSnapshotFactory.create(
+                                PLAYER, 5, 1, WireFlow.CLIENTBOUND,
+                                new ClientboundEntityPositionSyncPacket(
+                                        21, linear, 90.0F, -15.0F, 45.0F,
+                                        true
+                                )
+                        )
+                );
         assertEquals(21, linearSnapshot.entityId());
         assertEquals(1.25, linearSnapshot.x());
         assertEquals(64.0, linearSnapshot.y());
@@ -113,13 +91,20 @@ class MovementSnapshotFactoryTest
         assertEquals("LINEAR", linearSnapshot.pathType());
 
         PositionPath stepped = PositionPath.stepped(
-            List.of(new PositionStep(new Vec3(1, 2, 3), 0), new PositionStep(new Vec3(4, 5, 6), 2)),
-            true);
+                List.of(new PositionStep(new Vec3(1, 2, 3), 0), new PositionStep(new Vec3(4, 5, 6), 2)),
+                true
+        );
         PacketSnapshot.EntityPositionSync steppedSnapshot =
-            assertInstanceOf(PacketSnapshot.EntityPositionSync.class,
-                MinecraftSnapshotFactory.create(PLAYER, 5, 2, WireFlow.CLIENTBOUND,
-                    new ClientboundEntityPositionSyncPacket(22, stepped, 10.0F, 20.0F, 30.0F,
-                        false)));
+                assertInstanceOf(
+                        PacketSnapshot.EntityPositionSync.class,
+                        MinecraftSnapshotFactory.create(
+                                PLAYER, 5, 2, WireFlow.CLIENTBOUND,
+                                new ClientboundEntityPositionSyncPacket(
+                                        22, stepped, 10.0F, 20.0F, 30.0F,
+                                        false
+                                )
+                        )
+                );
         assertEquals(22, steppedSnapshot.entityId());
         assertEquals(4.0, steppedSnapshot.x());
         assertEquals(5.0, steppedSnapshot.y());
@@ -132,10 +117,18 @@ class MovementSnapshotFactoryTest
     @Test
     void moveEntityPacketsCopyDeltaBytesAndDegreesWithoutRetainingDelta()
     {
-        PacketSnapshot.MoveEntity pos = assertInstanceOf(PacketSnapshot.MoveEntity.class,
-            MinecraftSnapshotFactory.create(PLAYER, 6, 1, WireFlow.CLIENTBOUND,
-                new ClientboundMoveEntityPacket.Pos(33, new VecDelta.Linear((short) 1, (short) -2,
-                    (short) 3), true)));
+        PacketSnapshot.MoveEntity pos = assertInstanceOf(
+                PacketSnapshot.MoveEntity.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 6, 1, WireFlow.CLIENTBOUND,
+                        new ClientboundMoveEntityPacket.Pos(
+                                33, new VecDelta.Linear(
+                                (short) 1, (short) -2,
+                                (short) 3
+                        ), true
+                        )
+                )
+        );
         assertEquals(33, pos.entityId());
         assertTrue(pos.hasPosition());
         assertFalse(pos.hasRotation());
@@ -148,9 +141,13 @@ class MovementSnapshotFactoryTest
         assertEquals(0.0F, pos.yRot());
         assertEquals(0.0F, pos.xRot());
 
-        PacketSnapshot.MoveEntity rot = assertInstanceOf(PacketSnapshot.MoveEntity.class,
-            MinecraftSnapshotFactory.create(PLAYER, 6, 2, WireFlow.CLIENTBOUND,
-                new ClientboundMoveEntityPacket.Rot(34, (byte) 64, (byte) -32, false)));
+        PacketSnapshot.MoveEntity rot = assertInstanceOf(
+                PacketSnapshot.MoveEntity.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 6, 2, WireFlow.CLIENTBOUND,
+                        new ClientboundMoveEntityPacket.Rot(34, (byte) 64, (byte) -32, false)
+                )
+        );
         assertEquals(34, rot.entityId());
         assertFalse(rot.hasPosition());
         assertTrue(rot.hasRotation());
@@ -158,12 +155,20 @@ class MovementSnapshotFactoryTest
         assertEquals(-45.0F, rot.xRot());
         assertFalse(rot.onGround());
 
-        VecDelta stepped = new VecDelta.Stepped(List.of(
-            new VecDelta.Stepped.DeltaStep((short) 1, (short) 2, (short) 3, 4)), true);
-        PacketSnapshot.MoveEntity posRot = assertInstanceOf(PacketSnapshot.MoveEntity.class,
-            MinecraftSnapshotFactory.create(PLAYER, 6, 3, WireFlow.CLIENTBOUND,
-                new ClientboundMoveEntityPacket.PosRot(35, stepped, (byte) 10, (byte) 20,
-                    true)));
+        VecDelta stepped = new VecDelta.Stepped(
+                List.of(
+                        new VecDelta.Stepped.DeltaStep((short) 1, (short) 2, (short) 3, 4)), true
+        );
+        PacketSnapshot.MoveEntity posRot = assertInstanceOf(
+                PacketSnapshot.MoveEntity.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 6, 3, WireFlow.CLIENTBOUND,
+                        new ClientboundMoveEntityPacket.PosRot(
+                                35, stepped, (byte) 10, (byte) 20,
+                                true
+                        )
+                )
+        );
         assertEquals(35, posRot.entityId());
         assertEquals(1, posRot.stepCount());
         assertTrue(posRot.hasDeltaX());
@@ -187,12 +192,18 @@ class MovementSnapshotFactoryTest
     @Test
     void teleportRotateHeadAndMoveVehicleSnapshotsCopyPrimitives()
     {
-        PositionMoveRotation change = new PositionMoveRotation(new Vec3(1, 2, 3),
-            new Vec3(0.1, 0.2, 0.3), 45.0F, -30.0F);
+        PositionMoveRotation change = new PositionMoveRotation(
+                new Vec3(1, 2, 3),
+                new Vec3(0.1, 0.2, 0.3), 45.0F, -30.0F
+        );
         Set<Relative> relatives = Set.of(Relative.X, Relative.Y_ROT);
-        PacketSnapshot.TeleportEntity teleport = assertInstanceOf(PacketSnapshot.TeleportEntity.class,
-            MinecraftSnapshotFactory.create(PLAYER, 7, 1, WireFlow.CLIENTBOUND,
-                new ClientboundTeleportEntityPacket(44, change, relatives, true)));
+        PacketSnapshot.TeleportEntity teleport = assertInstanceOf(
+                PacketSnapshot.TeleportEntity.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 7, 1, WireFlow.CLIENTBOUND,
+                        new ClientboundTeleportEntityPacket(44, change, relatives, true)
+                )
+        );
         assertEquals(44, teleport.entityId());
         assertEquals(1.0, teleport.x());
         assertEquals(2.0, teleport.y());
@@ -217,15 +228,23 @@ class MovementSnapshotFactoryTest
         {
             headBuf.release();
         }
-        PacketSnapshot.RotateHead head = assertInstanceOf(PacketSnapshot.RotateHead.class,
-            MinecraftSnapshotFactory.create(PLAYER, 7, 2, WireFlow.CLIENTBOUND, headPacket));
+        PacketSnapshot.RotateHead head = assertInstanceOf(
+                PacketSnapshot.RotateHead.class,
+                MinecraftSnapshotFactory.create(PLAYER, 7, 2, WireFlow.CLIENTBOUND, headPacket)
+        );
         assertEquals(45, head.entityId());
         assertEquals(90.0F, head.yHeadRot());
 
-        PacketSnapshot.MoveVehicle vehicle = assertInstanceOf(PacketSnapshot.MoveVehicle.class,
-            MinecraftSnapshotFactory.create(PLAYER, 7, 3, WireFlow.CLIENTBOUND,
-                new ClientboundMoveVehiclePacket(PositionAndRotation.of(new Vec3(4, 5, 6), 30.0F,
-                    -10.0F))));
+        PacketSnapshot.MoveVehicle vehicle = assertInstanceOf(
+                PacketSnapshot.MoveVehicle.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 7, 3, WireFlow.CLIENTBOUND,
+                        new ClientboundMoveVehiclePacket(PositionAndRotation.of(
+                                new Vec3(4, 5, 6), 30.0F,
+                                -10.0F
+                        ))
+                )
+        );
         assertEquals(PacketSnapshot.MoveVehicle.UNKNOWN_ENTITY_ID, vehicle.entityId());
         assertEquals(4.0, vehicle.x());
         assertEquals(5.0, vehicle.y());
@@ -239,14 +258,19 @@ class MovementSnapshotFactoryTest
     void setEntityDataExtractsOnlyFlagsPoseAndLivingFlags()
     {
         List<SynchedEntityData.DataValue<?>> values = List.of(
-            new SynchedEntityData.DataValue<>(0, EntityDataSerializers.BYTE, (byte) 0x40),
-            new SynchedEntityData.DataValue<>(6, EntityDataSerializers.POSE, Pose.CROUCHING),
-            new SynchedEntityData.DataValue<>(8, EntityDataSerializers.BYTE, (byte) 0x02),
-            // Unsupported ids must be ignored and never retained.
-            new SynchedEntityData.DataValue<>(10, EntityDataSerializers.BYTE, (byte) 1));
-        PacketSnapshot.SetEntityData data = assertInstanceOf(PacketSnapshot.SetEntityData.class,
-            MinecraftSnapshotFactory.create(PLAYER, 8, 1, WireFlow.CLIENTBOUND,
-                new ClientboundSetEntityDataPacket(55, values)));
+                new SynchedEntityData.DataValue<>(0, EntityDataSerializers.BYTE, (byte) 0x40),
+                new SynchedEntityData.DataValue<>(6, EntityDataSerializers.POSE, Pose.CROUCHING),
+                new SynchedEntityData.DataValue<>(8, EntityDataSerializers.BYTE, (byte) 0x02),
+                // Unsupported ids must be ignored and never retained.
+                new SynchedEntityData.DataValue<>(10, EntityDataSerializers.BYTE, (byte) 1)
+        );
+        PacketSnapshot.SetEntityData data = assertInstanceOf(
+                PacketSnapshot.SetEntityData.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 8, 1, WireFlow.CLIENTBOUND,
+                        new ClientboundSetEntityDataPacket(55, values)
+                )
+        );
         assertEquals(55, data.entityId());
         assertTrue(data.hasSharedFlags());
         assertEquals((byte) 0x40, data.sharedFlags());
@@ -255,9 +279,13 @@ class MovementSnapshotFactoryTest
         assertTrue(data.hasLivingFlags());
         assertEquals((byte) 0x02, data.livingFlags());
 
-        PacketSnapshot.SetEntityData empty = assertInstanceOf(PacketSnapshot.SetEntityData.class,
-            MinecraftSnapshotFactory.create(PLAYER, 8, 2, WireFlow.CLIENTBOUND,
-                new ClientboundSetEntityDataPacket(56, List.of())));
+        PacketSnapshot.SetEntityData empty = assertInstanceOf(
+                PacketSnapshot.SetEntityData.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 8, 2, WireFlow.CLIENTBOUND,
+                        new ClientboundSetEntityDataPacket(56, List.of())
+                )
+        );
         assertFalse(empty.hasSharedFlags());
         assertFalse(empty.hasPose());
         assertFalse(empty.hasLivingFlags());
@@ -269,14 +297,23 @@ class MovementSnapshotFactoryTest
         ItemStack main = new ItemStack(Items.STONE);
         ItemStack off = new ItemStack(Items.STONE, 2);
         ItemStack oversized = new ItemStack(Items.STONE);
-        oversized.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
-            net.minecraft.network.chat.Component.literal("x".repeat(120)));
-        PacketSnapshot.SetEquipment equipment = assertInstanceOf(PacketSnapshot.SetEquipment.class,
-            MinecraftSnapshotFactory.create(PLAYER, 9, 1, WireFlow.CLIENTBOUND,
-                new ClientboundSetEquipmentPacket(66, List.of(
-                    Pair.of(EquipmentSlot.MAINHAND, main),
-                    Pair.of(EquipmentSlot.OFFHAND, oversized),
-                    Pair.of(EquipmentSlot.HEAD, off)))));
+        oversized.set(
+                net.minecraft.core.component.DataComponents.CUSTOM_NAME,
+                net.minecraft.network.chat.Component.literal("x".repeat(120))
+        );
+        PacketSnapshot.SetEquipment equipment = assertInstanceOf(
+                PacketSnapshot.SetEquipment.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 9, 1, WireFlow.CLIENTBOUND,
+                        new ClientboundSetEquipmentPacket(
+                                66, List.of(
+                                Pair.of(EquipmentSlot.MAINHAND, main),
+                                Pair.of(EquipmentSlot.OFFHAND, oversized),
+                                Pair.of(EquipmentSlot.HEAD, off)
+                        )
+                        )
+                )
+        );
         assertEquals(66, equipment.entityId());
         assertEquals(2, equipment.updates().size());
         var mainUpdate = equipment.updates().get(0);
@@ -286,7 +323,7 @@ class MovementSnapshotFactoryTest
         assertEquals(1, mainUpdate.count());
         assertFalse(mainUpdate.stackTruncated());
         assertTrue(mainUpdate.encodedStack().length() > 0
-            && mainUpdate.encodedStack().length() <= 60);
+                   && mainUpdate.encodedStack().length() <= 60);
 
         var offUpdate = equipment.updates().get(1);
         assertEquals(EquipmentSlot.OFFHAND.getId(), offUpdate.slotId());
@@ -308,22 +345,28 @@ class MovementSnapshotFactoryTest
         assertTrue(normalBytes.length() >= 2 && normalBytes.length() <= 60);
 
         ItemStack oversized = new ItemStack(Items.STONE);
-        oversized.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,
-            net.minecraft.network.chat.Component.literal("y".repeat(120)));
+        oversized.set(
+                net.minecraft.core.component.DataComponents.CUSTOM_NAME,
+                net.minecraft.network.chat.Component.literal("y".repeat(120))
+        );
         OwnedBytes omitted = ItemStackSnapshots.encodeForHandOrOmit(oversized);
         assertTrue(omitted.isEmpty());
         assertTrue(ItemStackSnapshots.encode(oversized, ItemStackSnapshots.MAX_HAND_STACK_BYTES)
-            .truncated());
+                                     .truncated());
     }
 
     @Test
     void addRemoveRespawnAndPlayerInfoSnapshotsCopyLifecycleIdentity()
     {
         UUID uuid = UUID.fromString("12345678-1234-5678-90ab-cdef01234567");
-        ClientboundAddEntityPacket addPacket = new ClientboundAddEntityPacket(88, uuid, 1.5, 64.0,
-            -2.5, 15.0F, 30.0F, EntityTypes.PLAYER, 0, Vec3.ZERO, 45.0);
-        PacketSnapshot.AddEntity add = assertInstanceOf(PacketSnapshot.AddEntity.class,
-            MinecraftSnapshotFactory.create(PLAYER, 10, 1, WireFlow.CLIENTBOUND, addPacket));
+        ClientboundAddEntityPacket addPacket = new ClientboundAddEntityPacket(
+                88, uuid, 1.5, 64.0,
+                -2.5, 15.0F, 30.0F, EntityTypes.PLAYER, 0, Vec3.ZERO, 45.0
+        );
+        PacketSnapshot.AddEntity add = assertInstanceOf(
+                PacketSnapshot.AddEntity.class,
+                MinecraftSnapshotFactory.create(PLAYER, 10, 1, WireFlow.CLIENTBOUND, addPacket)
+        );
         assertEquals(88, add.entityId());
         assertEquals(uuid.toString(), add.uuid());
         assertEquals("minecraft:player", add.entityTypeId());
@@ -335,22 +378,32 @@ class MovementSnapshotFactoryTest
         assertEquals(addPacket.getYRot(), add.yRot());
         assertEquals(addPacket.getYHeadRot(), add.yHeadRot());
 
-        PacketSnapshot.RemoveEntities remove = assertInstanceOf(PacketSnapshot.RemoveEntities.class,
-            MinecraftSnapshotFactory.create(PLAYER, 10, 2, WireFlow.CLIENTBOUND,
-                new ClientboundRemoveEntitiesPacket(88, 89, 90)));
+        PacketSnapshot.RemoveEntities remove = assertInstanceOf(
+                PacketSnapshot.RemoveEntities.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 10, 2, WireFlow.CLIENTBOUND,
+                        new ClientboundRemoveEntitiesPacket(88, 89, 90)
+                )
+        );
         assertEquals(3, remove.entityIds().size());
         assertEquals(88, remove.entityIds().get(0));
         assertEquals(90, remove.entityIds().get(2));
 
         Holder<net.minecraft.world.level.dimension.DimensionType> dimType =
-            Holder.direct((net.minecraft.world.level.dimension.DimensionType) null);
+                Holder.direct((net.minecraft.world.level.dimension.DimensionType) null);
         ResourceKey<net.minecraft.world.level.Level> dimension =
-            ResourceKey.create(Registries.DIMENSION, Identifier.parse("minecraft:overworld"));
-        CommonPlayerSpawnInfo spawn = new CommonPlayerSpawnInfo(dimType, dimension,
-            GameType.SURVIVAL, Optional.of(GameType.CREATIVE), true, Optional.empty(), 12, 63);
-        PacketSnapshot.Respawn respawn = assertInstanceOf(PacketSnapshot.Respawn.class,
-            MinecraftSnapshotFactory.create(PLAYER, 10, 3, WireFlow.CLIENTBOUND,
-                new ClientboundRespawnPacket(spawn, (byte) 2)));
+                ResourceKey.create(Registries.DIMENSION, Identifier.parse("minecraft:overworld"));
+        CommonPlayerSpawnInfo spawn = new CommonPlayerSpawnInfo(
+                dimType, dimension,
+                GameType.SURVIVAL, Optional.of(GameType.CREATIVE), true, Optional.empty(), 12, 63
+        );
+        PacketSnapshot.Respawn respawn = assertInstanceOf(
+                PacketSnapshot.Respawn.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 10, 3, WireFlow.CLIENTBOUND,
+                        new ClientboundRespawnPacket(spawn, (byte) 2)
+                )
+        );
         assertEquals("minecraft:overworld", respawn.dimension());
         assertEquals("", respawn.dimensionType());
         assertEquals("SURVIVAL", respawn.gameType());
@@ -360,13 +413,17 @@ class MovementSnapshotFactoryTest
         assertEquals(63, respawn.seaLevel());
         assertEquals((byte) 2, respawn.dataToKeep());
 
-        RegistryFriendlyByteBuf infoBuf = new RegistryFriendlyByteBuf(Unpooled.buffer(),
-            RegistryAccess.EMPTY);
+        RegistryFriendlyByteBuf infoBuf = new RegistryFriendlyByteBuf(
+                Unpooled.buffer(),
+                RegistryAccess.EMPTY
+        );
         ClientboundPlayerInfoUpdatePacket infoPacket;
         try
         {
-            infoBuf.writeEnumSet(EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER),
-                ClientboundPlayerInfoUpdatePacket.Action.class);
+            infoBuf.writeEnumSet(
+                    EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER),
+                    ClientboundPlayerInfoUpdatePacket.Action.class
+            );
             infoBuf.writeVarInt(1);
             infoBuf.writeUUID(uuid);
             infoBuf.writeUtf("Alice");
@@ -378,8 +435,9 @@ class MovementSnapshotFactoryTest
             infoBuf.release();
         }
         PacketSnapshot.PlayerInfoUpdate info = assertInstanceOf(
-            PacketSnapshot.PlayerInfoUpdate.class,
-            MinecraftSnapshotFactory.create(PLAYER, 10, 4, WireFlow.CLIENTBOUND, infoPacket));
+                PacketSnapshot.PlayerInfoUpdate.class,
+                MinecraftSnapshotFactory.create(PLAYER, 10, 4, WireFlow.CLIENTBOUND, infoPacket)
+        );
         assertTrue(info.addPlayer());
         assertEquals(1, info.entries().size());
         assertEquals(uuid.toString(), info.entries().get(0).profileId());
@@ -387,9 +445,12 @@ class MovementSnapshotFactoryTest
 
         UUID second = UUID.fromString("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
         PacketSnapshot.PlayerInfoRemove infoRemove = assertInstanceOf(
-            PacketSnapshot.PlayerInfoRemove.class,
-            MinecraftSnapshotFactory.create(PLAYER, 10, 5, WireFlow.CLIENTBOUND,
-                new ClientboundPlayerInfoRemovePacket(List.of(uuid, second))));
+                PacketSnapshot.PlayerInfoRemove.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 10, 5, WireFlow.CLIENTBOUND,
+                        new ClientboundPlayerInfoRemovePacket(List.of(uuid, second))
+                )
+        );
         assertEquals(2, infoRemove.profileIds().size());
         assertEquals(uuid.toString(), infoRemove.profileIds().get(0));
         assertEquals(second.toString(), infoRemove.profileIds().get(1));
@@ -398,12 +459,18 @@ class MovementSnapshotFactoryTest
     @Test
     void localCorrectionAndHeldSlotMotionSnapshotsCopyExactFields()
     {
-        PositionMoveRotation change = new PositionMoveRotation(new Vec3(10, 70, 30),
-            new Vec3(0, 0, 0), 180.0F, 5.0F);
+        PositionMoveRotation change = new PositionMoveRotation(
+                new Vec3(10, 70, 30),
+                new Vec3(0, 0, 0), 180.0F, 5.0F
+        );
         Set<Relative> relatives = Set.of(Relative.Y, Relative.Y_ROT);
-        PacketSnapshot.PlayerPosition pos = assertInstanceOf(PacketSnapshot.PlayerPosition.class,
-            MinecraftSnapshotFactory.create(PLAYER, 11, 1, WireFlow.CLIENTBOUND,
-                new ClientboundPlayerPositionPacket(7, change, relatives)));
+        PacketSnapshot.PlayerPosition pos = assertInstanceOf(
+                PacketSnapshot.PlayerPosition.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 11, 1, WireFlow.CLIENTBOUND,
+                        new ClientboundPlayerPositionPacket(7, change, relatives)
+                )
+        );
         assertEquals(7, pos.entityId());
         assertEquals(10.0, pos.x());
         assertEquals(70.0, pos.y());
@@ -413,22 +480,34 @@ class MovementSnapshotFactoryTest
         assertEquals(Relative.pack(relatives), pos.relativesMask());
 
         PacketSnapshot.PlayerRotation rotation =
-            assertInstanceOf(PacketSnapshot.PlayerRotation.class,
-                MinecraftSnapshotFactory.create(PLAYER, 11, 2, WireFlow.CLIENTBOUND,
-                    new ClientboundPlayerRotationPacket(45.0F, true, -10.0F, false)));
+                assertInstanceOf(
+                        PacketSnapshot.PlayerRotation.class,
+                        MinecraftSnapshotFactory.create(
+                                PLAYER, 11, 2, WireFlow.CLIENTBOUND,
+                                new ClientboundPlayerRotationPacket(45.0F, true, -10.0F, false)
+                        )
+                );
         assertEquals(45.0F, rotation.yRot());
         assertTrue(rotation.relativeY());
         assertEquals(-10.0F, rotation.xRot());
         assertFalse(rotation.relativeX());
 
-        PacketSnapshot.SetHeldSlot held = assertInstanceOf(PacketSnapshot.SetHeldSlot.class,
-            MinecraftSnapshotFactory.create(PLAYER, 11, 3, WireFlow.CLIENTBOUND,
-                new ClientboundSetHeldSlotPacket(4)));
+        PacketSnapshot.SetHeldSlot held = assertInstanceOf(
+                PacketSnapshot.SetHeldSlot.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 11, 3, WireFlow.CLIENTBOUND,
+                        new ClientboundSetHeldSlotPacket(4)
+                )
+        );
         assertEquals(4, held.slot());
 
-        PacketSnapshot.SetEntityMotion motion = assertInstanceOf(PacketSnapshot.SetEntityMotion.class,
-            MinecraftSnapshotFactory.create(PLAYER, 11, 4, WireFlow.CLIENTBOUND,
-                new ClientboundSetEntityMotionPacket(99, new Vec3(0.1, 0.2, 0.3))));
+        PacketSnapshot.SetEntityMotion motion = assertInstanceOf(
+                PacketSnapshot.SetEntityMotion.class,
+                MinecraftSnapshotFactory.create(
+                        PLAYER, 11, 4, WireFlow.CLIENTBOUND,
+                        new ClientboundSetEntityMotionPacket(99, new Vec3(0.1, 0.2, 0.3))
+                )
+        );
         assertEquals(99, motion.entityId());
         assertEquals(0.1, motion.deltaX());
         assertEquals(0.2, motion.deltaY());
@@ -443,16 +522,19 @@ class MovementSnapshotFactoryTest
         LmpSeqPayload payload = new LmpSeqPayload(1, 123L, element);
         byte[] expected = payload.encodedBody().copy();
 
-        for (boolean clientbound : new boolean[] { false, true })
+        for (boolean clientbound : new boolean[]{false, true})
         {
             Object packet = clientbound
-                ? new ClientboundCustomPayloadPacket(payload)
-                : new ServerboundCustomPayloadPacket(payload);
+                            ? new ClientboundCustomPayloadPacket(payload)
+                            : new ServerboundCustomPayloadPacket(payload);
             PacketSnapshot.CustomPayload snapshot = assertInstanceOf(
-                PacketSnapshot.CustomPayload.class,
-                MinecraftSnapshotFactory.create(PLAYER, 12, clientbound ? 2 : 1,
-                    clientbound ? WireFlow.CLIENTBOUND : WireFlow.SERVERBOUND,
-                    (net.minecraft.network.protocol.Packet<?>) packet));
+                    PacketSnapshot.CustomPayload.class,
+                    MinecraftSnapshotFactory.create(
+                            PLAYER, 12, clientbound ? 2 : 1,
+                            clientbound ? WireFlow.CLIENTBOUND : WireFlow.SERVERBOUND,
+                            (net.minecraft.network.protocol.Packet<?>) packet
+                    )
+            );
             assertEquals("lmp-netplay:seq", snapshot.payloadTypeId());
             assertFalse(snapshot.payloadTruncated());
             assertArrayEquals(expected, snapshot.payloadBytes().copy());
@@ -467,9 +549,11 @@ class MovementSnapshotFactoryTest
     void equipmentUpdateBatchAndOwnedBatchesCopySourceStorage()
     {
         int stoneId = BuiltInRegistries.ITEM.getId(Items.STONE);
-        var update = new com.mmujtabamain.lmpmc.capture.EquipmentUpdate(EquipmentSlot.MAINHAND.getId(),
-            EquipmentSlot.MAINHAND.getName(), stoneId, 1, new OwnedBytes(new byte[] { 1, 2 }), false);
-        var source = new com.mmujtabamain.lmpmc.capture.EquipmentUpdate[] { update };
+        var update = new com.mmujtabamain.lmpmc.capture.EquipmentUpdate(
+                EquipmentSlot.MAINHAND.getId(),
+                EquipmentSlot.MAINHAND.getName(), stoneId, 1, new OwnedBytes(new byte[]{1, 2}), false
+        );
+        var source = new com.mmujtabamain.lmpmc.capture.EquipmentUpdate[]{update};
         var batch = new com.mmujtabamain.lmpmc.capture.EquipmentUpdateBatch(source);
         source[0] = null;
         assertEquals(1, batch.size());

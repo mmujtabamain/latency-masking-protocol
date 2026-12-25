@@ -1,17 +1,12 @@
 package com.mmujtabamain.lmpmc.capture;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
-import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class ServerCaptureSessionTest
 {
@@ -20,14 +15,16 @@ class ServerCaptureSessionTest
     {
         List<PacketSnapshot> sunk = new ArrayList<>();
         Thread[] sinkThread = new Thread[1];
-        ServerCaptureSession session = new ServerCaptureSession(Thread.currentThread(), 32, 64,
-            "test-server-capture-both", snapshot -> {
-                synchronized (sunk)
-                {
-                    sunk.add(snapshot);
-                }
-                sinkThread[0] = Thread.currentThread();
-            });
+        ServerCaptureSession session = new ServerCaptureSession(
+                Thread.currentThread(), 32, 64,
+                "test-server-capture-both", snapshot -> {
+            synchronized (sunk)
+            {
+                sunk.add(snapshot);
+            }
+            sinkThread[0] = Thread.currentThread();
+        }
+        );
         try
         {
             PlayerIdentity alice = new PlayerIdentity(11L, "alice-uuid");
@@ -39,15 +36,27 @@ class ServerCaptureSessionTest
             assertEquals(1, session.activeConnections());
 
             long connId = binding.connectionId();
-            assertTrue(session.middleware().capture(binding.tap(),
-                new PacketSnapshot.Generic(alice, connId, binding.tap().nextSequence(),
-                    WireFlow.SERVERBOUND, "test:inbound")));
-            assertTrue(session.middleware().capture(binding.tap(),
-                new PacketSnapshot.Generic(alice, connId, binding.tap().nextSequence(),
-                    WireFlow.CLIENTBOUND, "test:outbound")));
-            assertTrue(session.middleware().capture(binding.tap(),
-                new PacketSnapshot.Generic(alice, connId, binding.tap().nextSequence(),
-                    WireFlow.CLIENTBOUND, "test:outbound-2")));
+            assertTrue(session.middleware().capture(
+                    binding.tap(),
+                    new PacketSnapshot.Generic(
+                            alice, connId, binding.tap().nextSequence(),
+                            WireFlow.SERVERBOUND, "test:inbound"
+                    )
+            ));
+            assertTrue(session.middleware().capture(
+                    binding.tap(),
+                    new PacketSnapshot.Generic(
+                            alice, connId, binding.tap().nextSequence(),
+                            WireFlow.CLIENTBOUND, "test:outbound"
+                    )
+            ));
+            assertTrue(session.middleware().capture(
+                    binding.tap(),
+                    new PacketSnapshot.Generic(
+                            alice, connId, binding.tap().nextSequence(),
+                            WireFlow.CLIENTBOUND, "test:outbound-2"
+                    )
+            ));
 
             CaptureTestSupport.await(() -> session.intake().pendingCount() == 3, "server intake enqueue");
             assertEquals(2, session.drain(2));
@@ -70,8 +79,10 @@ class ServerCaptureSessionTest
             assertTrue(session.detach(binding));
             assertEquals(0, session.activeConnections());
             assertTrue(binding.tap().isClosed());
-            assertFalse(session.middleware().capture(binding.tap(), new PacketSnapshot.Generic(
-                alice, connId, binding.tap().nextSequence(), WireFlow.SERVERBOUND, "test:closed")));
+            assertFalse(session.middleware().capture(
+                    binding.tap(), new PacketSnapshot.Generic(
+                            alice, connId, binding.tap().nextSequence(), WireFlow.SERVERBOUND, "test:closed")
+            ));
         }
         finally
         {
@@ -83,13 +94,15 @@ class ServerCaptureSessionTest
     void perPlayerBindingsStayIndependentAndDetachCleansOnlyOwnBinding() throws Exception
     {
         List<PacketSnapshot> sunk = new ArrayList<>();
-        ServerCaptureSession session = new ServerCaptureSession(Thread.currentThread(), 16, 32,
-            "test-server-players", snapshot -> {
-                synchronized (sunk)
-                {
-                    sunk.add(snapshot);
-                }
-            });
+        ServerCaptureSession session = new ServerCaptureSession(
+                Thread.currentThread(), 16, 32,
+                "test-server-players", snapshot -> {
+            synchronized (sunk)
+            {
+                sunk.add(snapshot);
+            }
+        }
+        );
         try
         {
             PlayerIdentity alice = new PlayerIdentity(1L, "uuid-a");
@@ -99,10 +112,18 @@ class ServerCaptureSessionTest
             assertTrue(a.connectionId() < b.connectionId());
             assertEquals(2, session.activeConnections());
 
-            assertTrue(session.middleware().capture(a.tap(), new PacketSnapshot.Generic(alice,
-                a.connectionId(), a.tap().nextSequence(), WireFlow.SERVERBOUND, "a")));
-            assertTrue(session.middleware().capture(b.tap(), new PacketSnapshot.Generic(bob,
-                b.connectionId(), b.tap().nextSequence(), WireFlow.CLIENTBOUND, "b")));
+            assertTrue(session.middleware().capture(
+                    a.tap(), new PacketSnapshot.Generic(
+                            alice,
+                            a.connectionId(), a.tap().nextSequence(), WireFlow.SERVERBOUND, "a"
+                    )
+            ));
+            assertTrue(session.middleware().capture(
+                    b.tap(), new PacketSnapshot.Generic(
+                            bob,
+                            b.connectionId(), b.tap().nextSequence(), WireFlow.CLIENTBOUND, "b"
+                    )
+            ));
             CaptureTestSupport.await(() -> session.intake().pendingCount() == 2, "two players queued");
             assertEquals(2, session.drain(8));
 
@@ -118,10 +139,18 @@ class ServerCaptureSessionTest
             assertEquals(1, session.activeConnections());
             assertTrue(a.tap().isClosed());
             assertFalse(b.tap().isClosed());
-            assertTrue(session.middleware().capture(b.tap(), new PacketSnapshot.Generic(bob,
-                b.connectionId(), b.tap().nextSequence(), WireFlow.SERVERBOUND, "b-after-a")));
-            assertFalse(session.middleware().capture(a.tap(), new PacketSnapshot.Generic(alice,
-                a.connectionId(), a.tap().nextSequence(), WireFlow.SERVERBOUND, "a-after")));
+            assertTrue(session.middleware().capture(
+                    b.tap(), new PacketSnapshot.Generic(
+                            bob,
+                            b.connectionId(), b.tap().nextSequence(), WireFlow.SERVERBOUND, "b-after-a"
+                    )
+            ));
+            assertFalse(session.middleware().capture(
+                    a.tap(), new PacketSnapshot.Generic(
+                            alice,
+                            a.connectionId(), a.tap().nextSequence(), WireFlow.SERVERBOUND, "a-after"
+                    )
+            ));
         }
         finally
         {
@@ -133,19 +162,25 @@ class ServerCaptureSessionTest
     void ownerThreadDrainIsEnforcedAndOffThreadDoesNotConsume() throws Exception
     {
         List<PacketSnapshot> sunk = new ArrayList<>();
-        ServerCaptureSession session = new ServerCaptureSession(Thread.currentThread(), 8, 16,
-            "test-server-owner", snapshot -> {
-                synchronized (sunk)
-                {
-                    sunk.add(snapshot);
-                }
-            });
+        ServerCaptureSession session = new ServerCaptureSession(
+                Thread.currentThread(), 8, 16,
+                "test-server-owner", snapshot -> {
+            synchronized (sunk)
+            {
+                sunk.add(snapshot);
+            }
+        }
+        );
         try
         {
             PlayerIdentity player = new PlayerIdentity(5L, "uuid-owner");
             CaptureBinding binding = session.attach(CaptureMask.BOTH, player);
-            assertTrue(session.middleware().capture(binding.tap(), new PacketSnapshot.Generic(player,
-                binding.connectionId(), binding.tap().nextSequence(), WireFlow.SERVERBOUND, "one")));
+            assertTrue(session.middleware().capture(
+                    binding.tap(), new PacketSnapshot.Generic(
+                            player,
+                            binding.connectionId(), binding.tap().nextSequence(), WireFlow.SERVERBOUND, "one"
+                    )
+            ));
             CaptureTestSupport.await(() -> session.intake().pendingCount() == 1, "queued");
 
             Throwable failure = CaptureTestSupport.runOffThread(() -> session.drain(1));
@@ -166,22 +201,29 @@ class ServerCaptureSessionTest
     @Test
     void boundedOwnerIntakeDropsOnOverflowAndCountsErrors() throws Exception
     {
-        ServerCaptureSession session = new ServerCaptureSession(Thread.currentThread(), 32, 2,
-            "test-server-overflow", snapshot -> {
-                if (snapshot.sequence() == 2L) throw new IllegalStateException("sink failure");
-            });
+        ServerCaptureSession session = new ServerCaptureSession(
+                Thread.currentThread(), 32, 2,
+                "test-server-overflow", snapshot -> {
+            if (snapshot.sequence() == 2L) throw new IllegalStateException("sink failure");
+        }
+        );
         try
         {
             PlayerIdentity player = new PlayerIdentity(7L, "uuid-overflow");
             CaptureBinding binding = session.attach(CaptureMask.BOTH, player);
             for (int i = 0; i < 8; i++)
             {
-                assertTrue(session.middleware().capture(binding.tap(), new PacketSnapshot.Generic(
-                    player, binding.connectionId(), binding.tap().nextSequence(),
-                    WireFlow.SERVERBOUND, "packet-" + i)));
+                assertTrue(session.middleware().capture(
+                        binding.tap(), new PacketSnapshot.Generic(
+                                player, binding.connectionId(), binding.tap().nextSequence(),
+                                WireFlow.SERVERBOUND, "packet-" + i
+                        )
+                ));
             }
-            CaptureTestSupport.await(() -> binding.tap().deliveredCount() == 8,
-                "worker fed bounded intake");
+            CaptureTestSupport.await(
+                    () -> binding.tap().deliveredCount() == 8,
+                    "worker fed bounded intake"
+            );
             assertEquals(2, session.intake().pendingCount());
             assertEquals(6, session.intake().droppedCount());
             assertEquals(0, binding.tap().droppedCount());
@@ -203,18 +245,22 @@ class ServerCaptureSessionTest
     void sinkExceptionIsIsolatedOnOwnerThread()
     {
         List<Long> sunk = new ArrayList<>();
-        ServerCaptureSession session = new ServerCaptureSession(Thread.currentThread(), 8, 16,
-            "test-server-sink-error", snapshot -> {
-                sunk.add(snapshot.sequence());
-                if (snapshot.sequence() == 2L) throw new RuntimeException("boom");
-            });
+        ServerCaptureSession session = new ServerCaptureSession(
+                Thread.currentThread(), 8, 16,
+                "test-server-sink-error", snapshot -> {
+            sunk.add(snapshot.sequence());
+            if (snapshot.sequence() == 2L) throw new RuntimeException("boom");
+        }
+        );
         try
         {
             PlayerIdentity player = new PlayerIdentity(8L, "uuid-sink");
             CaptureBinding binding = session.attach(CaptureMask.BOTH, player);
             for (int i = 1; i <= 4; i++)
-                assertTrue(session.intake().offer(new PacketSnapshot.Generic(player,
-                    binding.connectionId(), i, WireFlow.SERVERBOUND, "p")));
+                assertTrue(session.intake().offer(new PacketSnapshot.Generic(
+                        player,
+                        binding.connectionId(), i, WireFlow.SERVERBOUND, "p"
+                )));
 
             assertEquals(4, session.drain(8));
             assertEquals(List.of(1L, 2L, 3L, 4L), sunk);
@@ -233,15 +279,21 @@ class ServerCaptureSessionTest
         for (int run = 0; run < 4; run++)
         {
             AtomicLong delivered = new AtomicLong();
-            ServerCaptureSession session = new ServerCaptureSession(Thread.currentThread(), 8, 16,
-                "test-server-run-" + run, snapshot -> delivered.incrementAndGet());
+            ServerCaptureSession session = new ServerCaptureSession(
+                    Thread.currentThread(), 8, 16,
+                    "test-server-run-" + run, snapshot -> delivered.incrementAndGet()
+            );
             Thread worker = session.middleware().workerThread();
             assertTrue(worker.isAlive());
             PlayerIdentity player = new PlayerIdentity(100L + run, "uuid-" + run);
             CaptureBinding binding = session.attach(CaptureMask.BOTH, player);
             assertEquals(1, session.activeConnections());
-            assertTrue(session.middleware().capture(binding.tap(), new PacketSnapshot.Generic(player,
-                binding.connectionId(), binding.tap().nextSequence(), WireFlow.SERVERBOUND, "run")));
+            assertTrue(session.middleware().capture(
+                    binding.tap(), new PacketSnapshot.Generic(
+                            player,
+                            binding.connectionId(), binding.tap().nextSequence(), WireFlow.SERVERBOUND, "run"
+                    )
+            ));
             CaptureTestSupport.await(() -> session.intake().pendingCount() == 1, "run queued");
             assertEquals(1, session.drain(8));
             assertEquals(1, delivered.get());
@@ -251,8 +303,12 @@ class ServerCaptureSessionTest
             assertFalse(worker.isAlive());
             assertEquals(0, session.activeConnections());
             assertNull(session.attach(CaptureMask.BOTH, player));
-            assertFalse(session.middleware().capture(binding.tap(), new PacketSnapshot.Generic(player,
-                binding.connectionId(), binding.tap().nextSequence(), WireFlow.SERVERBOUND, "after")));
+            assertFalse(session.middleware().capture(
+                    binding.tap(), new PacketSnapshot.Generic(
+                            player,
+                            binding.connectionId(), binding.tap().nextSequence(), WireFlow.SERVERBOUND, "after"
+                    )
+            ));
             assertTrue(binding.tap().isClosed());
         }
     }

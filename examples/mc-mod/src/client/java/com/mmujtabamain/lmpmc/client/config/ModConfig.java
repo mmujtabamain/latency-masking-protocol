@@ -12,8 +12,8 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /**
- * Cloth Config screen for the client settings. The fields mirror the live client model; saving
- * applies each value to the thread-safe model, persists it immediately and updates runtime state.
+ * Cloth Config screen for the client settings. The fields mirror the live client model; saving applies each value to
+ * the thread-safe model, persists it immediately and updates runtime state.
  */
 public final class ModConfig
 {
@@ -58,8 +58,10 @@ public final class ModConfig
         }
         catch (Throwable failure)
         {
-            LmpMc.LOGGER.warn("Could not apply LMP MC client setting {}: {}", name,
-                failure.toString());
+            LmpMc.LOGGER.warn(
+                    "Could not apply LMP MC client setting {}: {}", name,
+                    failure.toString()
+            );
         }
     }
 
@@ -68,88 +70,112 @@ public final class ModConfig
         ClientSettings settings = ClientSettingsHolder.get();
         ModConfig draft = from(settings);
         ConfigBuilder builder = ConfigBuilder.create()
-            .setParentScreen(parent)
-            .setTitle(Component.translatable("text.autoconfig.lmp-mc.title"))
-            .setSavingRunnable(() ->
-            {
-                apply("lmp", Boolean.toString(draft.lmp));
-                apply("showHud", Boolean.toString(draft.showHud));
-                apply("showServerHitboxes", Boolean.toString(draft.showServerHitboxes));
-                apply("sendingDelayMs", Integer.toString(draft.sendingDelayMs));
-                apply("receivingDelayMs", Integer.toString(draft.receivingDelayMs));
-                apply("peerSendingDelayMs", Integer.toString(draft.peerSendingDelayMs));
-                apply("peerReceivingDelayMs", Integer.toString(draft.peerReceivingDelayMs));
-            });
+                                             .setParentScreen(parent)
+                                             .setTitle(Component.translatable("text.autoconfig.lmp-mc.title"))
+                                             .setSavingRunnable(() ->
+                                                                {
+                                                                    apply("lmp", Boolean.toString(draft.lmp));
+                                                                    apply("showHud", Boolean.toString(draft.showHud));
+                                                                    apply(
+                                                                            "showServerHitboxes",
+                                                                            Boolean.toString(draft.showServerHitboxes)
+                                                                    );
+                                                                    apply(
+                                                                            "sendingDelayMs",
+                                                                            Integer.toString(draft.sendingDelayMs)
+                                                                    );
+                                                                    apply(
+                                                                            "receivingDelayMs",
+                                                                            Integer.toString(draft.receivingDelayMs)
+                                                                    );
+                                                                    apply(
+                                                                            "peerSendingDelayMs",
+                                                                            Integer.toString(draft.peerSendingDelayMs)
+                                                                    );
+                                                                    apply(
+                                                                            "peerReceivingDelayMs",
+                                                                            Integer.toString(draft.peerReceivingDelayMs)
+                                                                    );
+                                                                });
         ConfigCategory category = builder.getOrCreateCategory(
-            Component.translatable("text.autoconfig.lmp-mc.title"));
+                Component.translatable("text.autoconfig.lmp-mc.title"));
         ConfigEntryBuilder entries = builder.entryBuilder();
         category.addEntry(entries
-            .startBooleanToggle(Component.translatable("text.autoconfig.lmp-mc.option.lmp"),
-                draft.lmp)
-            .setDefaultValue(true)
-            .setTooltip(Component.translatable("text.autoconfig.lmp-mc.option.lmp.@Tooltip"))
-            .setSaveConsumer(value -> draft.lmp = value)
-            .build());
+                                  .startBooleanToggle(
+                                          Component.translatable("text.autoconfig.lmp-mc.option.lmp"),
+                                          draft.lmp
+                                  )
+                                  .setDefaultValue(true)
+                                  .setTooltip(Component.translatable("text.autoconfig.lmp-mc.option.lmp.@Tooltip"))
+                                  .setSaveConsumer(value -> draft.lmp = value)
+                                  .build());
         category.addEntry(entries
-            .startBooleanToggle(Component.translatable("text.autoconfig.lmp-mc.option.showHud"),
-                draft.showHud)
-            .setDefaultValue(true)
-            .setTooltip(Component.translatable("text.autoconfig.lmp-mc.option.showHud.@Tooltip"))
-            .setSaveConsumer(value -> draft.showHud = value)
-            .build());
+                                  .startBooleanToggle(
+                                          Component.translatable("text.autoconfig.lmp-mc.option.showHud"),
+                                          draft.showHud
+                                  )
+                                  .setDefaultValue(true)
+                                  .setTooltip(Component.translatable("text.autoconfig.lmp-mc.option.showHud.@Tooltip"))
+                                  .setSaveConsumer(value -> draft.showHud = value)
+                                  .build());
         category.addEntry(entries
-            .startBooleanToggle(
-                Component.translatable("text.autoconfig.lmp-mc.option.showServerHitboxes"),
-                draft.showServerHitboxes)
-            .setDefaultValue(false)
-            .setTooltip(Component.translatable(
-                "text.autoconfig.lmp-mc.option.showServerHitboxes.@Tooltip"))
-            .setSaveConsumer(value -> draft.showServerHitboxes = value)
-            .build());
+                                  .startBooleanToggle(
+                                          Component.translatable("text.autoconfig.lmp-mc.option.showServerHitboxes"),
+                                          draft.showServerHitboxes
+                                  )
+                                  .setDefaultValue(false)
+                                  .setTooltip(Component.translatable(
+                                          "text.autoconfig.lmp-mc.option.showServerHitboxes.@Tooltip"))
+                                  .setSaveConsumer(value -> draft.showServerHitboxes = value)
+                                  .build());
         category.addEntry(entries
-            .startIntField(
-                Component.translatable("text.autoconfig.lmp-mc.option.sendingDelayMs"),
-                draft.sendingDelayMs)
-            .setDefaultValue(0)
-            .setMin(ClientSettings.MIN_DELAY_MS)
-            .setMax(ClientSettings.MAX_DELAY_MS)
-            .setTooltip(Component.translatable(
-                "text.autoconfig.lmp-mc.option.sendingDelayMs.@Tooltip"))
-            .setSaveConsumer(value -> draft.sendingDelayMs = value)
-            .build());
+                                  .startIntField(
+                                          Component.translatable("text.autoconfig.lmp-mc.option.sendingDelayMs"),
+                                          draft.sendingDelayMs
+                                  )
+                                  .setDefaultValue(0)
+                                  .setMin(ClientSettings.MIN_DELAY_MS)
+                                  .setMax(ClientSettings.MAX_DELAY_MS)
+                                  .setTooltip(Component.translatable(
+                                          "text.autoconfig.lmp-mc.option.sendingDelayMs.@Tooltip"))
+                                  .setSaveConsumer(value -> draft.sendingDelayMs = value)
+                                  .build());
         category.addEntry(entries
-            .startIntField(
-                Component.translatable("text.autoconfig.lmp-mc.option.receivingDelayMs"),
-                draft.receivingDelayMs)
-            .setDefaultValue(0)
-            .setMin(ClientSettings.MIN_DELAY_MS)
-            .setMax(ClientSettings.MAX_DELAY_MS)
-            .setTooltip(Component.translatable(
-                "text.autoconfig.lmp-mc.option.receivingDelayMs.@Tooltip"))
-            .setSaveConsumer(value -> draft.receivingDelayMs = value)
-            .build());
+                                  .startIntField(
+                                          Component.translatable("text.autoconfig.lmp-mc.option.receivingDelayMs"),
+                                          draft.receivingDelayMs
+                                  )
+                                  .setDefaultValue(0)
+                                  .setMin(ClientSettings.MIN_DELAY_MS)
+                                  .setMax(ClientSettings.MAX_DELAY_MS)
+                                  .setTooltip(Component.translatable(
+                                          "text.autoconfig.lmp-mc.option.receivingDelayMs.@Tooltip"))
+                                  .setSaveConsumer(value -> draft.receivingDelayMs = value)
+                                  .build());
         category.addEntry(entries
-            .startIntField(
-                Component.translatable("text.autoconfig.lmp-mc.option.peerSendingDelayMs"),
-                draft.peerSendingDelayMs)
-            .setDefaultValue(0)
-            .setMin(ClientSettings.MIN_DELAY_MS)
-            .setMax(ClientSettings.MAX_DELAY_MS)
-            .setTooltip(Component.translatable(
-                "text.autoconfig.lmp-mc.option.peerSendingDelayMs.@Tooltip"))
-            .setSaveConsumer(value -> draft.peerSendingDelayMs = value)
-            .build());
+                                  .startIntField(
+                                          Component.translatable("text.autoconfig.lmp-mc.option.peerSendingDelayMs"),
+                                          draft.peerSendingDelayMs
+                                  )
+                                  .setDefaultValue(0)
+                                  .setMin(ClientSettings.MIN_DELAY_MS)
+                                  .setMax(ClientSettings.MAX_DELAY_MS)
+                                  .setTooltip(Component.translatable(
+                                          "text.autoconfig.lmp-mc.option.peerSendingDelayMs.@Tooltip"))
+                                  .setSaveConsumer(value -> draft.peerSendingDelayMs = value)
+                                  .build());
         category.addEntry(entries
-            .startIntField(
-                Component.translatable("text.autoconfig.lmp-mc.option.peerReceivingDelayMs"),
-                draft.peerReceivingDelayMs)
-            .setDefaultValue(0)
-            .setMin(ClientSettings.MIN_DELAY_MS)
-            .setMax(ClientSettings.MAX_DELAY_MS)
-            .setTooltip(Component.translatable(
-                "text.autoconfig.lmp-mc.option.peerReceivingDelayMs.@Tooltip"))
-            .setSaveConsumer(value -> draft.peerReceivingDelayMs = value)
-            .build());
+                                  .startIntField(
+                                          Component.translatable("text.autoconfig.lmp-mc.option.peerReceivingDelayMs"),
+                                          draft.peerReceivingDelayMs
+                                  )
+                                  .setDefaultValue(0)
+                                  .setMin(ClientSettings.MIN_DELAY_MS)
+                                  .setMax(ClientSettings.MAX_DELAY_MS)
+                                  .setTooltip(Component.translatable(
+                                          "text.autoconfig.lmp-mc.option.peerReceivingDelayMs.@Tooltip"))
+                                  .setSaveConsumer(value -> draft.peerReceivingDelayMs = value)
+                                  .build());
         return builder.build();
     }
 }

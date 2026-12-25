@@ -1,6 +1,7 @@
 package com.mmujtabamain.lmpmc.capture.mc;
 
 import com.mmujtabamain.lmpmc.capture.CaptureObservation;
+
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -9,8 +10,8 @@ import java.util.function.Consumer;
  * Read-only owner-thread tracker for local player movement/status stream-1 elements.
  *
  * <p>The client glue samples the local player after vanilla's tick/movement update; this class
- * only compares the primitive sample with the last published one, rejects non-finite samples and
- * emits an immutable element on change. It never reads or writes gameplay state.</p>
+ * only compares the primitive sample with the last published one, rejects non-finite samples and emits an immutable
+ * element on change. It never reads or writes gameplay state.</p>
  */
 public final class ClientMovementObserver
 {
@@ -35,15 +36,17 @@ public final class ClientMovementObserver
     }
 
     public boolean observe(double x, double y, double z, float yRot, float xRot, float headYaw,
-        boolean onGround, boolean sneaking, boolean sprinting, boolean swimming, boolean fallFlying)
+                           boolean onGround, boolean sneaking, boolean sprinting, boolean swimming, boolean fallFlying)
     {
         requireOwnerThread();
         samples.incrementAndGet();
         CaptureObservation.Movement current;
         try
         {
-            current = new CaptureObservation.Movement(x, y, z, yRot, xRot, headYaw, onGround,
-                sneaking, sprinting, swimming, fallFlying);
+            current = new CaptureObservation.Movement(
+                    x, y, z, yRot, xRot, headYaw, onGround,
+                    sneaking, sprinting, swimming, fallFlying
+            );
         }
         catch (IllegalArgumentException ignored)
         {
@@ -62,17 +65,19 @@ public final class ClientMovementObserver
     }
 
     /**
-     * Sets the baseline to the supplied pose without publishing it. Used after an authoritative
-     * local correction/respawn so preview publication resumes only on the next real movement.
+     * Sets the baseline to the supplied pose without publishing it. Used after an authoritative local
+     * correction/respawn so preview publication resumes only on the next real movement.
      */
     public void syncBaseline(double x, double y, double z, float yRot, float xRot, float headYaw,
-        boolean onGround, boolean sneaking, boolean sprinting, boolean swimming, boolean fallFlying)
+                             boolean onGround, boolean sneaking, boolean sprinting, boolean swimming, boolean fallFlying)
     {
         requireOwnerThread();
         try
         {
-            last = new CaptureObservation.Movement(x, y, z, yRot, xRot, headYaw, onGround,
-                sneaking, sprinting, swimming, fallFlying);
+            last = new CaptureObservation.Movement(
+                    x, y, z, yRot, xRot, headYaw, onGround,
+                    sneaking, sprinting, swimming, fallFlying
+            );
             suppressed.incrementAndGet();
         }
         catch (IllegalArgumentException ignored)

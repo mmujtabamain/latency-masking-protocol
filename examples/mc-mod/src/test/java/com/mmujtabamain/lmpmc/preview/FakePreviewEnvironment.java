@@ -2,15 +2,8 @@ package com.mmujtabamain.lmpmc.preview;
 
 import com.mmujtabamain.lmpmc.preview.PreviewElements.EncodedStack;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.Hand;
-import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.MovementState;
-import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.StatusState;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+
+import java.util.*;
 import java.util.function.Predicate;
 
 /** Pure in-memory fake of the Minecraft-facing preview adapter for policy tests. */
@@ -58,7 +51,7 @@ final class FakePreviewEnvironment implements PreviewEnvironment
         public boolean equals(Object other)
         {
             return other instanceof HandCall call && call.hand == hand
-                && Arrays.equals(call.bytes, bytes);
+                   && Arrays.equals(call.bytes, bytes);
         }
 
         @Override
@@ -199,8 +192,12 @@ final class FakePreviewEnvironment implements PreviewEnvironment
         maybeFail("applyMovementPose");
         MovementState current = displayMovement.get(entityId);
         if (current == null) displayMovement.put(entityId, state);
-        else displayMovement.put(entityId, new MovementState(current.x(), current.y(),
-            current.z(), current.yRot(), current.xRot(), state.headYaw(), state.flags()));
+        else displayMovement.put(
+                entityId, new MovementState(
+                        current.x(), current.y(),
+                        current.z(), current.yRot(), current.xRot(), state.headYaw(), state.flags()
+                )
+        );
     }
 
     @Override

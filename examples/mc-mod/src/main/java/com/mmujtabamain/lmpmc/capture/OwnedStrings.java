@@ -54,7 +54,7 @@ public final class OwnedStrings
     public boolean equals(Object other)
     {
         return this == other
-            || (other instanceof OwnedStrings strings && Arrays.equals(values, strings.values));
+               || (other instanceof OwnedStrings strings && Arrays.equals(values, strings.values));
     }
 
     @Override

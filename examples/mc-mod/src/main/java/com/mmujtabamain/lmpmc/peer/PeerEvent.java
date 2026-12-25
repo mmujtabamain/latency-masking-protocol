@@ -1,14 +1,15 @@
 package com.mmujtabamain.lmpmc.peer;
 
 import com.mmujtabamain.lmpmc.capture.OwnedBytes;
+
 import java.util.Objects;
 
 /**
- * Immutable peer-link lifecycle events. Netty threads only enqueue these to the owner-thread
- * inbox; policy, decoding and native-core decisions happen after an owner-thread drain.
+ * Immutable peer-link lifecycle events. Netty threads only enqueue these to the owner-thread inbox; policy, decoding
+ * and native-core decisions happen after an owner-thread drain.
  */
 public sealed interface PeerEvent
-    permits PeerEvent.Connected, PeerEvent.Received, PeerEvent.Closed
+        permits PeerEvent.Connected, PeerEvent.Received, PeerEvent.Closed
 {
     int linkId();
 
@@ -66,8 +67,8 @@ public sealed interface PeerEvent
     }
 
     /**
-     * A link ended. Emitted once per opened link (or failed dial attempt); {@code graceful} is
-     * true for local hangup/close and false for dial failure, reset or protocol failure.
+     * A link ended. Emitted once per opened link (or failed dial attempt); {@code graceful} is true for local
+     * hangup/close and false for dial failure, reset or protocol failure.
      */
     record Closed(int linkId, long pair, boolean graceful) implements PeerEvent
     {

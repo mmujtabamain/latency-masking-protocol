@@ -4,7 +4,6 @@ import com.mmujtabamain.lmpmc.LmpMc;
 import com.mmujtabamain.lmpmc.config.ClientSettings;
 import com.mmujtabamain.lmpmc.lmp.LmpClientSession;
 import com.mmujtabamain.lmpmc.natives.CoreClient;
-import java.util.Locale;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -12,9 +11,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.resources.Identifier;
 
+import java.util.Locale;
+
 /**
- * Client-only configurable top-bar HUD showing the synced server processing delay, active
- * delays, peer-link/route counts and preview/diagnostic counters.
+ * Client-only configurable top-bar HUD showing the synced server processing delay, active delays, peer-link/route
+ * counts and preview/diagnostic counters.
  */
 public final class ClientHud
 {
@@ -33,14 +34,16 @@ public final class ClientHud
     public static void register()
     {
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) ->
-        {
-            serverProcessingDelayMs = -1;
-            linkCount = 0;
-            routeCount = 0;
-        });
+                                                       {
+                                                           serverProcessingDelayMs = -1;
+                                                           linkCount = 0;
+                                                           routeCount = 0;
+                                                       });
         ClientTickEvents.END_CLIENT_TICK.register(client -> sample());
-        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(LmpMc.MOD_ID, "hud"),
-            ClientHud::render);
+        HudElementRegistry.addLast(
+                Identifier.fromNamespaceAndPath(LmpMc.MOD_ID, "hud"),
+                ClientHud::render
+        );
     }
 
     public static void setServerProcessingDelay(int processingDelayMs)
@@ -74,7 +77,7 @@ public final class ClientHud
                 inbound = session.upstreamRecords();
                 events = session.coreEvents();
                 failures = session.policyFailures() + session.coreEventFailures()
-                    + session.peerEventErrors();
+                           + session.peerEventErrors();
                 if ((ticks++ % 5L) == 0L)
                 {
                     int links = 0;
@@ -103,13 +106,15 @@ public final class ClientHud
                 routeCount = 0;
             }
             String srv = serverProcessingDelayMs < 0 ? "--" : serverProcessingDelayMs + "ms";
-            summary = String.format(Locale.ROOT,
-                "LMP %s | srv %s | net in/out %d/%dms | peer in/out %d/%dms | links %d | "
+            summary = String.format(
+                    Locale.ROOT,
+                    "LMP %s | srv %s | net in/out %d/%dms | peer in/out %d/%dms | links %d | "
                     + "routes %d | pub %d drop %d in %d evt %d fail %d",
-                enabled ? "ON" : "OFF", srv,
-                settings.receivingDelayMs, settings.sendingDelayMs,
-                settings.peerReceivingDelayMs, settings.peerSendingDelayMs,
-                linkCount, routeCount, published, dropped, inbound, events, failures);
+                    enabled ? "ON" : "OFF", srv,
+                    settings.receivingDelayMs, settings.sendingDelayMs,
+                    settings.peerReceivingDelayMs, settings.peerSendingDelayMs,
+                    linkCount, routeCount, published, dropped, inbound, events, failures
+            );
         }
         catch (Throwable ignored)
         {

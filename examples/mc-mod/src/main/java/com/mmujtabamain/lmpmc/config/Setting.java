@@ -25,8 +25,8 @@ public final class Setting
     private final IntConsumer intSetter;
 
     private Setting(String name, Kind kind, int min, int max, boolean defaultBoolean,
-        int defaultValue, Supplier<String> getter, Consumer<Boolean> booleanSetter,
-        IntConsumer intSetter)
+                    int defaultValue, Supplier<String> getter, Consumer<Boolean> booleanSetter,
+                    IntConsumer intSetter)
     {
         this.name = name;
         this.kind = kind;
@@ -40,17 +40,21 @@ public final class Setting
     }
 
     public static Setting bool(String name, boolean defaultValue, Supplier<Boolean> getter,
-        Consumer<Boolean> setter)
+                               Consumer<Boolean> setter)
     {
-        return new Setting(name, Kind.BOOLEAN, 0, 1, defaultValue, defaultValue ? 1 : 0,
-            () -> Boolean.toString(getter.get()), setter, null);
+        return new Setting(
+                name, Kind.BOOLEAN, 0, 1, defaultValue, defaultValue ? 1 : 0,
+                () -> Boolean.toString(getter.get()), setter, null
+        );
     }
 
     public static Setting integer(String name, int min, int max, int defaultValue,
-        Supplier<Integer> getter, IntConsumer setter)
+                                  Supplier<Integer> getter, IntConsumer setter)
     {
-        return new Setting(name, Kind.INTEGER, min, max, false, defaultValue,
-            () -> Integer.toString(getter.get()), null, setter);
+        return new Setting(
+                name, Kind.INTEGER, min, max, false, defaultValue,
+                () -> Integer.toString(getter.get()), null, setter
+        );
     }
 
     public String name()
@@ -114,8 +118,8 @@ public final class Setting
     {
         if (kind == Kind.BOOLEAN) return List.of("true", "false", "on", "off");
         return List.of(0, 50, 100, 250, 500, 1000, 2000).stream()
-            .filter(value -> value >= min && value <= max)
-            .map(String::valueOf)
-            .toList();
+                   .filter(value -> value >= min && value <= max)
+                   .map(String::valueOf)
+                   .toList();
     }
 }

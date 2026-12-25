@@ -1,12 +1,12 @@
 package com.mmujtabamain.lmpmc.lmp;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ServerDelayPayloadTest
 {
@@ -20,14 +20,16 @@ class ServerDelayPayloadTest
     @Test
     void streamCodecRoundTripsDelayValues()
     {
-        for (int value : new int[] { 0, 125, 2000 })
+        for (int value : new int[]{0, 125, 2000})
         {
             RegistryFriendlyByteBuf encoded =
-                new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+                    new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
             try
             {
-                ServerDelayPayload.STREAM_CODEC.encode(encoded,
-                    new ServerDelayPayload(value));
+                ServerDelayPayload.STREAM_CODEC.encode(
+                        encoded,
+                        new ServerDelayPayload(value)
+                );
                 ServerDelayPayload decoded = ServerDelayPayload.STREAM_CODEC.decode(encoded);
                 assertEquals(value, decoded.processingDelayMs());
                 assertEquals(0, encoded.readableBytes());
@@ -45,13 +47,17 @@ class ServerDelayPayloadTest
         assertThrows(IllegalArgumentException.class, () -> new ServerDelayPayload(-1));
         assertThrows(IllegalArgumentException.class, () -> new ServerDelayPayload(2001));
 
-        RegistryFriendlyByteBuf bad = new RegistryFriendlyByteBuf(Unpooled.buffer(),
-            RegistryAccess.EMPTY);
+        RegistryFriendlyByteBuf bad = new RegistryFriendlyByteBuf(
+                Unpooled.buffer(),
+                RegistryAccess.EMPTY
+        );
         try
         {
             bad.writeVarInt(2001);
-            assertThrows(IllegalArgumentException.class,
-                () -> ServerDelayPayload.STREAM_CODEC.decode(bad));
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> ServerDelayPayload.STREAM_CODEC.decode(bad)
+            );
         }
         finally
         {

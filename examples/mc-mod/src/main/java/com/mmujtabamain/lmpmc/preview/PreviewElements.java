@@ -54,7 +54,7 @@ public final class PreviewElements
     // ---------------------------------------------------------------------
 
     public record MovementElement(double x, double y, double z, float yRot, float xRot,
-        float headYaw, int flags)
+                                  float headYaw, int flags)
     {
         public static final int FLAG_ON_GROUND = 1;
         public static final int FLAG_SNEAKING = 2;
@@ -74,7 +74,7 @@ public final class PreviewElements
             if ((flags & ~FLAG_MASK) != 0)
             {
                 throw new IllegalArgumentException(
-                    "movement flags contain reserved bits: " + Integer.toHexString(flags));
+                        "movement flags contain reserved bits: " + Integer.toHexString(flags));
             }
         }
 
@@ -121,15 +121,15 @@ public final class PreviewElements
     }
 
     /**
-     * Decodes stream 1. Per docs/spec/lmp.md section 10.3 and the preview plan, shorter elements
-     * and non-finite values are rejected and bytes after offset 40 are ignored.
+     * Decodes stream 1. Per docs/spec/lmp.md section 10.3 and the preview plan, shorter elements and non-finite values
+     * are rejected and bytes after offset 40 are ignored.
      */
     public static MovementElement decodeMovement(byte[] bytes)
     {
         if (bytes == null || bytes.length < MOVEMENT_BYTES)
         {
             throw new IllegalArgumentException(
-                "movement element must be at least " + MOVEMENT_BYTES + " bytes, got "
+                    "movement element must be at least " + MOVEMENT_BYTES + " bytes, got "
                     + (bytes == null ? -1 : bytes.length));
         }
         ByteBuffer buf = ByteBuffer.wrap(bytes, 0, MOVEMENT_BYTES).order(ByteOrder.BIG_ENDIAN);
@@ -154,7 +154,7 @@ public final class PreviewElements
             if (stateId < 0)
             {
                 throw new IllegalArgumentException(
-                    "block state id out of range: " + Integer.toUnsignedString(stateId));
+                        "block state id out of range: " + Integer.toUnsignedString(stateId));
             }
         }
     }
@@ -173,7 +173,7 @@ public final class PreviewElements
         if (bytes == null || bytes.length != BLOCK_BYTES)
         {
             throw new IllegalArgumentException(
-                "block element must be exactly " + BLOCK_BYTES + " bytes, got "
+                    "block element must be exactly " + BLOCK_BYTES + " bytes, got "
                     + (bytes == null ? -1 : bytes.length));
         }
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN);
@@ -182,7 +182,7 @@ public final class PreviewElements
         if (stateId < 0)
         {
             throw new IllegalArgumentException(
-                "block state id out of range: " + Integer.toUnsignedString(stateId));
+                    "block state id out of range: " + Integer.toUnsignedString(stateId));
         }
         return new BlockElement(blockPos, stateId);
     }
@@ -198,8 +198,8 @@ public final class PreviewElements
     }
 
     /**
-     * Immutable bounded stack payload. Preview stacks are 1..60 bytes; confirmed/authoritative
-     * stacks are copied up to a defensive upper bound so restored vanilla stacks remain intact.
+     * Immutable bounded stack payload. Preview stacks are 1..60 bytes; confirmed/authoritative stacks are copied up to
+     * a defensive upper bound so restored vanilla stacks remain intact.
      */
     public static final class EncodedStack
     {
@@ -218,7 +218,7 @@ public final class PreviewElements
             if (bytes == null || bytes.length < 1 || bytes.length > MAX_PREVIEW_BYTES)
             {
                 throw new IllegalArgumentException(
-                    "preview stack must be 1.." + MAX_PREVIEW_BYTES + " bytes, got "
+                        "preview stack must be 1.." + MAX_PREVIEW_BYTES + " bytes, got "
                         + (bytes == null ? -1 : bytes.length));
             }
             return new EncodedStack(bytes.clone());
@@ -229,7 +229,7 @@ public final class PreviewElements
             if (bytes == null || bytes.length < 1 || bytes.length > MAX_CONFIRMED_BYTES)
             {
                 throw new IllegalArgumentException(
-                    "confirmed stack must be 1.." + MAX_CONFIRMED_BYTES + " bytes, got "
+                        "confirmed stack must be 1.." + MAX_CONFIRMED_BYTES + " bytes, got "
                         + (bytes == null ? -1 : bytes.length));
             }
             return new EncodedStack(bytes.clone());
@@ -291,17 +291,19 @@ public final class PreviewElements
         }
 
         /**
-         * Builds an element from raw encoded stacks. A stack longer than 60 bytes (or an empty /
-         * absent byte array) is omitted for that hand, never truncated.
+         * Builds an element from raw encoded stacks. A stack longer than 60 bytes (or an empty / absent byte array) is
+         * omitted for that hand, never truncated.
          */
         public static StatusElement of(int livingFlags, byte[] mainHandBytes, byte[] offHandBytes)
         {
-            return new StatusElement(livingFlags, previewOrOmit(mainHandBytes),
-                previewOrOmit(offHandBytes));
+            return new StatusElement(
+                    livingFlags, previewOrOmit(mainHandBytes),
+                    previewOrOmit(offHandBytes)
+            );
         }
 
         public static StatusElement ofStacks(int livingFlags, EncodedStack mainHand,
-            EncodedStack offHand)
+                                             EncodedStack offHand)
         {
             return new StatusElement(livingFlags, mainHand, offHand);
         }
@@ -383,7 +385,7 @@ public final class PreviewElements
         if (bytes == null || bytes.length != STATUS_BYTES)
         {
             throw new IllegalArgumentException(
-                "status element must be exactly " + STATUS_BYTES + " bytes, got "
+                    "status element must be exactly " + STATUS_BYTES + " bytes, got "
                     + (bytes == null ? -1 : bytes.length));
         }
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN);
@@ -400,7 +402,7 @@ public final class PreviewElements
         if (length > EncodedStack.MAX_PREVIEW_BYTES)
         {
             throw new IllegalArgumentException(
-                "preview stack length must be 0.." + EncodedStack.MAX_PREVIEW_BYTES + ", got "
+                    "preview stack length must be 0.." + EncodedStack.MAX_PREVIEW_BYTES + ", got "
                     + length);
         }
         byte[] payload = new byte[EncodedStack.MAX_PREVIEW_BYTES];
@@ -417,7 +419,7 @@ public final class PreviewElements
         if (livingFlags < 0 || (livingFlags & ~StatusElement.LIVING_FLAG_MASK) != 0)
         {
             throw new IllegalArgumentException(
-                "living flags contain reserved bits: " + Integer.toHexString(livingFlags));
+                    "living flags contain reserved bits: " + Integer.toHexString(livingFlags));
         }
     }
 

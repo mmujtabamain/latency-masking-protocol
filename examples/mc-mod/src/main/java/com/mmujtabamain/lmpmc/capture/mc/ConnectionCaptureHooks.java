@@ -1,24 +1,17 @@
 package com.mmujtabamain.lmpmc.capture.mc;
 
-import com.mmujtabamain.lmpmc.capture.CaptureBinding;
-import com.mmujtabamain.lmpmc.capture.CaptureMiddleware;
-import com.mmujtabamain.lmpmc.capture.CaptureRouter;
-import com.mmujtabamain.lmpmc.capture.CaptureSide;
-import com.mmujtabamain.lmpmc.capture.ConnectionTap;
-import com.mmujtabamain.lmpmc.capture.PacketSnapshot;
-import com.mmujtabamain.lmpmc.capture.PlayerIdentity;
-import com.mmujtabamain.lmpmc.capture.WireFlow;
+import com.mmujtabamain.lmpmc.capture.*;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 
 /**
- * Read-only hook entry points called by the Connection mixin at inbound/outbound HEAD.
- * Nothing here cancels, mutates, delays or reorders a packet, and capture failures are swallowed.
- *
- * Client and server pipelines are independent channels: each connection binding remembers its
- * owning middleware, so installing, toggling, detaching or closing one side never affects the
- * other side (including in an integrated server).
+ * Read-only hook entry points called by the Connection mixin at inbound/outbound HEAD. Nothing here cancels, mutates,
+ * delays or reorders a packet, and capture failures are swallowed.
+ * <p>
+ * Client and server pipelines are independent channels: each connection binding remembers its owning middleware, so
+ * installing, toggling, detaching or closing one side never affects the other side (including in an integrated
+ * server).
  */
 public final class ConnectionCaptureHooks
 {
@@ -83,8 +76,10 @@ public final class ConnectionCaptureHooks
         {
             CaptureMiddleware current = ROUTER.middleware(side);
             if (current == null || connection == null) return null;
-            CaptureBinding binding = new CaptureBinding(current, current.attach(captureMask),
-                PlayerIdentity.NONE);
+            CaptureBinding binding = new CaptureBinding(
+                    current, current.attach(captureMask),
+                    PlayerIdentity.NONE
+            );
             attach(connection, binding);
             return binding;
         }
@@ -209,8 +204,10 @@ public final class ConnectionCaptureHooks
             tap = binding.tap();
             if (!binding.middleware().isEnabled() || tap.isClosed() || !tap.capturesInbound()) return;
             WireFlow flow = toWireFlow(connection.getReceiving());
-            PacketSnapshot snapshot = MinecraftSnapshotFactory.create(binding.playerIdentity(),
-                tap.connectionId(), tap.nextSequence(), flow, packet);
+            PacketSnapshot snapshot = MinecraftSnapshotFactory.create(
+                    binding.playerIdentity(),
+                    tap.connectionId(), tap.nextSequence(), flow, packet
+            );
             binding.middleware().capture(tap, snapshot);
         }
         catch (Throwable ignored)
@@ -230,8 +227,10 @@ public final class ConnectionCaptureHooks
             tap = binding.tap();
             if (!binding.middleware().isEnabled() || tap.isClosed() || !tap.capturesOutbound()) return;
             WireFlow flow = toWireFlow(connection.getSending());
-            PacketSnapshot snapshot = MinecraftSnapshotFactory.create(binding.playerIdentity(),
-                tap.connectionId(), tap.nextSequence(), flow, packet);
+            PacketSnapshot snapshot = MinecraftSnapshotFactory.create(
+                    binding.playerIdentity(),
+                    tap.connectionId(), tap.nextSequence(), flow, packet
+            );
             binding.middleware().capture(tap, snapshot);
         }
         catch (Throwable ignored)

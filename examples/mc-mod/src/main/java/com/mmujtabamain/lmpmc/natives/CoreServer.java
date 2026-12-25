@@ -9,8 +9,8 @@ import java.util.List;
  * Thin owner-thread wrapper over the LMP ABI v2 server core.
  *
  * <p>Only the direct-preview matchmaking/coordination calls are exposed: session connect and
- * disconnect, upstream record intake, interest, introductions, grants, stream coverage and
- * service. Server relay and decided operations are intentionally not wired.</p>
+ * disconnect, upstream record intake, interest, introductions, grants, stream coverage and service. Server relay and
+ * decided operations are intentionally not wired.</p>
  */
 public final class CoreServer implements AutoCloseable
 {
@@ -32,7 +32,7 @@ public final class CoreServer implements AutoCloseable
         if (!NativeLoader.isAvailable())
         {
             throw new IllegalStateException("LMP native library unavailable: "
-                + NativeLoader.failureReason());
+                                            + NativeLoader.failureReason());
         }
         this.ownerThread = Thread.currentThread();
         this.handle = NativeLmp.createServer(config.toNative(), run);
@@ -94,8 +94,10 @@ public final class CoreServer implements AutoCloseable
     {
         requireOwner();
         long[] out = new long[1];
-        int status = NativeLmp.serverIntroduce(handle, publisherConn, subscriberConn, group, now,
-            out);
+        int status = NativeLmp.serverIntroduce(
+                handle, publisherConn, subscriberConn, group, now,
+                out
+        );
         afterMutation();
         NativeLmpException.check(status, "serverIntroduce");
         return out[0];
@@ -203,14 +205,16 @@ public final class CoreServer implements AutoCloseable
 
     private static SessionRow parseSession(long[] out, int o)
     {
-        return new SessionRow(out[o + NativeLmp.SES_CONN], out[o + NativeLmp.SES_PLAYER],
-            out[o + NativeLmp.SES_ID], out[o + NativeLmp.SES_MODE],
-            out[o + NativeLmp.SES_PEER_PORT], out[o + NativeLmp.SES_HELLO] != 0,
-            out[o + NativeLmp.SES_OPERATIONS] != 0, out[o + NativeLmp.SES_PEERS] != 0,
-            out[o + NativeLmp.SES_RTT], out[o + NativeLmp.SES_OUTGOING_CAP],
-            out[o + NativeLmp.SES_INCOMING_CAP], out[o + NativeLmp.SES_PHYSICAL_CAP],
-            out[o + NativeLmp.SES_OPERATIONS_OFFERED] != 0,
-            out[o + NativeLmp.SES_PRESENT]);
+        return new SessionRow(
+                out[o + NativeLmp.SES_CONN], out[o + NativeLmp.SES_PLAYER],
+                out[o + NativeLmp.SES_ID], out[o + NativeLmp.SES_MODE],
+                out[o + NativeLmp.SES_PEER_PORT], out[o + NativeLmp.SES_HELLO] != 0,
+                out[o + NativeLmp.SES_OPERATIONS] != 0, out[o + NativeLmp.SES_PEERS] != 0,
+                out[o + NativeLmp.SES_RTT], out[o + NativeLmp.SES_OUTGOING_CAP],
+                out[o + NativeLmp.SES_INCOMING_CAP], out[o + NativeLmp.SES_PHYSICAL_CAP],
+                out[o + NativeLmp.SES_OPERATIONS_OFFERED] != 0,
+                out[o + NativeLmp.SES_PRESENT]
+        );
     }
 
     public List<GrantRow> grants()
@@ -223,8 +227,10 @@ public final class CoreServer implements AutoCloseable
         for (int i = 0; i < rows; i++)
         {
             int o = i * NativeLmp.GRANT_WORDS;
-            result.add(new GrantRow(out[o], out[o + 1], out[o + 2], out[o + 3], out[o + 4],
-                out[o + 5], out[o + 6]));
+            result.add(new GrantRow(
+                    out[o], out[o + 1], out[o + 2], out[o + 3], out[o + 4],
+                    out[o + 5], out[o + 6]
+            ));
         }
         return result;
     }
@@ -269,8 +275,10 @@ public final class CoreServer implements AutoCloseable
         for (int i = 0; i < rows; i++)
         {
             int o = i * NativeLmp.MEASUREMENT_WORDS;
-            result.add(new MeasurementRow(out[o], out[o + 1], out[o + 2], out[o + 3],
-                out[o + 4] != 0, out[o + 5]));
+            result.add(new MeasurementRow(
+                    out[o], out[o + 1], out[o + 2], out[o + 3],
+                    out[o + 4] != 0, out[o + 5]
+            ));
         }
         return result;
     }
@@ -369,13 +377,13 @@ public final class CoreServer implements AutoCloseable
     }
 
     public record SessionRow(long conn, long player, long session, long mode, long peerPort,
-        boolean hello, boolean operations, boolean peers, long rtt, long outgoingCap,
-        long incomingCap, long physicalCap, boolean operationsOffered, long present)
+                             boolean hello, boolean operations, boolean peers, long rtt, long outgoingCap,
+                             long incomingCap, long physicalCap, boolean operationsOffered, long present)
     {
     }
 
     public record GrantRow(long id, long publisherConn, long subscriberConn, long group,
-        long leaseUntil, long publisherSession, long subscriberSession)
+                           long leaseUntil, long publisherSession, long subscriberSession)
     {
     }
 
@@ -388,7 +396,7 @@ public final class CoreServer implements AutoCloseable
     }
 
     public record MeasurementRow(long pair, long aConn, long bConn, long rtt, boolean ok,
-        long expires)
+                                 long expires)
     {
     }
 }

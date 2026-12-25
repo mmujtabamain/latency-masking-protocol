@@ -1,6 +1,7 @@
 package com.mmujtabamain.lmpmc.capture.mc;
 
 import com.mmujtabamain.lmpmc.capture.CaptureObservation;
+
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Objects;
@@ -12,10 +13,10 @@ import java.util.function.Consumer;
  * {@code BlockStatePredictionHandler} sequence.
  *
  * <p>The client mixin reports only the outermost {@code ClientLevel.setBlock} return for the
- * current prediction sequence. This tracker keeps at most one pending change per sequence,
- * ignores nested/secondary updates in the same sequence, skips block-entity states before they
- * can enter the owner queue, removes pending entries on {@code ClientboundBlockChangedAck}, and
- * expires unacked entries after a bounded number of client ticks.</p>
+ * current prediction sequence. This tracker keeps at most one pending change per sequence, ignores nested/secondary
+ * updates in the same sequence, skips block-entity states before they can enter the owner queue, removes pending
+ * entries on {@code ClientboundBlockChangedAck}, and expires unacked entries after a bounded number of client
+ * ticks.</p>
  */
 public final class ClientPredictionObserver
 {
@@ -47,7 +48,7 @@ public final class ClientPredictionObserver
     }
 
     public ClientPredictionObserver(Consumer<CaptureObservation> sink, Thread ownerThread,
-        int maxPending, int ttlTicks)
+                                    int maxPending, int ttlTicks)
     {
         this.sink = Objects.requireNonNull(sink, "sink");
         this.ownerThread = Objects.requireNonNull(ownerThread, "ownerThread");
@@ -58,11 +59,11 @@ public final class ClientPredictionObserver
     }
 
     /**
-     * Records the result of the outermost predicted setBlock call. At most the first outer call
-     * for a sequence is considered; later calls with the same (or older) sequence are ignored.
+     * Records the result of the outermost predicted setBlock call. At most the first outer call for a sequence is
+     * considered; later calls with the same (or older) sequence are ignored.
      */
     public boolean observeOutermostPredictedBlock(int sequence, long blockPos, int blockStateId,
-        boolean hasBlockEntity)
+                                                  boolean hasBlockEntity)
     {
         requireOwnerThread();
         if (sequence <= 0 || blockStateId < 0)

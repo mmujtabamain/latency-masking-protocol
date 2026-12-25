@@ -1,35 +1,31 @@
 package com.mmujtabamain.lmpmc.lmp;
 
 import com.mmujtabamain.lmpmc.capture.CaptureObservation;
-import com.mmujtabamain.lmpmc.natives.CoreClient;
-import com.mmujtabamain.lmpmc.natives.LmpConfig;
-import com.mmujtabamain.lmpmc.natives.NativeLmp;
-import com.mmujtabamain.lmpmc.natives.NativeLmpException;
-import com.mmujtabamain.lmpmc.natives.NativeLoader;
+import com.mmujtabamain.lmpmc.natives.*;
 import com.mmujtabamain.lmpmc.peer.PeerEvent;
 import com.mmujtabamain.lmpmc.peer.PeerTransport;
 import com.mmujtabamain.lmpmc.preview.PreviewClock;
 import com.mmujtabamain.lmpmc.preview.PreviewElements;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment;
 import com.mmujtabamain.lmpmc.preview.PreviewPolicy;
+
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * Owner-thread client preview session: upstream/peer transport glue around the ABI v2 client
- * core, local observation publication and pure preview policy event pump.
+ * Owner-thread client preview session: upstream/peer transport glue around the ABI v2 client core, local observation
+ * publication and pure preview policy event pump.
  *
  * <p>No protocol logic (grants, coverage, sequences, expiry, hello, probes) is implemented here;
- * the native core owns all of it. This class only routes bytes, maintains the publisher-side
- * per-stream sequence counter required by the Minecraft binding, and maps core events to the
- * existing pure {@link PreviewPolicy}.</p>
+ * the native core owns all of it. This class only routes bytes, maintains the publisher-side per-stream sequence
+ * counter required by the Minecraft binding, and maps core events to the existing pure {@link PreviewPolicy}.</p>
  *
  * <p>The LMP on/off switch is live: disabling restores every preview through the policy, closes
- * peer links/listener, stops publishing and ignores inbound LMP payloads while off, and updates
- * the core mode to 0 so a later HELLO revokes server grants. The native core/session stays alive
- * for the whole play join so enabling again needs no rejoin.</p>
+ * peer links/listener, stops publishing and ignores inbound LMP payloads while off, and updates the core mode to 0 so a
+ * later HELLO revokes server grants. The native core/session stays alive for the whole play join so enabling again
+ * needs no rejoin.</p>
  */
 public final class LmpClientSession implements AutoCloseable
 {
@@ -77,7 +73,7 @@ public final class LmpClientSession implements AutoCloseable
     private long peerPortFailures;
 
     public LmpClientSession(LmpConfig config, int mode, PreviewEnvironment environment,
-        PreviewClock clock, UpstreamSender upstream, Supplier<PeerTransport> transportFactory)
+                            PreviewClock clock, UpstreamSender upstream, Supplier<PeerTransport> transportFactory)
     {
         this.config = Objects.requireNonNull(config, "config");
         this.mode = mode;
@@ -86,8 +82,10 @@ public final class LmpClientSession implements AutoCloseable
         this.upstream = Objects.requireNonNull(upstream, "upstream");
         this.transportFactory = Objects.requireNonNull(transportFactory, "transportFactory");
         this.ownerThread = Thread.currentThread();
-        this.policy = new PreviewPolicy(environment, this.clock,
-            PreviewPolicy.DEFAULT_PREVIEW_TTL_MILLIS);
+        this.policy = new PreviewPolicy(
+                environment, this.clock,
+                PreviewPolicy.DEFAULT_PREVIEW_TTL_MILLIS
+        );
     }
 
     public Thread ownerThread()
@@ -158,8 +156,10 @@ public final class LmpClientSession implements AutoCloseable
                     return false;
                 }
             }
-            CoreClient createdCore = new CoreClient(config, startEnabled ? mode : 0,
-                startEnabled ? port : 0);
+            CoreClient createdCore = new CoreClient(
+                    config, startEnabled ? mode : 0,
+                    startEnabled ? port : 0
+            );
             try
             {
                 createdCore.start();
@@ -193,9 +193,9 @@ public final class LmpClientSession implements AutoCloseable
     }
 
     /**
-     * Live on/off toggle on the owner thread. Disabling restores active previews immediately and
-     * closes peer transport; enabling recreates the listener and updates the core mode. Returns
-     * true when the requested state is now active, false on failure (fail closed).
+     * Live on/off toggle on the owner thread. Disabling restores active previews immediately and closes peer transport;
+     * enabling recreates the listener and updates the core mode. Returns true when the requested state is now active,
+     * false on failure (fail closed).
      */
     public boolean setEnabled(boolean wantEnabled, long now)
     {
@@ -326,7 +326,7 @@ public final class LmpClientSession implements AutoCloseable
         try
         {
             return current.state()[NativeLmp.CS_WELCOMED] != 0
-                && current.streams().size() >= EXPECTED_COVERED_STREAMS;
+                   && current.streams().size() >= EXPECTED_COVERED_STREAMS;
         }
         catch (Throwable failure)
         {
@@ -464,8 +464,10 @@ public final class LmpClientSession implements AutoCloseable
             {
                 try
                 {
-                    drained = currentTransport.drainEvents(256,
-                        event -> handlePeerEvent(event, now));
+                    drained = currentTransport.drainEvents(
+                            256,
+                            event -> handlePeerEvent(event, now)
+                    );
                 }
                 catch (Throwable failure)
                 {
@@ -535,8 +537,10 @@ public final class LmpClientSession implements AutoCloseable
             if (event instanceof PeerEvent.Connected connected)
             {
                 openLinks.add(connected.linkId());
-                core.peerOpened(connected.linkId(), connected.pair(), connected.ipv4(),
-                    connected.port(), now);
+                core.peerOpened(
+                        connected.linkId(), connected.pair(), connected.ipv4(),
+                        connected.port(), now
+                );
             }
             else if (event instanceof PeerEvent.Received received)
             {
@@ -568,8 +572,10 @@ public final class LmpClientSession implements AutoCloseable
                     dialFailures++;
                     continue;
                 }
-                int link = currentTransport.dial(dial.pair(), (int) dial.ipv4(),
-                    (int) dial.port());
+                int link = currentTransport.dial(
+                        dial.pair(), (int) dial.ipv4(),
+                        (int) dial.port()
+                );
                 if (link <= 0) dialFailures++;
             }
         }
@@ -625,8 +631,10 @@ public final class LmpClientSession implements AutoCloseable
                 {
                     PeerTransport currentTransport = transport;
                     sent = enabled && currentTransport != null
-                        && currentTransport.send(outbound.conn(), outbound.channel(),
-                            outbound.record());
+                           && currentTransport.send(
+                            outbound.conn(), outbound.channel(),
+                            outbound.record()
+                    );
                 }
                 if (!sent) outboundDropped++;
             }
@@ -654,13 +662,19 @@ public final class LmpClientSession implements AutoCloseable
                 {
                     switch (event.type())
                     {
-                        case NativeLmp.EVENT_PREVIEW -> policy.onPreview(publisherId, stream,
-                            event.sequence(), event.payload());
-                        case NativeLmp.EVENT_EXPIRE -> policy.onExpire(publisherId, stream,
-                            event.sequence());
+                        case NativeLmp.EVENT_PREVIEW -> policy.onPreview(
+                                publisherId, stream,
+                                event.sequence(), event.payload()
+                        );
+                        case NativeLmp.EVENT_EXPIRE -> policy.onExpire(
+                                publisherId, stream,
+                                event.sequence()
+                        );
                         case NativeLmp.EVENT_DISCARD -> policy.onDiscard(publisherId, stream);
-                        case NativeLmp.EVENT_CHECKPOINT -> policy.onCoverage(publisherId, stream,
-                            event.sequence());
+                        case NativeLmp.EVENT_CHECKPOINT -> policy.onCoverage(
+                                publisherId, stream,
+                                event.sequence()
+                        );
                         default ->
                         {
                             // Decided-operation events (stream 2) and baselines are not part of
@@ -681,8 +695,8 @@ public final class LmpClientSession implements AutoCloseable
     }
 
     /**
-     * World/respawn reset: restores policy state, tears down peer links and re-advertises a fresh
-     * ephemeral peer port when enabled so no old link/route state leaks across the transition.
+     * World/respawn reset: restores policy state, tears down peer links and re-advertises a fresh ephemeral peer port
+     * when enabled so no old link/route state leaks across the transition.
      */
     public boolean resetPeerLinksForWorldChange(long now)
     {

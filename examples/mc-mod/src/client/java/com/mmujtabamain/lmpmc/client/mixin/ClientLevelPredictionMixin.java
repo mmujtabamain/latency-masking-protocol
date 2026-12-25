@@ -16,10 +16,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Read-only client prediction observer. It only records the first outermost predicted
- * {@code ClientLevel.setBlock} per {@code BlockStatePredictionHandler} sequence after vanilla
- * has written it, and clears/acknowledges the same sequence when vanilla receives
- * {@code ClientboundBlockChangedAckPacket}. It never cancels, mutates or delays the vanilla
+ * Read-only client prediction observer. It only records the first outermost predicted {@code ClientLevel.setBlock} per
+ * {@code BlockStatePredictionHandler} sequence after vanilla has written it, and clears/acknowledges the same sequence
+ * when vanilla receives {@code ClientboundBlockChangedAckPacket}. It never cancels, mutates or delays the vanilla
  * write, prediction handler, neighbor/shape updates or secondary blocks.
  */
 @Mixin(ClientLevel.class)
@@ -41,10 +40,12 @@ public abstract class ClientLevelPredictionMixin
     @Unique
     private int lmp$outerSequence;
 
-    @Inject(method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
-        at = @At("HEAD"))
+    @Inject(
+            method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
+            at = @At("HEAD")
+    )
     private void lmp$beforeSetBlock(BlockPos pos, BlockState state, int flags, int recursionLeft,
-        CallbackInfoReturnable<Boolean> cir)
+                                    CallbackInfoReturnable<Boolean> cir)
     {
         try
         {
@@ -69,10 +70,12 @@ public abstract class ClientLevelPredictionMixin
         }
     }
 
-    @Inject(method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
-        at = @At("RETURN"))
+    @Inject(
+            method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
+            at = @At("RETURN")
+    )
     private void lmp$afterSetBlock(BlockPos pos, BlockState state, int flags, int recursionLeft,
-        CallbackInfoReturnable<Boolean> cir)
+                                   CallbackInfoReturnable<Boolean> cir)
     {
         try
         {
@@ -86,8 +89,10 @@ public abstract class ClientLevelPredictionMixin
             ClientLevel level = (ClientLevel) (Object) this;
             BlockPos changedPos = BlockPos.of(this.lmp$outerBlockPos);
             BlockState changedState = level.getBlockState(changedPos);
-            ClientCapture.onPredictedBlock(level, this.lmp$outerSequence, changedPos.asLong(),
-                Block.getId(changedState), changedState.hasBlockEntity());
+            ClientCapture.onPredictedBlock(
+                    level, this.lmp$outerSequence, changedPos.asLong(),
+                    Block.getId(changedState), changedState.hasBlockEntity()
+            );
         }
         catch (Throwable ignored)
         {

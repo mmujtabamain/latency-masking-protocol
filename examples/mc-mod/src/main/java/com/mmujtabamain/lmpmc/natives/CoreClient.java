@@ -9,8 +9,8 @@ import java.util.List;
  * Thin owner-thread wrapper over the LMP ABI v2 client core.
  *
  * <p>Every native mutation automatically drains the native outbox, dial/hangup queues and event
- * queue into bounded Java queues so the core never backs up and no native handle escapes the
- * owner thread. No protocol policy is implemented here.</p>
+ * queue into bounded Java queues so the core never backs up and no native handle escapes the owner thread. No protocol
+ * policy is implemented here.</p>
  */
 public final class CoreClient implements AutoCloseable
 {
@@ -44,7 +44,7 @@ public final class CoreClient implements AutoCloseable
         if (!NativeLoader.isAvailable())
         {
             throw new IllegalStateException("LMP native library unavailable: "
-                + NativeLoader.failureReason());
+                                            + NativeLoader.failureReason());
         }
         this.ownerThread = Thread.currentThread();
         this.handle = NativeLmp.createClient(config.toNative(), mode, peerPort);
@@ -135,8 +135,10 @@ public final class CoreClient implements AutoCloseable
         requireOwner();
         if (element == null) throw new IllegalArgumentException("element");
         int[] sent = new int[1];
-        int status = NativeLmp.clientPublishCovered(handle, stream, newest, element, element.length,
-            now, sent);
+        int status = NativeLmp.clientPublishCovered(
+                handle, stream, newest, element, element.length,
+                now, sent
+        );
         afterMutation();
         NativeLmpException.check(status, "clientPublishCovered");
         return sent[0];
@@ -147,8 +149,10 @@ public final class CoreClient implements AutoCloseable
         requireOwner();
         if (payload == null) throw new IllegalArgumentException("payload");
         int[] sent = new int[1];
-        int status = NativeLmp.clientPreviewCovered(handle, stream, group, newest, element, payload,
-            payload.length, sent);
+        int status = NativeLmp.clientPreviewCovered(
+                handle, stream, group, newest, element, payload,
+                payload.length, sent
+        );
         afterMutation();
         NativeLmpException.check(status, "clientPreviewCovered");
         return sent[0];
@@ -187,8 +191,10 @@ public final class CoreClient implements AutoCloseable
         int status = NativeLmp.clientPublisherInfoBySession(handle, stream, session, out);
         if (status == 0) return null;
         if (status < 0) throw new NativeLmpException("clientPublisherInfoBySession", status);
-        return new PublisherRow(out[NativeLmp.PUB_SESSION], out[NativeLmp.PUB_COVERAGE],
-            out[NativeLmp.PUB_NEWEST], out[NativeLmp.PUB_LAST_RELAYED]);
+        return new PublisherRow(
+                out[NativeLmp.PUB_SESSION], out[NativeLmp.PUB_COVERAGE],
+                out[NativeLmp.PUB_NEWEST], out[NativeLmp.PUB_LAST_RELAYED]
+        );
     }
 
     public PublisherLatest publisherLatest(long stream, long session, long now)
@@ -197,13 +203,17 @@ public final class CoreClient implements AutoCloseable
         byte[] buffer = new byte[NativeLmp.MAX_ELEMENT * 3];
         long[] sequence = new long[1];
         int[] length = new int[1];
-        int status = NativeLmp.clientPublisherLatest(handle, stream, session, now, buffer, sequence,
-            length);
+        int status = NativeLmp.clientPublisherLatest(
+                handle, stream, session, now, buffer, sequence,
+                length
+        );
         if (status == 0) return null;
         if (status < 0) throw new NativeLmpException("clientPublisherLatest", status);
         int len = length[0];
-        if (len < 0 || len > buffer.length) throw new NativeLmpException("clientPublisherLatest",
-            NativeLmp.INTERNAL);
+        if (len < 0 || len > buffer.length) throw new NativeLmpException(
+                "clientPublisherLatest",
+                NativeLmp.INTERNAL
+        );
         return new PublisherLatest(sequence[0], Arrays.copyOf(buffer, len));
     }
 
@@ -212,13 +222,17 @@ public final class CoreClient implements AutoCloseable
         requireOwner();
         byte[] buffer = new byte[NativeLmp.MAX_ELEMENT];
         int[] length = new int[1];
-        int status = NativeLmp.clientPublisherElement(handle, stream, session, sequence, buffer,
-            length);
+        int status = NativeLmp.clientPublisherElement(
+                handle, stream, session, sequence, buffer,
+                length
+        );
         if (status == 0) return null;
         if (status < 0) throw new NativeLmpException("clientPublisherElement", status);
         int len = length[0];
-        if (len < 0 || len > buffer.length) throw new NativeLmpException("clientPublisherElement",
-            NativeLmp.INTERNAL);
+        if (len < 0 || len > buffer.length) throw new NativeLmpException(
+                "clientPublisherElement",
+                NativeLmp.INTERNAL
+        );
         return Arrays.copyOf(buffer, len);
     }
 
@@ -262,8 +276,10 @@ public final class CoreClient implements AutoCloseable
         for (int i = 0; i < rows; i++)
         {
             int o = i * NativeLmp.CLIENT_GRANT_WORDS;
-            result.add(new ClientGrantRow(out[o], out[o + 1], out[o + 2], out[o + 3],
-                out[o + 4], out[o + 5]));
+            result.add(new ClientGrantRow(
+                    out[o], out[o + 1], out[o + 2], out[o + 3],
+                    out[o + 4], out[o + 5]
+            ));
         }
         return result;
     }
@@ -278,8 +294,10 @@ public final class CoreClient implements AutoCloseable
         for (int i = 0; i < rows; i++)
         {
             int o = i * NativeLmp.CLIENT_LINK_WORDS;
-            result.add(new ClientLinkRow(out[o], out[o + 1], out[o + 2], out[o + 3] != 0,
-                out[o + 4] != 0, out[o + 5], out[o + 6]));
+            result.add(new ClientLinkRow(
+                    out[o], out[o + 1], out[o + 2], out[o + 3] != 0,
+                    out[o + 4] != 0, out[o + 5], out[o + 6]
+            ));
         }
         return result;
     }
@@ -489,17 +507,19 @@ public final class CoreClient implements AutoCloseable
     }
 
     public record Event(int type, int flags, long stream, long session, long sequence,
-        long revision, int outcome, boolean matched, boolean changed, long lead, int element,
-        byte[] payload)
+                        long revision, int outcome, boolean matched, boolean changed, long lead, int element,
+                        byte[] payload)
     {
         Event(long[] meta, byte[] payload)
         {
-            this((int) meta[NativeLmp.EV_TYPE], (int) meta[NativeLmp.EV_FLAGS],
-                meta[NativeLmp.EV_STREAM], meta[NativeLmp.EV_SESSION],
-                meta[NativeLmp.EV_SEQUENCE], meta[NativeLmp.EV_REVISION],
-                (int) meta[NativeLmp.EV_OUTCOME], meta[NativeLmp.EV_MATCHED] != 0,
-                meta[NativeLmp.EV_CHANGED] != 0, meta[NativeLmp.EV_LEAD],
-                (int) meta[NativeLmp.EV_ELEMENT], payload.clone());
+            this(
+                    (int) meta[NativeLmp.EV_TYPE], (int) meta[NativeLmp.EV_FLAGS],
+                    meta[NativeLmp.EV_STREAM], meta[NativeLmp.EV_SESSION],
+                    meta[NativeLmp.EV_SEQUENCE], meta[NativeLmp.EV_REVISION],
+                    (int) meta[NativeLmp.EV_OUTCOME], meta[NativeLmp.EV_MATCHED] != 0,
+                    meta[NativeLmp.EV_CHANGED] != 0, meta[NativeLmp.EV_LEAD],
+                    (int) meta[NativeLmp.EV_ELEMENT], payload.clone()
+            );
         }
 
         public Event
@@ -541,12 +561,12 @@ public final class CoreClient implements AutoCloseable
     }
 
     public record ClientGrantRow(long id, long publisher, long subscriber, long group,
-        long leaseUntil, long lastPreview)
+                                 long leaseUntil, long lastPreview)
     {
     }
 
     public record ClientLinkRow(long conn, long session, long pair, boolean ready,
-        boolean outbound, long rtt, long lastUsed)
+                                boolean outbound, long rtt, long lastUsed)
     {
     }
 }

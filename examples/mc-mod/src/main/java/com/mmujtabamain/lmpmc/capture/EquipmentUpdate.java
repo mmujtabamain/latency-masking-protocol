@@ -3,12 +3,11 @@ package com.mmujtabamain.lmpmc.capture;
 import java.util.Objects;
 
 /**
- * Immutable owned copy of one held-equipment entry from a set-equipment packet. The encoded
- * stack bytes are bounded; an oversized stack retains a prefix up to the bound and sets
- * {@code stackTruncated}.
+ * Immutable owned copy of one held-equipment entry from a set-equipment packet. The encoded stack bytes are bounded; an
+ * oversized stack retains a prefix up to the bound and sets {@code stackTruncated}.
  */
 public record EquipmentUpdate(int slotId, String slotName, int itemId, int count,
-    OwnedBytes encodedStack, boolean stackTruncated)
+                              OwnedBytes encodedStack, boolean stackTruncated)
 {
     public static final int MAX_STACK_BYTES = 60;
 

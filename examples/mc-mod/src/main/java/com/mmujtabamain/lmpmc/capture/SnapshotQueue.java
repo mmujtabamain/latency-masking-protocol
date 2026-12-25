@@ -5,8 +5,8 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Bounded non-blocking FIFO queue. A full queue never waits for the consumer: the snapshot is
- * dropped and the gap/drop counter is incremented instead.
+ * Bounded non-blocking FIFO queue. A full queue never waits for the consumer: the snapshot is dropped and the gap/drop
+ * counter is incremented instead.
  */
 public final class SnapshotQueue
 {

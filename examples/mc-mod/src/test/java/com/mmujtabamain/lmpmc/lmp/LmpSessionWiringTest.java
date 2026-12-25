@@ -1,11 +1,5 @@
 package com.mmujtabamain.lmpmc.lmp;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import com.mmujtabamain.lmpmc.capture.CaptureObservation;
 import com.mmujtabamain.lmpmc.capture.OwnedBytes;
 import com.mmujtabamain.lmpmc.natives.LmpConfig;
@@ -14,23 +8,21 @@ import com.mmujtabamain.lmpmc.natives.NativeLoader;
 import com.mmujtabamain.lmpmc.peer.PeerEvent;
 import com.mmujtabamain.lmpmc.peer.PeerTransport;
 import com.mmujtabamain.lmpmc.preview.PreviewClock;
-import com.mmujtabamain.lmpmc.preview.PreviewElements;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.EncodedStack;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.Hand;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.MovementState;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.StatusState;
 import com.mmujtabamain.lmpmc.preview.PreviewPolicy;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.function.Consumer;
-import java.util.function.Supplier;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+
+import java.util.*;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class LmpSessionWiringTest
 {
@@ -39,8 +31,10 @@ class LmpSessionWiringTest
     @BeforeAll
     static void requireNative()
     {
-        Assumptions.assumeTrue(NativeLoader.isAvailable(),
-            () -> "native library not staged: " + NativeLoader.failureReason());
+        Assumptions.assumeTrue(
+                NativeLoader.isAvailable(),
+                () -> "native library not staged: " + NativeLoader.failureReason()
+        );
     }
 
     @Test
@@ -50,9 +44,11 @@ class LmpSessionWiringTest
         TestEnvironment environment = new TestEnvironment();
         FakeNetwork network = new FakeNetwork();
         FakeTransport noListen = new FakeTransport(network, 0);
-        LmpClientSession failed = new LmpClientSession(LmpConfig.defaults(),
-            NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, environment, clock,
-            new RecordingUpstream(), () -> noListen);
+        LmpClientSession failed = new LmpClientSession(
+                LmpConfig.defaults(),
+                NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, environment, clock,
+                new RecordingUpstream(), () -> noListen
+        );
         assertFalse(failed.start(0, 1_000L));
         assertFalse(failed.isActive());
         assertEquals(1, failed.peerPortFailures());
@@ -65,9 +61,11 @@ class LmpSessionWiringTest
             int port = 43000 + i;
             FakeTransport transport = new FakeTransport(network, port);
             RecordingUpstream upstream = new RecordingUpstream();
-            LmpClientSession session = new LmpClientSession(LmpConfig.defaults(),
-                NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, environment, clock, upstream,
-                () -> transport);
+            LmpClientSession session = new LmpClientSession(
+                    LmpConfig.defaults(),
+                    NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, environment, clock, upstream,
+                    () -> transport
+            );
             assertTrue(session.start(0, 1_000_000L + i));
             assertTrue(session.isActive());
             assertEquals(port, session.peerPort());
@@ -75,8 +73,12 @@ class LmpSessionWiringTest
             assertEquals(3, upstream.upstreamRecords.get(0).channel);
             assertEquals(1, Byte.toUnsignedInt(upstream.upstreamRecords.get(0).record[0]));
             session.tick(1_001_000L + i);
-            assertTrue(session.onObservation(new CaptureObservation.Movement(1, 2, 3, 4, 5, 6,
-                true, false, false, false, false), 1_002_000L + i) == false);
+            assertTrue(session.onObservation(
+                    new CaptureObservation.Movement(
+                            1, 2, 3, 4, 5, 6,
+                            true, false, false, false, false
+                    ), 1_002_000L + i
+            ) == false);
             assertEquals(1, session.observationsDropped());
             session.close();
             assertFalse(session.isActive());
@@ -95,13 +97,17 @@ class LmpSessionWiringTest
         FakeTransport transportB = new FakeTransport(network, 40001);
         TestEnvironment envA = new TestEnvironment();
         TestEnvironment envB = new TestEnvironment();
-        envB.addRemotePlayer(101, 501, new MovementState(1, 64, 2, 10, 5, 15, 1),
-            new StatusState(0, EncodedStack.ofPreview(new byte[] { 0 }),
-                EncodedStack.ofPreview(new byte[] { 0 })));
+        envB.addRemotePlayer(
+                101, 501, new MovementState(1, 64, 2, 10, 5, 15, 1),
+                new StatusState(
+                        0, EncodedStack.ofPreview(new byte[]{0}),
+                        EncodedStack.ofPreview(new byte[]{0})
+                )
+        );
         envB.setConfirmedBlock(100L, 10);
 
         LmpClientSession[] clients = new LmpClientSession[2];
-        final boolean[] allowServerSink = { false };
+        final boolean[] allowServerSink = {false};
 
         LmpServerSession.OutboundSink sink = (connId, channel, record) ->
         {
@@ -151,12 +157,16 @@ class LmpSessionWiringTest
                     return true;
                 }
             };
-            LmpClientSession a = new LmpClientSession(LmpConfig.defaults(),
-                NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, envA, clock, senderA,
-                () -> transportA);
-            LmpClientSession b = new LmpClientSession(LmpConfig.defaults(),
-                NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, envB, clock, senderB,
-                () -> transportB);
+            LmpClientSession a = new LmpClientSession(
+                    LmpConfig.defaults(),
+                    NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, envA, clock, senderA,
+                    () -> transportA
+            );
+            LmpClientSession b = new LmpClientSession(
+                    LmpConfig.defaults(),
+                    NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, envB, clock, senderB,
+                    () -> transportB
+            );
             clients[0] = a;
             clients[1] = b;
             allowServerSink[0] = true;
@@ -188,21 +198,27 @@ class LmpSessionWiringTest
             assertTrue(b.core().links().stream().anyMatch(row -> row.ready()));
 
             // Stream 1 movement: publisher A -> B preview applies directly, coverage restores.
-            CaptureObservation.Movement movement = new CaptureObservation.Movement(1.5, 64.5, 2.5,
-                20, 6, 25, true, true, false, false, false);
+            CaptureObservation.Movement movement = new CaptureObservation.Movement(
+                    1.5, 64.5, 2.5,
+                    20, 6, 25, true, true, false, false, false
+            );
             assertTrue(a.onObservation(movement, now + 100_000L));
             b.tick(now + 100_001L);
             assertEquals(1, envB.appliedMovement.size());
             assertEquals(1.5, envB.displayMovement.get(501).x());
             server.tick(now + 100_002L);
             // The server coverage arrives synchronously through the sink; checkpoint restores.
-            assertEquals(new MovementState(1, 64, 2, 10, 5, 15, 1),
-                envB.displayMovement.get(501));
+            assertEquals(
+                    new MovementState(1, 64, 2, 10, 5, 15, 1),
+                    envB.displayMovement.get(501)
+            );
             assertTrue(envB.restoredMovement.size() >= 1);
 
             // Stream 3 block: literal preview applies, authoritative coverage restores confirmed.
-            CaptureObservation.PredictedBlock block = new CaptureObservation.PredictedBlock(100L, 20,
-                1);
+            CaptureObservation.PredictedBlock block = new CaptureObservation.PredictedBlock(
+                    100L, 20,
+                    1
+            );
             assertTrue(a.onObservation(block, now + 200_000L));
             b.tick(now + 200_001L);
             assertEquals(20, envB.displayBlocks.get(100L));
@@ -210,8 +226,10 @@ class LmpSessionWiringTest
             assertEquals(10, envB.displayBlocks.get(100L));
 
             // Stream 4 status: applies, then expires via the policy clock without coverage.
-            CaptureObservation.Status status = new CaptureObservation.Status(1,
-                new OwnedBytes(new byte[] { 1, 2 }), new OwnedBytes(new byte[] { 0 }));
+            CaptureObservation.Status status = new CaptureObservation.Status(
+                    1,
+                    new OwnedBytes(new byte[]{1, 2}), new OwnedBytes(new byte[]{0})
+            );
             assertTrue(a.onObservation(status, now + 300_000L));
             b.tick(now + 300_001L);
             assertEquals(1, envB.displayLivingFlags.get(501));
@@ -250,13 +268,17 @@ class LmpSessionWiringTest
         FakeTransport transportB = new FakeTransport(network, 41001);
         TestEnvironment envA = new TestEnvironment();
         TestEnvironment envB = new TestEnvironment();
-        envB.addRemotePlayer(101, 501,
-            new MovementState(1, 64, 2, 10, 5, 15, 1),
-            new StatusState(0, EncodedStack.ofPreview(new byte[] { 0 }),
-                EncodedStack.ofPreview(new byte[] { 0 })));
+        envB.addRemotePlayer(
+                101, 501,
+                new MovementState(1, 64, 2, 10, 5, 15, 1),
+                new StatusState(
+                        0, EncodedStack.ofPreview(new byte[]{0}),
+                        EncodedStack.ofPreview(new byte[]{0})
+                )
+        );
 
         LmpClientSession[] clients = new LmpClientSession[2];
-        final boolean[] allowServerSink = { true };
+        final boolean[] allowServerSink = {true};
         LmpServerSession.OutboundSink sink = (connId, channel, record) ->
         {
             if (!allowServerSink[0]) return false;
@@ -266,7 +288,7 @@ class LmpSessionWiringTest
             return true;
         };
         LmpServerSession server = new LmpServerSession(LmpConfig.defaults(), 78L, sink);
-        final int[] nextPortB = { 41011 };
+        final int[] nextPortB = {41011};
         ArrayDeque<FakeTransport> pendingB = new ArrayDeque<>();
         pendingB.add(transportB);
         Supplier<PeerTransport> factoryB = () ->
@@ -311,11 +333,15 @@ class LmpSessionWiringTest
                     return true;
                 }
             };
-            LmpClientSession a = new LmpClientSession(LmpConfig.defaults(),
-                NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, envA, clock, senderA,
-                () -> transportA);
-            LmpClientSession b = new LmpClientSession(LmpConfig.defaults(),
-                NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, envB, clock, senderB, factoryB);
+            LmpClientSession a = new LmpClientSession(
+                    LmpConfig.defaults(),
+                    NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, envA, clock, senderA,
+                    () -> transportA
+            );
+            LmpClientSession b = new LmpClientSession(
+                    LmpConfig.defaults(),
+                    NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, envB, clock, senderB, factoryB
+            );
             clients[0] = a;
             clients[1] = b;
             assertTrue(a.start(0, now));
@@ -345,8 +371,10 @@ class LmpSessionWiringTest
                 b.tick(step);
             }
 
-            CaptureObservation.Movement movement = new CaptureObservation.Movement(1.5, 64.5,
-                2.5, 20, 6, 25, true, true, false, false, false);
+            CaptureObservation.Movement movement = new CaptureObservation.Movement(
+                    1.5, 64.5,
+                    2.5, 20, 6, 25, true, true, false, false, false
+            );
             assertTrue(a.onObservation(movement, now + 400_000L));
             b.tick(now + 400_001L);
             assertEquals(1.5, envB.displayMovement.get(501).x());
@@ -360,11 +388,13 @@ class LmpSessionWiringTest
             assertEquals(0, b.peerPort());
             assertEquals(0L, b.core().state()[NativeLmp.CS_MODE]);
             assertEquals(0L, b.core().state()[NativeLmp.CS_GRANT_COUNT]);
-            assertEquals(new MovementState(1, 64, 2, 10, 5, 15, 1),
-                envB.displayMovement.get(501));
+            assertEquals(
+                    new MovementState(1, 64, 2, 10, 5, 15, 1),
+                    envB.displayMovement.get(501)
+            );
             assertTrue(envB.restoredMovement.size() >= 1);
             assertFalse(b.onObservation(movement, now + 510_000L));
-            b.onUpstreamRecord(3, new byte[] { 1, 0, 0, 0 }, now + 511_000L);
+            b.onUpstreamRecord(3, new byte[]{1, 0, 0, 0}, now + 511_000L);
             assertEquals(beforeRecords, b.upstreamRecords());
             assertTrue(b.upstreamIgnored() >= 1);
 
@@ -373,7 +403,8 @@ class LmpSessionWiringTest
             server.tick(now + 520_000L);
             int finalConnB = connB;
             assertTrue(server.core().grants().stream().noneMatch(grant ->
-                grant.publisherConn() == connA && grant.subscriberConn() == finalConnB));
+                                                                         grant.publisherConn() == connA &&
+                                                                         grant.subscriberConn() == finalConnB));
             // The remote side observes the closed peer link on its next tick.
             a.tick(now + 530_000L);
 
@@ -381,9 +412,11 @@ class LmpSessionWiringTest
             assertTrue(b.isEnabled());
             assertNotNull(b.policy());
             assertTrue(b.peerPort() > 0);
-            assertEquals(NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH,
-                b.core().state()[NativeLmp.CS_MODE] & (NativeLmp.MODE_PEERS
-                    | NativeLmp.MODE_MESH));
+            assertEquals(
+                    NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH,
+                    b.core().state()[NativeLmp.CS_MODE] & (NativeLmp.MODE_PEERS
+                                                           | NativeLmp.MODE_MESH)
+            );
             for (int i = 0; i < 30; i++)
             {
                 long step = now + 4_100_000L + i * 10_000L;
@@ -401,8 +434,10 @@ class LmpSessionWiringTest
             assertTrue(a.core().links().stream().anyMatch(row -> row.ready()));
             assertTrue(b.core().links().stream().anyMatch(row -> row.ready()));
 
-            CaptureObservation.Movement movement2 = new CaptureObservation.Movement(2.0, 64.0,
-                2.0, 15, 5, 20, true, false, false, false, false);
+            CaptureObservation.Movement movement2 = new CaptureObservation.Movement(
+                    2.0, 64.0,
+                    2.0, 15, 5, 20, true, false, false, false, false
+            );
             assertTrue(a.onObservation(movement2, now + 4_500_000L));
             b.tick(now + 4_500_001L);
             assertEquals(2.0, envB.displayMovement.get(501).x());
@@ -430,15 +465,17 @@ class LmpSessionWiringTest
         MutableClock clock = new MutableClock();
         TestEnvironment environment = new TestEnvironment();
         FakeNetwork network = new FakeNetwork();
-        final int[] created = { 0 };
+        final int[] created = {0};
         Supplier<PeerTransport> factory = () ->
         {
             created[0]++;
             return new FakeTransport(network, 42000 + created[0]);
         };
-        LmpClientSession session = new LmpClientSession(LmpConfig.defaults(),
-            NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, environment, clock,
-            new RecordingUpstream(), factory);
+        LmpClientSession session = new LmpClientSession(
+                LmpConfig.defaults(),
+                NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH, environment, clock,
+                new RecordingUpstream(), factory
+        );
         assertTrue(session.start(0, 1_000L, false));
         assertTrue(session.isActive());
         assertFalse(session.isEnabled());
@@ -467,7 +504,7 @@ class LmpSessionWiringTest
         TestEnvironment envA = new TestEnvironment();
         TestEnvironment envB = new TestEnvironment();
         LmpClientSession[] clients = new LmpClientSession[2];
-        final boolean[] allowServerSink = { false };
+        final boolean[] allowServerSink = {false};
         LmpServerSession.OutboundSink sink = (connId, channel, record) ->
         {
             if (!allowServerSink[0]) return false;
@@ -515,10 +552,14 @@ class LmpSessionWiringTest
                     return true;
                 }
             };
-            LmpClientSession a = new LmpClientSession(LmpConfig.defaults(),
-                NativeLmp.MODE_PEERS, envA, clock, senderA, () -> transportA);
-            LmpClientSession b = new LmpClientSession(LmpConfig.defaults(),
-                NativeLmp.MODE_PEERS, envB, clock, senderB, () -> transportB);
+            LmpClientSession a = new LmpClientSession(
+                    LmpConfig.defaults(),
+                    NativeLmp.MODE_PEERS, envA, clock, senderA, () -> transportA
+            );
+            LmpClientSession b = new LmpClientSession(
+                    LmpConfig.defaults(),
+                    NativeLmp.MODE_PEERS, envB, clock, senderB, () -> transportB
+            );
             clients[0] = a;
             clients[1] = b;
             allowServerSink[0] = true;
@@ -544,9 +585,11 @@ class LmpSessionWiringTest
             assertTrue(granted, "adaptive mode should grant a peer route when the server path is slow");
             assertTrue(a.core().links().stream().anyMatch(row -> row.ready()));
             assertTrue(b.core().links().stream().anyMatch(row -> row.ready()));
-            assertEquals(NativeLmp.MODE_PEERS,
-                a.core().state()[NativeLmp.CS_MODE] & (NativeLmp.MODE_PEERS
-                    | NativeLmp.MODE_MESH | NativeLmp.MODE_RANDOM));
+            assertEquals(
+                    NativeLmp.MODE_PEERS,
+                    a.core().state()[NativeLmp.CS_MODE] & (NativeLmp.MODE_PEERS
+                                                           | NativeLmp.MODE_MESH | NativeLmp.MODE_RANDOM)
+            );
             a.close();
             b.close();
             server.close();
@@ -560,29 +603,39 @@ class LmpSessionWiringTest
     @Test
     void adaptiveSavingFormulaUsesServerPathAndDirectRtt()
     {
-        assertEquals(1_000_000L + 50_000L + 20_000L + 20_000L - 5_000L,
-            LmpServerSession.adaptiveSavingMicros(40_000L, 40_000L, 50_000L, 1_000_000L,
-                10_000L));
+        assertEquals(
+                1_000_000L + 50_000L + 20_000L + 20_000L - 5_000L,
+                LmpServerSession.adaptiveSavingMicros(
+                        40_000L, 40_000L, 50_000L, 1_000_000L,
+                        10_000L
+                )
+        );
         assertTrue(LmpServerSession.adaptiveSavingMicros(0L, 0L, 50_000L, 1_000_000L, 0L)
-            >= LmpConfig.defaults().enterSaving());
+                   >= LmpConfig.defaults().enterSaving());
     }
 
     @Test
     void serverSessionAppliesTimingInMicroseconds()
     {
-        LmpServerSession server = new LmpServerSession(LmpConfig.defaults(), 91L,
-            (conn, channel, record) -> false);
+        LmpServerSession server = new LmpServerSession(
+                LmpConfig.defaults(), 91L,
+                (conn, channel, record) -> false
+        );
         try
         {
             server.applyTiming(40, false);
-            assertEquals(LmpServerSession.SERVER_WAIT_MICROS,
-                server.core().state()[NativeLmp.SS_SERVER_WAIT]);
+            assertEquals(
+                    LmpServerSession.SERVER_WAIT_MICROS,
+                    server.core().state()[NativeLmp.SS_SERVER_WAIT]
+            );
             assertEquals(40_000L, server.core().state()[NativeLmp.SS_PROCESSING_DELAY]);
             assertEquals(40_000L, server.appliedProcessingDelayMicros());
             server.applyTiming(0, true);
             assertEquals(0L, server.core().state()[NativeLmp.SS_PROCESSING_DELAY]);
-            assertEquals(LmpServerSession.SERVER_WAIT_MICROS,
-                server.core().state()[NativeLmp.SS_SERVER_WAIT]);
+            assertEquals(
+                    LmpServerSession.SERVER_WAIT_MICROS,
+                    server.core().state()[NativeLmp.SS_SERVER_WAIT]
+            );
         }
         finally
         {
@@ -689,8 +742,10 @@ class LmpSessionWiringTest
         {
             LinkRoute route = routes.get(link);
             if (route == null) return false;
-            route.target.enqueue(new PeerEvent.Received(route.linkId, channel,
-                new OwnedBytes(record)));
+            route.target.enqueue(new PeerEvent.Received(
+                    route.linkId, channel,
+                    new OwnedBytes(record)
+            ));
             return true;
         }
 
@@ -826,7 +881,7 @@ class LmpSessionWiringTest
         final List<HandCall> restoredHands = new ArrayList<>();
 
         void addRemotePlayer(int publisherId, int entityId, MovementState movement,
-            StatusState status)
+                             StatusState status)
         {
             publisherEntities.put(publisherId, entityId);
             confirmedMovement.put(entityId, movement);
@@ -843,81 +898,126 @@ class LmpSessionWiringTest
             displayBlocks.put(pos, state);
         }
 
-        @Override public int localPlayerEntityId() { return 999; }
-        @Override public boolean isPublisherInCurrentLevel(int publisherId)
+        @Override
+        public int localPlayerEntityId() { return 999; }
+
+        @Override
+        public boolean isPublisherInCurrentLevel(int publisherId)
         {
             return publisherEntities.containsKey(publisherId);
         }
-        @Override public int resolveRemotePlayerEntity(int publisherId)
+
+        @Override
+        public int resolveRemotePlayerEntity(int publisherId)
         {
             return publisherEntities.getOrDefault(publisherId, -1);
         }
-        @Override public boolean isBlockLoaded(long blockPos) { return true; }
-        @Override public boolean isValidBlockStateId(int stateId) { return stateId >= 0; }
-        @Override public boolean isBlockEntityState(int stateId) { return false; }
-        @Override public boolean isValidEncodedStack(byte[] encodedStack) { return true; }
-        @Override public MovementState confirmedMovement(int entityId)
+
+        @Override
+        public boolean isBlockLoaded(long blockPos) { return true; }
+
+        @Override
+        public boolean isValidBlockStateId(int stateId) { return stateId >= 0; }
+
+        @Override
+        public boolean isBlockEntityState(int stateId) { return false; }
+
+        @Override
+        public boolean isValidEncodedStack(byte[] encodedStack) { return true; }
+
+        @Override
+        public MovementState confirmedMovement(int entityId)
         {
             return confirmedMovement.get(entityId);
         }
-        @Override public StatusState confirmedStatus(int entityId)
+
+        @Override
+        public StatusState confirmedStatus(int entityId)
         {
             return confirmedStatus.get(entityId);
         }
-        @Override public int confirmedBlockState(long blockPos)
+
+        @Override
+        public int confirmedBlockState(long blockPos)
         {
             return confirmedBlocks.getOrDefault(blockPos, -1);
         }
-        @Override public void applyMovementDirect(int entityId, MovementState state)
+
+        @Override
+        public void applyMovementDirect(int entityId, MovementState state)
         {
             appliedMovement.add(state);
             displayMovement.put(entityId, state);
         }
-        @Override public void applyMovementPoseDirect(int entityId, MovementState state)
+
+        @Override
+        public void applyMovementPoseDirect(int entityId, MovementState state)
         {
             MovementState current = displayMovement.get(entityId);
             if (current == null) displayMovement.put(entityId, state);
-            else displayMovement.put(entityId, new MovementState(current.x(), current.y(),
-                current.z(), current.yRot(), current.xRot(), state.headYaw(), state.flags()));
+            else displayMovement.put(
+                    entityId, new MovementState(
+                            current.x(), current.y(),
+                            current.z(), current.yRot(), current.xRot(), state.headYaw(), state.flags()
+                    )
+            );
         }
-        @Override public void restoreMovementDirect(int entityId, MovementState state)
+
+        @Override
+        public void restoreMovementDirect(int entityId, MovementState state)
         {
             restoredMovement.add(state);
             displayMovement.put(entityId, state);
         }
-        @Override public void applyMovementAuthoritativeDirect(int entityId, MovementState state)
+
+        @Override
+        public void applyMovementAuthoritativeDirect(int entityId, MovementState state)
         {
             displayMovement.put(entityId, state);
         }
-        @Override public void applyLivingFlagsDirect(int entityId, int livingFlags)
+
+        @Override
+        public void applyLivingFlagsDirect(int entityId, int livingFlags)
         {
             displayLivingFlags.put(entityId, livingFlags);
         }
-        @Override public void restoreLivingFlagsDirect(int entityId, int livingFlags)
+
+        @Override
+        public void restoreLivingFlagsDirect(int entityId, int livingFlags)
         {
             displayLivingFlags.put(entityId, livingFlags);
         }
-        @Override public void applyHandDirect(int entityId, Hand hand, byte[] encodedStack)
+
+        @Override
+        public void applyHandDirect(int entityId, Hand hand, byte[] encodedStack)
         {
             appliedHands.add(new HandCall(hand, encodedStack.clone()));
             if (hand == Hand.MAIN_HAND) displayMainHand.put(entityId, encodedStack.clone());
             else displayOffHand.put(entityId, encodedStack.clone());
         }
-        @Override public void restoreHandDirect(int entityId, Hand hand, byte[] encodedStack)
+
+        @Override
+        public void restoreHandDirect(int entityId, Hand hand, byte[] encodedStack)
         {
             restoredHands.add(new HandCall(hand, encodedStack.clone()));
             if (hand == Hand.MAIN_HAND) displayMainHand.put(entityId, encodedStack.clone());
             else displayOffHand.put(entityId, encodedStack.clone());
         }
-        @Override public void applyBlockDirect(long blockPos, int stateId)
+
+        @Override
+        public void applyBlockDirect(long blockPos, int stateId)
         {
             displayBlocks.put(blockPos, stateId);
         }
-        @Override public void restoreBlockDirect(long blockPos, int stateId)
+
+        @Override
+        public void restoreBlockDirect(long blockPos, int stateId)
         {
             displayBlocks.put(blockPos, stateId);
         }
-        @Override public void applyBlockAuthoritativeDirect(long blockPos, int stateId)
+
+        @Override
+        public void applyBlockAuthoritativeDirect(long blockPos, int stateId)
         {
             displayBlocks.put(blockPos, stateId);
             confirmedBlocks.put(blockPos, stateId);

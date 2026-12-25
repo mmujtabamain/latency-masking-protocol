@@ -1,14 +1,13 @@
 package com.mmujtabamain.lmpmc.lmp;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-
 import io.netty.buffer.Unpooled;
-import java.util.Arrays;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.junit.jupiter.api.Test;
+
+import java.util.Arrays;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class LmpSeqPayloadTest
 {
@@ -17,8 +16,10 @@ class LmpSeqPayloadTest
     {
         assertEquals("lmp-netplay:seq", LmpSeqPayload.ID.toString());
         assertEquals(LmpSeqPayload.ID, LmpSeqPayload.TYPE.id());
-        assertEquals("lmp-netplay:seq",
-            new LmpSeqPayload(1, 5L, new byte[] { 1 }).type().id().toString());
+        assertEquals(
+                "lmp-netplay:seq",
+                new LmpSeqPayload(1, 5L, new byte[]{1}).type().id().toString()
+        );
     }
 
     @Test
@@ -29,8 +30,10 @@ class LmpSeqPayloadTest
         LmpSeqPayload payload = new LmpSeqPayload(3, 0x123456789L, element);
         byte[] expected = payload.encodedBody().copy();
 
-        RegistryFriendlyByteBuf encoded = new RegistryFriendlyByteBuf(Unpooled.buffer(),
-            RegistryAccess.EMPTY);
+        RegistryFriendlyByteBuf encoded = new RegistryFriendlyByteBuf(
+                Unpooled.buffer(),
+                RegistryAccess.EMPTY
+        );
         try
         {
             LmpSeqPayload.STREAM_CODEC.encode(encoded, payload);
@@ -44,8 +47,10 @@ class LmpSeqPayloadTest
             encoded.release();
         }
 
-        RegistryFriendlyByteBuf input = new RegistryFriendlyByteBuf(Unpooled.buffer(),
-            RegistryAccess.EMPTY);
+        RegistryFriendlyByteBuf input = new RegistryFriendlyByteBuf(
+                Unpooled.buffer(),
+                RegistryAccess.EMPTY
+        );
         try
         {
             input.writeBytes(expected);
@@ -66,10 +71,12 @@ class LmpSeqPayloadTest
     @Test
     void decodedNonCanonicalBodyIsPreservedForExactCapture()
     {
-        byte[] element = { 9, 8, 7 };
-        byte[] raw = new byte[] { 1, (byte) 0x82, (byte) 0x00, 3, 9, 8, 7 };
-        RegistryFriendlyByteBuf input = new RegistryFriendlyByteBuf(Unpooled.buffer(),
-            RegistryAccess.EMPTY);
+        byte[] element = {9, 8, 7};
+        byte[] raw = new byte[]{1, (byte) 0x82, (byte) 0x00, 3, 9, 8, 7};
+        RegistryFriendlyByteBuf input = new RegistryFriendlyByteBuf(
+                Unpooled.buffer(),
+                RegistryAccess.EMPTY
+        );
         try
         {
             input.writeBytes(raw);
@@ -88,17 +95,25 @@ class LmpSeqPayloadTest
     @Test
     void validatesBoundsAndRejectsMalformedBodies()
     {
-        assertThrows(IllegalArgumentException.class,
-            () -> new LmpSeqPayload(-1, 1L, new byte[] { 1 }));
-        assertThrows(IllegalArgumentException.class,
-            () -> new LmpSeqPayload(256, 1L, new byte[] { 1 }));
-        assertThrows(IllegalArgumentException.class,
-            () -> new LmpSeqPayload(1, 1L, new byte[0]));
-        assertThrows(IllegalArgumentException.class,
-            () -> new LmpSeqPayload(1, 1L, new byte[LmpSeqPayload.MAX_ELEMENT_BYTES + 1]));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new LmpSeqPayload(-1, 1L, new byte[]{1})
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new LmpSeqPayload(256, 1L, new byte[]{1})
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new LmpSeqPayload(1, 1L, new byte[0])
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new LmpSeqPayload(1, 1L, new byte[LmpSeqPayload.MAX_ELEMENT_BYTES + 1])
+        );
 
         // Below minimum body (stream + sequence + length + 1 element byte = 4).
-        assertDecodeRejected(buf -> buf.writeBytes(new byte[] { 1, 1, 1 }));
+        assertDecodeRejected(buf -> buf.writeBytes(new byte[]{1, 1, 1}));
         // Element length mismatch/trailing byte.
         assertDecodeRejected(buf -> {
             buf.writeByte(1);
@@ -128,10 +143,12 @@ class LmpSeqPayloadTest
     }
 
     private static void assertDecodeRejected(
-        java.util.function.Consumer<RegistryFriendlyByteBuf> writer)
+            java.util.function.Consumer<RegistryFriendlyByteBuf> writer)
     {
-        RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(Unpooled.buffer(),
-            RegistryAccess.EMPTY);
+        RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(
+                Unpooled.buffer(),
+                RegistryAccess.EMPTY
+        );
         try
         {
             writer.accept(buf);

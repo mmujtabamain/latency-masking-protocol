@@ -5,9 +5,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
- * Owner-thread policy pump. Duplicate suppression and pre-handling are separate gates here so the
- * capture tap stays read-only and policy-free. The sink is the place where later code may call the
- * native core, always on the owner thread.
+ * Owner-thread policy pump. Duplicate suppression and pre-handling are separate gates here so the capture tap stays
+ * read-only and policy-free. The sink is the place where later code may call the native core, always on the owner
+ * thread.
  */
 public final class OwnerThreadCapturePump
 {
@@ -19,7 +19,7 @@ public final class OwnerThreadCapturePump
     private final AtomicLong errors = new AtomicLong();
 
     public OwnerThreadCapturePump(OwnerThreadIntake intake, DuplicateGate duplicateGate,
-        PreHandleGate preHandleGate, Consumer<PacketSnapshot> ownerSink)
+                                  PreHandleGate preHandleGate, Consumer<PacketSnapshot> ownerSink)
     {
         this.intake = Objects.requireNonNull(intake, "intake");
         this.duplicateGate = Objects.requireNonNull(duplicateGate, "duplicateGate");

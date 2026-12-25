@@ -42,7 +42,7 @@ public final class PlayerInfoBatch
     public boolean equals(Object other)
     {
         return this == other
-            || (other instanceof PlayerInfoBatch batch && Arrays.equals(entries, batch.entries));
+               || (other instanceof PlayerInfoBatch batch && Arrays.equals(entries, batch.entries));
     }
 
     @Override

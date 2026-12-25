@@ -1,13 +1,12 @@
 package com.mmujtabamain.lmpmc.natives;
 
 /**
- * Raw JNI declarations matching {@code protocol/ffi/lmp_abi.h} (ABI version 2) and the symbol
- * prefix in {@code protocol/ffi/lmp_jni.c}.
+ * Raw JNI declarations matching {@code protocol/ffi/lmp_abi.h} (ABI version 2) and the symbol prefix in
+ * {@code protocol/ffi/lmp_jni.c}.
  *
  * <p>These methods are raw bindings only. All validation, owner-thread confinement, bounded
- * queues and status handling live in {@link CoreClient}, {@link CoreServer} and
- * {@link NativeLoader}. The native library must be loaded through {@link NativeLoader} before
- * any method here is called.</p>
+ * queues and status handling live in {@link CoreClient}, {@link CoreServer} and {@link NativeLoader}. The native
+ * library must be loaded through {@link NativeLoader} before any method here is called.</p>
  */
 public final class NativeLmp
 {
@@ -202,10 +201,10 @@ public final class NativeLmp
     static native int clientService(long handle, long now);
 
     static native int clientReceive(long handle, int conn, int channel, byte[] bytes, int length,
-        long now);
+                                    long now);
 
     static native int clientPeerOpened(long handle, int link, long pair, int ipv4, int port,
-        long now);
+                                       long now);
 
     static native int clientPeerClosed(long handle, int link, long now);
 
@@ -222,16 +221,16 @@ public final class NativeLmp
     static native long clientRecentLead(long handle, long now);
 
     static native int clientSubmitOperation(long handle, byte[] payload, int length, long now,
-        long[] outSequence);
+                                            long[] outSequence);
 
     static native int clientPublishCovered(long handle, long stream, long newest, byte[] element,
-        int length, long now, int[] outSent);
+                                           int length, long now, int[] outSent);
 
     static native int clientPreviewCovered(long handle, long stream, long group, long newest,
-        int element, byte[] payload, int length, int[] outSent);
+                                           int element, byte[] payload, int length, int[] outSent);
 
     static native int clientCoveredCheckpoint(long handle, long stream, long publisher,
-        long coverage, long now);
+                                              long coverage, long now);
 
     static native int clientPlayerOf(long handle, long session);
 
@@ -242,13 +241,13 @@ public final class NativeLmp
     static native int clientPublisherInfo(long handle, long stream, int index, long[] out);
 
     static native int clientPublisherInfoBySession(long handle, long stream, long session,
-        long[] out);
+                                                   long[] out);
 
     static native int clientPublisherLatest(long handle, long stream, long session, long now,
-        byte[] buffer, long[] outSequence, int[] outLength);
+                                            byte[] buffer, long[] outSequence, int[] outLength);
 
     static native int clientPublisherElement(long handle, long stream, long session,
-        long sequence, byte[] buffer, int[] outLength);
+                                             long sequence, byte[] buffer, int[] outLength);
 
     static native int clientStreams(long handle, long[] out);
 
@@ -261,23 +260,23 @@ public final class NativeLmp
     static native int serverDisconnect(long handle, int conn, long now);
 
     static native int serverReceive(long handle, int conn, int channel, byte[] bytes, int length,
-        long now);
+                                    long now);
 
     static native int serverInterest(long handle, int publisherConn, int subscriberConn,
-        boolean on, long now);
+                                     boolean on, long now);
 
     static native int serverIntroduce(long handle, int publisherConn, int subscriberConn,
-        long group, long now, long[] outPair);
+                                      long group, long now, long[] outPair);
 
     static native int serverGrant(long handle, int publisherConn, int subscriberConn, long group,
-        long now, long[] outGrant);
+                                  long now, long[] outGrant);
 
     static native int serverRevoke(long handle, long grant, int reason);
 
     static native int serverRenewGrant(long handle, int conn, long grant, long now);
 
     static native int serverMovePublication(long handle, int conn, long stream, long fromGroup,
-        long toGroup, long now, long[] outGeneration);
+                                            long toGroup, long now, long[] outGeneration);
 
     static native int serverOpen(long handle, int conn, int kind, long[] outOperation);
 
@@ -288,7 +287,7 @@ public final class NativeLmp
     static native int serverCoverageStream(long handle, int conn, long stream, long sequence);
 
     static native int serverRelayStream(long handle, int conn, long stream, long sequence,
-        byte[] element, int length);
+                                        byte[] element, int length);
 
     static native int serverSetTiming(long handle, long serverWait, long processingDelay);
 

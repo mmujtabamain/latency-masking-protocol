@@ -1,8 +1,6 @@
 package com.mmujtabamain.lmpmc.capture;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -11,7 +9,8 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class CaptureMiddlewareTest
 {
@@ -19,12 +18,14 @@ class CaptureMiddlewareTest
     void enableDisableGatesCapture() throws Exception
     {
         List<Long> received = new ArrayList<>();
-        try (CaptureMiddleware middleware = new CaptureMiddleware(snapshot -> {
-            synchronized (received)
-            {
-                received.add(snapshot.sequence());
-            }
-        }, 16, "test-capture-toggle", false))
+        try (CaptureMiddleware middleware = new CaptureMiddleware(
+                snapshot -> {
+                    synchronized (received)
+                    {
+                        received.add(snapshot.sequence());
+                    }
+                }, 16, "test-capture-toggle", false
+        ))
         {
             ConnectionTap tap = middleware.attach(CaptureMask.OUTBOUND);
             assertFalse(middleware.isEnabled());
@@ -51,8 +52,10 @@ class CaptureMiddlewareTest
     void attachDetachReleasesTapsAcrossRepeatedJoins() throws Exception
     {
         AtomicLong delivered = new AtomicLong();
-        CaptureMiddleware middleware = new CaptureMiddleware(snapshot -> delivered.incrementAndGet(),
-            16, "test-capture-lifecycle", true);
+        CaptureMiddleware middleware = new CaptureMiddleware(
+                snapshot -> delivered.incrementAndGet(),
+                16, "test-capture-lifecycle", true
+        );
         try
         {
             Thread worker = middleware.workerThread();
@@ -94,17 +97,19 @@ class CaptureMiddlewareTest
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         List<Long> received = new ArrayList<>();
-        CaptureMiddleware middleware = new CaptureMiddleware(snapshot -> {
-            synchronized (received)
-            {
-                received.add(snapshot.sequence());
-            }
-            if (snapshot.sequence() == 1)
-            {
-                entered.countDown();
-                assertTrue(release.await(5, TimeUnit.SECONDS));
-            }
-        }, 8, "test-capture-detach", true);
+        CaptureMiddleware middleware = new CaptureMiddleware(
+                snapshot -> {
+                    synchronized (received)
+                    {
+                        received.add(snapshot.sequence());
+                    }
+                    if (snapshot.sequence() == 1)
+                    {
+                        entered.countDown();
+                        assertTrue(release.await(5, TimeUnit.SECONDS));
+                    }
+                }, 8, "test-capture-detach", true
+        );
         try
         {
             ConnectionTap tap = middleware.attach(CaptureMask.OUTBOUND);

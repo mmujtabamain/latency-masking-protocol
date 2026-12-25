@@ -1,14 +1,15 @@
 package com.mmujtabamain.lmpmc.peer;
 
 import com.mmujtabamain.lmpmc.capture.OwnedBytes;
+
 import java.util.Arrays;
 import java.util.Objects;
 
 /**
  * Immutable, bounded peer-link frame: one channel byte plus one opaque LMP record.
- *
- * Construction validates the channel and record bounds and defensively owns the bytes. No backing
- * array, {@code ByteBuf} or packet reference is retained.
+ * <p>
+ * Construction validates the channel and record bounds and defensively owns the bytes. No backing array,
+ * {@code ByteBuf} or packet reference is retained.
  */
 public final class PeerFrame
 {
@@ -80,7 +81,7 @@ public final class PeerFrame
         if (!PeerProtocol.isValidFrameLength(encoded.length))
         {
             throw new IllegalArgumentException(
-                "peer frame length must be " + MIN_FRAME_BYTES + ".." + MAX_FRAME_BYTES
+                    "peer frame length must be " + MIN_FRAME_BYTES + ".." + MAX_FRAME_BYTES
                     + ", got " + encoded.length);
         }
         int channel = encoded[0] & 0xFF;
@@ -93,7 +94,7 @@ public final class PeerFrame
         if (!PeerProtocol.isValidChannel(channel))
         {
             throw new IllegalArgumentException(
-                "peer channel must be " + MIN_CHANNEL + ".." + MAX_CHANNEL + ", got " + channel);
+                    "peer channel must be " + MIN_CHANNEL + ".." + MAX_CHANNEL + ", got " + channel);
         }
     }
 
@@ -102,7 +103,7 @@ public final class PeerFrame
         if (!PeerProtocol.isValidRecordLength(length))
         {
             throw new IllegalArgumentException(
-                "LMP record length must be " + MIN_RECORD_BYTES + ".." + PACKET_CEILING
+                    "LMP record length must be " + MIN_RECORD_BYTES + ".." + PACKET_CEILING
                     + ", got " + length);
         }
     }
@@ -111,8 +112,8 @@ public final class PeerFrame
     public boolean equals(Object other)
     {
         return this == other
-            || (other instanceof PeerFrame frame
-                && channel == frame.channel && record.equals(frame.record));
+               || (other instanceof PeerFrame frame
+                   && channel == frame.channel && record.equals(frame.record));
     }
 
     @Override

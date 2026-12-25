@@ -1,16 +1,13 @@
 package com.mmujtabamain.lmpmc.net;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 /** Simulated transport delay: FIFO per direction, live values, cleanup on removal. */
 class DelayHandlerTest
@@ -39,7 +36,7 @@ class DelayHandlerTest
     void zeroDelayPassesStraightThrough()
     {
         EmbeddedChannel channel = new EmbeddedChannel(new DelayHandler(
-            delay(() -> 0), delay(() -> 0)));
+                delay(() -> 0), delay(() -> 0)));
         assertTrue(channel.writeInbound(b(1)));
         assertTrue(channel.writeOutbound(b(2)));
         assertEquals(1, ((ByteBuf) channel.readInbound()).readByte());
@@ -51,7 +48,7 @@ class DelayHandlerTest
     void inboundIsHeldForTheDelay() throws InterruptedException
     {
         EmbeddedChannel channel = new EmbeddedChannel(new DelayHandler(
-            delay(() -> 80), null));
+                delay(() -> 80), null));
         assertFalse(channel.writeInbound(b(7)));
         waitMs(channel, 25);
         assertNull(channel.readInbound(), "released early");
@@ -67,7 +64,7 @@ class DelayHandlerTest
     void outboundIsHeldAndOnlyThatDirection() throws InterruptedException
     {
         EmbeddedChannel channel = new EmbeddedChannel(new DelayHandler(
-            null, delay(() -> 80)));
+                null, delay(() -> 80)));
         assertTrue(channel.writeInbound(b(1)));
         assertNotNull(channel.readInbound(), "inbound was delayed too");
         assertFalse(channel.writeOutbound(b(2)));
@@ -84,7 +81,7 @@ class DelayHandlerTest
     void inboundAndOutboundDelaysAreIndependent() throws InterruptedException
     {
         EmbeddedChannel channel = new EmbeddedChannel(new DelayHandler(
-            delay(() -> 30), delay(() -> 120)));
+                delay(() -> 30), delay(() -> 120)));
         assertFalse(channel.writeInbound(b(1)));
         assertFalse(channel.writeOutbound(b(2)));
         assertNull(channel.readInbound());
@@ -107,7 +104,7 @@ class DelayHandlerTest
     {
         AtomicInteger delay = new AtomicInteger(100);
         EmbeddedChannel channel = new EmbeddedChannel(new DelayHandler(
-            null, delay(delay::get)));
+                null, delay(delay::get)));
         assertFalse(channel.writeOutbound(b(1)));
         delay.set(0);
         assertFalse(channel.writeOutbound(b(2)), "second packet overtook the first");
@@ -127,10 +124,14 @@ class DelayHandlerTest
     @Test
     void dueTimesAreMonotonicAndNegativeDelaysClampToZero()
     {
-        assertEquals(1_000_000_000L + 50_000_000L,
-            DelayHandler.due(1_000_000_000L, 50, 0L));
-        assertEquals(2_000_000_000L,
-            DelayHandler.due(1_000_000_000L, 50, 2_000_000_000L));
+        assertEquals(
+                1_000_000_000L + 50_000_000L,
+                DelayHandler.due(1_000_000_000L, 50, 0L)
+        );
+        assertEquals(
+                2_000_000_000L,
+                DelayHandler.due(1_000_000_000L, 50, 2_000_000_000L)
+        );
         assertEquals(1_000_000_000L, DelayHandler.due(1_000_000_000L, -50, 0L));
         assertEquals(1_000_000_000L, DelayHandler.due(1_000_000_000L, 0, 0L));
     }
@@ -140,7 +141,7 @@ class DelayHandlerTest
     {
         AtomicInteger delay = new AtomicInteger(-20);
         EmbeddedChannel channel = new EmbeddedChannel(new DelayHandler(
-            delay(delay::get), null));
+                delay(delay::get), null));
         assertTrue(channel.writeInbound(b(3)), "negative live delay must pass through");
         ByteBuf immediate = channel.readInbound();
         assertNotNull(immediate);

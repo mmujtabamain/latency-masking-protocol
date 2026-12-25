@@ -3,8 +3,9 @@ package com.mmujtabamain.lmpmc.client;
 import com.mmujtabamain.lmpmc.config.ClientSettings;
 import com.mmujtabamain.lmpmc.config.ConfigPaths;
 import com.mmujtabamain.lmpmc.config.SettingsStore;
-import java.nio.file.Path;
 import net.fabricmc.loader.api.FabricLoader;
+
+import java.nio.file.Path;
 
 /** Loads/saves the client settings under config/lmp-mc/client.json. */
 public final class ClientSettingsHolder

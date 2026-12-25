@@ -7,9 +7,9 @@ import java.util.concurrent.locks.LockSupport;
 
 /**
  * Dedicated async worker for all per-connection capture queues.
- *
- * The worker drains each tap FIFO so per-connection order is preserved, and isolates exceptions
- * per snapshot so one bad handler cannot stop later snapshots or other connections.
+ * <p>
+ * The worker drains each tap FIFO so per-connection order is preserved, and isolates exceptions per snapshot so one bad
+ * handler cannot stop later snapshots or other connections.
  */
 public final class CaptureService implements AutoCloseable
 {

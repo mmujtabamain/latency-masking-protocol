@@ -1,29 +1,20 @@
 package com.mmujtabamain.lmpmc.preview;
 
 import com.mmujtabamain.lmpmc.preview.BlockPreviewStore.Entry;
-import com.mmujtabamain.lmpmc.preview.PreviewElements.BlockElement;
-import com.mmujtabamain.lmpmc.preview.PreviewElements.EncodedStack;
-import com.mmujtabamain.lmpmc.preview.PreviewElements.Hand;
-import com.mmujtabamain.lmpmc.preview.PreviewElements.MovementElement;
-import com.mmujtabamain.lmpmc.preview.PreviewElements.StatusElement;
+import com.mmujtabamain.lmpmc.preview.PreviewElements.*;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.AuthoritativeMovement;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.MovementState;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.StatusState;
-import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.Active;
-import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.Barrier;
-import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.MovementRecord;
-import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.Pending;
-import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.PlayerEntry;
-import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.Slot;
-import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.StreamState;
+import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.*;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * Pure owner-thread preview policy state machine: validation, bounded overlays, direct application,
- * authoritative replacement barriers, coverage/expiry/revocation restoration and failure isolation.
+ * Pure owner-thread preview policy state machine: validation, bounded overlays, direct application, authoritative
+ * replacement barriers, coverage/expiry/revocation restoration and failure isolation.
  *
  * <p>No Minecraft types are referenced here. All world/entity effects go through
  * {@link PreviewEnvironment}; later Minecraft codecs/mixins supply small adapters.
@@ -50,9 +41,9 @@ public final class PreviewPolicy
     }
 
     /**
-     * Result of an authoritative movement update after content-verification against the recent
-     * predicted movement history. The packet hook cancels vanilla handling for every non-pass
-     * result and only advances the position-codec base when {@link #handled()} is true.
+     * Result of an authoritative movement update after content-verification against the recent predicted movement
+     * history. The packet hook cancels vanilla handling for every non-pass result and only advances the position-codec
+     * base when {@link #handled()} is true.
      */
     public enum AuthoritativeMovementDecision
     {
@@ -73,7 +64,7 @@ public final class PreviewPolicy
     public static final long DEFAULT_PREVIEW_TTL_MILLIS = 5_000L;
     private static final int MAX_LOGGED_FAILURES = 16;
     private static final System.Logger LOG =
-        System.getLogger("com.mmujtabamain.lmpmc.preview");
+            System.getLogger("com.mmujtabamain.lmpmc.preview");
 
     private final PreviewEnvironment environment;
     private final PreviewClock clock;
@@ -148,8 +139,7 @@ public final class PreviewPolicy
         {
             decoded = switch (stream)
             {
-                case PreviewElements.STREAM_MOVEMENT ->
-                    PreviewElements.decodeMovement(elementBytes);
+                case PreviewElements.STREAM_MOVEMENT -> PreviewElements.decodeMovement(elementBytes);
                 case PreviewElements.STREAM_BLOCK -> PreviewElements.decodeBlock(elementBytes);
                 case PreviewElements.STREAM_STATUS -> PreviewElements.decodeStatus(elementBytes);
                 default -> throw new IllegalArgumentException("unsupported stream " + stream);
@@ -180,18 +170,24 @@ public final class PreviewPolicy
 
         return switch (stream)
         {
-            case PreviewElements.STREAM_MOVEMENT -> applyMovementPreview(publisherId, sequence,
-                (MovementElement) decoded, streamState);
-            case PreviewElements.STREAM_BLOCK -> applyBlockPreview(publisherId, sequence,
-                (BlockElement) decoded, streamState);
-            case PreviewElements.STREAM_STATUS -> applyStatusPreview(publisherId, sequence,
-                (StatusElement) decoded, streamState);
+            case PreviewElements.STREAM_MOVEMENT -> applyMovementPreview(
+                    publisherId, sequence,
+                    (MovementElement) decoded, streamState
+            );
+            case PreviewElements.STREAM_BLOCK -> applyBlockPreview(
+                    publisherId, sequence,
+                    (BlockElement) decoded, streamState
+            );
+            case PreviewElements.STREAM_STATUS -> applyStatusPreview(
+                    publisherId, sequence,
+                    (StatusElement) decoded, streamState
+            );
             default -> Outcome.DROPPED_INVALID;
         };
     }
 
     private Outcome applyMovementPreview(int publisherId, long sequence, MovementElement element,
-        StreamState streamState)
+                                         StreamState streamState)
     {
         Target target = resolveTarget(publisherId);
         if (target.outcome != null)
@@ -248,7 +244,7 @@ public final class PreviewPolicy
     }
 
     private Outcome applyBlockPreview(int publisherId, long sequence, BlockElement element,
-        StreamState streamState)
+                                      StreamState streamState)
     {
         if (!publisherInCurrentLevel(publisherId))
         {
@@ -310,8 +306,10 @@ public final class PreviewPolicy
                 metrics.increment(PreviewMetrics.Counter.DROPPED_BARRIER);
                 return Outcome.DROPPED_BARRIER;
             }
-            queueBlockPendingUnchecked(entry,
-                new Pending<>(sequence, publisherId, element.stateId(), now));
+            queueBlockPendingUnchecked(
+                    entry,
+                    new Pending<>(sequence, publisherId, element.stateId(), now)
+            );
             streamState.recordSeen(sequence);
             metrics.increment(PreviewMetrics.Counter.QUEUED);
             return Outcome.QUEUED;
@@ -334,7 +332,7 @@ public final class PreviewPolicy
     }
 
     private Outcome applyStatusPreview(int publisherId, long sequence, StatusElement element,
-        StreamState streamState)
+                                       StreamState streamState)
     {
         try
         {
@@ -414,52 +412,56 @@ public final class PreviewPolicy
                 final int prior = previousLiving;
                 final boolean hadActive = livingHadActive;
                 rollbacks.add(() ->
-                {
-                    if (hadActive)
-                    {
-                        environment.applyLivingFlagsDirect(target.entityId, prior);
-                    }
-                    else
-                    {
-                        environment.restoreLivingFlagsDirect(target.entityId, prior);
-                    }
-                });
+                              {
+                                  if (hadActive)
+                                  {
+                                      environment.applyLivingFlagsDirect(target.entityId, prior);
+                                  }
+                                  else
+                                  {
+                                      environment.restoreLivingFlagsDirect(target.entityId, prior);
+                                  }
+                              });
             }
             if (applyMain)
             {
-                environment.applyHandDirect(target.entityId, Hand.MAIN_HAND,
-                    element.mainHand().bytes());
+                environment.applyHandDirect(
+                        target.entityId, Hand.MAIN_HAND,
+                        element.mainHand().bytes()
+                );
                 final byte[] prior = previousMain.bytes();
                 final boolean hadActive = mainHadActive;
                 rollbacks.add(() ->
-                {
-                    if (hadActive)
-                    {
-                        environment.applyHandDirect(target.entityId, Hand.MAIN_HAND, prior);
-                    }
-                    else
-                    {
-                        environment.restoreHandDirect(target.entityId, Hand.MAIN_HAND, prior);
-                    }
-                });
+                              {
+                                  if (hadActive)
+                                  {
+                                      environment.applyHandDirect(target.entityId, Hand.MAIN_HAND, prior);
+                                  }
+                                  else
+                                  {
+                                      environment.restoreHandDirect(target.entityId, Hand.MAIN_HAND, prior);
+                                  }
+                              });
             }
             if (applyOff)
             {
-                environment.applyHandDirect(target.entityId, Hand.OFF_HAND,
-                    element.offHand().bytes());
+                environment.applyHandDirect(
+                        target.entityId, Hand.OFF_HAND,
+                        element.offHand().bytes()
+                );
                 final byte[] prior = previousOff.bytes();
                 final boolean hadActive = offHadActive;
                 rollbacks.add(() ->
-                {
-                    if (hadActive)
-                    {
-                        environment.applyHandDirect(target.entityId, Hand.OFF_HAND, prior);
-                    }
-                    else
-                    {
-                        environment.restoreHandDirect(target.entityId, Hand.OFF_HAND, prior);
-                    }
-                });
+                              {
+                                  if (hadActive)
+                                  {
+                                      environment.applyHandDirect(target.entityId, Hand.OFF_HAND, prior);
+                                  }
+                                  else
+                                  {
+                                      environment.restoreHandDirect(target.entityId, Hand.OFF_HAND, prior);
+                                  }
+                              });
             }
         }
         catch (Throwable failure)
@@ -484,18 +486,24 @@ public final class PreviewPolicy
         }
         if (queueLiving)
         {
-            queuePendingUnchecked(living,
-                new Pending<>(sequence, publisherId, element.livingFlags(), now));
+            queuePendingUnchecked(
+                    living,
+                    new Pending<>(sequence, publisherId, element.livingFlags(), now)
+            );
         }
         if (queueMain)
         {
-            queuePendingUnchecked(main,
-                new Pending<>(sequence, publisherId, element.mainHand(), now));
+            queuePendingUnchecked(
+                    main,
+                    new Pending<>(sequence, publisherId, element.mainHand(), now)
+            );
         }
         if (queueOff)
         {
-            queuePendingUnchecked(off,
-                new Pending<>(sequence, publisherId, element.offHand(), now));
+            queuePendingUnchecked(
+                    off,
+                    new Pending<>(sequence, publisherId, element.offHand(), now)
+            );
         }
         streamState.recordSeen(sequence);
         boolean appliedAny = applyLiving || applyMain || applyOff;
@@ -520,9 +528,9 @@ public final class PreviewPolicy
     private static final float MOVEMENT_ROTATION_EPSILON = 2.0F;
 
     /**
-     * Content check for one predicted movement state. Server movement deltas/rotations are
-     * quantized, so compare position/rotation within small tolerances; flags and head yaw are
-     * carried separately and are not part of the movement-packet identity.
+     * Content check for one predicted movement state. Server movement deltas/rotations are quantized, so compare
+     * position/rotation within small tolerances; flags and head yaw are carried separately and are not part of the
+     * movement-packet identity.
      */
     static boolean sameMovementData(MovementState a, MovementState b)
     {
@@ -534,8 +542,8 @@ public final class PreviewPolicy
     {
         if (a == null || b == null) return false;
         return Math.abs(a.x() - b.x()) <= MOVEMENT_POSITION_EPSILON
-            && Math.abs(a.y() - b.y()) <= MOVEMENT_POSITION_EPSILON
-            && Math.abs(a.z() - b.z()) <= MOVEMENT_POSITION_EPSILON;
+               && Math.abs(a.y() - b.y()) <= MOVEMENT_POSITION_EPSILON
+               && Math.abs(a.z() - b.z()) <= MOVEMENT_POSITION_EPSILON;
     }
 
     static boolean sameRotation(MovementState a, MovementState b)
@@ -557,15 +565,14 @@ public final class PreviewPolicy
     }
 
     /**
-     * Authoritative movement with content verification. Recent preview states are kept with their
-     * stream sequence ids: incoming server data is matched by its contents (position/rotation),
-     * not merely assumed correct from coverage or arrival order. A match for an older prediction
-     * advances the server-confirmed base/box but keeps the newer preview displayed; a match for
-     * the active preview confirms it without a visual jump; only unrecognised data performs a
+     * Authoritative movement with content verification. Recent preview states are kept with their stream sequence ids:
+     * incoming server data is matched by its contents (position/rotation), not merely assumed correct from coverage or
+     * arrival order. A match for an older prediction advances the server-confirmed base/box but keeps the newer preview
+     * displayed; a match for the active preview confirms it without a visual jump; only unrecognised data performs a
      * direct authoritative correction.
      */
     public AuthoritativeMovementDecision onAuthoritativeMovementChecked(int entityId,
-        AuthoritativeMovement update)
+                                                                        AuthoritativeMovement update)
     {
         if (entityId < 0 || update == null)
         {
@@ -669,11 +676,11 @@ public final class PreviewPolicy
             boolean applied = applyAuthoritativeMovement(entityId, merged);
             metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_CONFIRMED);
             return applied ? AuthoritativeMovementDecision.CONFIRMED_PREVIEW
-                : AuthoritativeMovementDecision.STALE_KEPT_PREVIEW;
+                           : AuthoritativeMovementDecision.STALE_KEPT_PREVIEW;
         }
 
         long referenceSequence = activeBefore != null ? activeBefore.sequence
-            : pendingBefore != null ? pendingBefore.sequence : Long.MAX_VALUE;
+                                                      : pendingBefore != null ? pendingBefore.sequence : Long.MAX_VALUE;
         if (consumeOlderPrediction(entry, merged, referenceSequence))
         {
             // The server is still catching up through positions we already predicted and
@@ -705,7 +712,7 @@ public final class PreviewPolicy
         metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_REPLACEMENTS);
         metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_MOVEMENT);
         return applied ? AuthoritativeMovementDecision.REPLACED
-            : AuthoritativeMovementDecision.PASS_THROUGH;
+                       : AuthoritativeMovementDecision.PASS_THROUGH;
     }
 
     private boolean applyAuthoritativeMovement(int entityId, MovementState merged)
@@ -723,13 +730,13 @@ public final class PreviewPolicy
     }
 
     /**
-     * Consumes the oldest unconsumed predictions (in publisher sequence order) up to and
-     * including the first one whose content matches the server state. Ordered consumption keeps
-     * a correction that returns to an already-consumed pose from being mistaken for a stale
-     * duplicate, while still tolerating server broadcasts that skip intermediate predictions.
+     * Consumes the oldest unconsumed predictions (in publisher sequence order) up to and including the first one whose
+     * content matches the server state. Ordered consumption keeps a correction that returns to an already-consumed pose
+     * from being mistaken for a stale duplicate, while still tolerating server broadcasts that skip intermediate
+     * predictions.
      */
     private static boolean consumeOlderPrediction(PlayerEntry entry, MovementState merged,
-        long referenceSequence)
+                                                  long referenceSequence)
     {
         while (!entry.movementHistory.isEmpty())
         {
@@ -742,8 +749,8 @@ public final class PreviewPolicy
     }
 
     /**
-     * Re-applies the active preview's movement pose/flags to the entity after vanilla applied a
-     * delayed shared-flags/pose entity-data update. Position interpolation is left untouched.
+     * Re-applies the active preview's movement pose/flags to the entity after vanilla applied a delayed
+     * shared-flags/pose entity-data update. Position interpolation is left untouched.
      */
     public void reapplyActiveMovementPose(int entityId)
     {
@@ -763,9 +770,13 @@ public final class PreviewPolicy
     {
         try
         {
-            return onAuthoritativeMovement(entityId,
-                new AuthoritativeMovement(false, 0.0, 0.0, 0.0, false, 0.0f, 0.0f, false,
-                    0.0f, false, false, true, flags));
+            return onAuthoritativeMovement(
+                    entityId,
+                    new AuthoritativeMovement(
+                            false, 0.0, 0.0, 0.0, false, 0.0f, 0.0f, false,
+                            0.0f, false, false, true, flags
+                    )
+            );
         }
         catch (Throwable failure)
         {
@@ -943,10 +954,12 @@ public final class PreviewPolicy
         {
             for (PlayerEntry entry : overlay.players())
             {
-                handleFieldCoverage(entry.entityId, entry.movement, PreviewElements.STREAM_MOVEMENT,
-                    publisherId, threshold, now,
-                    (id, value) -> environment.restoreMovementDirect(id, value),
-                    (id, value) -> environment.applyMovementDirect(id, value), false);
+                handleFieldCoverage(
+                        entry.entityId, entry.movement, PreviewElements.STREAM_MOVEMENT,
+                        publisherId, threshold, now,
+                        (id, value) -> environment.restoreMovementDirect(id, value),
+                        (id, value) -> environment.applyMovementDirect(id, value), false
+                );
                 if (entry.movement.active == null && entry.movement.pending == null)
                 {
                     entry.movementHistory.clear();
@@ -957,22 +970,36 @@ public final class PreviewPolicy
         {
             for (PlayerEntry entry : overlay.players())
             {
-                handleFieldCoverage(entry.entityId, entry.livingFlags,
-                    PreviewElements.STREAM_STATUS, publisherId, threshold, now,
-                    (id, value) -> environment.restoreLivingFlagsDirect(id, value),
-                    (id, value) -> environment.applyLivingFlagsDirect(id, value), true);
-                handleFieldCoverage(entry.entityId, entry.mainHand,
-                    PreviewElements.STREAM_STATUS, publisherId, threshold, now,
-                    (id, value) -> environment.restoreHandDirect(id, Hand.MAIN_HAND,
-                        value.bytes()),
-                    (id, value) -> environment.applyHandDirect(id, Hand.MAIN_HAND,
-                        value.bytes()), true);
-                handleFieldCoverage(entry.entityId, entry.offHand,
-                    PreviewElements.STREAM_STATUS, publisherId, threshold, now,
-                    (id, value) -> environment.restoreHandDirect(id, Hand.OFF_HAND,
-                        value.bytes()),
-                    (id, value) -> environment.applyHandDirect(id, Hand.OFF_HAND,
-                        value.bytes()), true);
+                handleFieldCoverage(
+                        entry.entityId, entry.livingFlags,
+                        PreviewElements.STREAM_STATUS, publisherId, threshold, now,
+                        (id, value) -> environment.restoreLivingFlagsDirect(id, value),
+                        (id, value) -> environment.applyLivingFlagsDirect(id, value), true
+                );
+                handleFieldCoverage(
+                        entry.entityId, entry.mainHand,
+                        PreviewElements.STREAM_STATUS, publisherId, threshold, now,
+                        (id, value) -> environment.restoreHandDirect(
+                                id, Hand.MAIN_HAND,
+                                value.bytes()
+                        ),
+                        (id, value) -> environment.applyHandDirect(
+                                id, Hand.MAIN_HAND,
+                                value.bytes()
+                        ), true
+                );
+                handleFieldCoverage(
+                        entry.entityId, entry.offHand,
+                        PreviewElements.STREAM_STATUS, publisherId, threshold, now,
+                        (id, value) -> environment.restoreHandDirect(
+                                id, Hand.OFF_HAND,
+                                value.bytes()
+                        ),
+                        (id, value) -> environment.applyHandDirect(
+                                id, Hand.OFF_HAND,
+                                value.bytes()
+                        ), true
+                );
             }
         }
         else if (stream == PreviewElements.STREAM_BLOCK)
@@ -985,8 +1012,8 @@ public final class PreviewPolicy
     }
 
     private <T> void handleFieldCoverage(int entityId, Slot<T> slot, int stream,
-        int publisherId, long coverage, long now, StreamAction<T> restoreAction,
-        StreamAction<T> applyAction, boolean status)
+                                         int publisherId, long coverage, long now, StreamAction<T> restoreAction,
+                                         StreamAction<T> applyAction, boolean status)
     {
         Active<T> active = slot.active;
         if (active != null && active.publisherId == publisherId && active.sequence <= coverage)
@@ -1007,7 +1034,7 @@ public final class PreviewPolicy
                 {
                     metrics.increment(PreviewMetrics.Counter.RESTORED);
                     metrics.increment(status ? PreviewMetrics.Counter.RESTORED_STATUS
-                        : PreviewMetrics.Counter.RESTORED_MOVEMENT);
+                                             : PreviewMetrics.Counter.RESTORED_MOVEMENT);
                     metrics.increment(PreviewMetrics.Counter.RESTORED_BY_COVERAGE);
                 }
             }
@@ -1057,7 +1084,7 @@ public final class PreviewPolicy
             slot.active = new Active<>(pending.sequence, pending.publisherId, pending.value, now);
             metrics.increment(PreviewMetrics.Counter.APPLIED);
             metrics.increment(status ? PreviewMetrics.Counter.APPLIED_STATUS
-                : PreviewMetrics.Counter.APPLIED_MOVEMENT);
+                                     : PreviewMetrics.Counter.APPLIED_MOVEMENT);
         }
     }
 
@@ -1125,8 +1152,10 @@ public final class PreviewPolicy
                     }
                     if (applied)
                     {
-                        entry.active = new Active<>(pending.sequence, pending.publisherId,
-                            pending.value, now);
+                        entry.active = new Active<>(
+                                pending.sequence, pending.publisherId,
+                                pending.value, now
+                        );
                         metrics.increment(PreviewMetrics.Counter.APPLIED);
                         metrics.increment(PreviewMetrics.Counter.APPLIED_BLOCK);
                     }
@@ -1150,8 +1179,10 @@ public final class PreviewPolicy
         for (PlayerEntry entry : overlay.players())
         {
             expireStaleMovement(entry, nowMillis);
-            expireStaleField(entry.entityId, entry.livingFlags, nowMillis,
-                (id, value) -> environment.restoreLivingFlagsDirect(id, value));
+            expireStaleField(
+                    entry.entityId, entry.livingFlags, nowMillis,
+                    (id, value) -> environment.restoreLivingFlagsDirect(id, value)
+            );
             expireStaleHand(entry, Hand.MAIN_HAND, nowMillis);
             expireStaleHand(entry, Hand.OFF_HAND, nowMillis);
         }
@@ -1182,12 +1213,14 @@ public final class PreviewPolicy
     }
 
     private <T> void expireStaleField(int entityId, Slot<T> slot, long nowMillis,
-        StreamAction<T> restoreAction)
+                                      StreamAction<T> restoreAction)
     {
         if (slot.active != null && nowMillis - slot.active.appliedAtMillis >= previewTtlMillis)
         {
-            restoreFieldActive(entityId, slot, restoreAction,
-                PreviewMetrics.Counter.RESTORED_BY_EXPIRY);
+            restoreFieldActive(
+                    entityId, slot, restoreAction,
+                    PreviewMetrics.Counter.RESTORED_BY_EXPIRY
+            );
         }
         if (slot.pending != null && nowMillis - slot.pending.queuedAtMillis >= previewTtlMillis)
         {
@@ -1204,8 +1237,10 @@ public final class PreviewPolicy
 
     private void expireStaleHand(PlayerEntry entry, Hand hand, long nowMillis)
     {
-        expireStaleField(entry.entityId, entry.handSlot(hand), nowMillis,
-            (id, value) -> environment.restoreHandDirect(id, hand, value.bytes()));
+        expireStaleField(
+                entry.entityId, entry.handSlot(hand), nowMillis,
+                (id, value) -> environment.restoreHandDirect(id, hand, value.bytes())
+        );
     }
 
     private void expireStaleBlock(Entry entry, long nowMillis)
@@ -1272,9 +1307,11 @@ public final class PreviewPolicy
                 if (living.active != null && living.active.publisherId == publisherId
                     && living.active.sequence <= upToSequence)
                 {
-                    restoreFieldActive(entry.entityId, living,
-                        (id, value) -> environment.restoreLivingFlagsDirect(id, value),
-                        PreviewMetrics.Counter.RESTORED_BY_EXPIRY);
+                    restoreFieldActive(
+                            entry.entityId, living,
+                            (id, value) -> environment.restoreLivingFlagsDirect(id, value),
+                            PreviewMetrics.Counter.RESTORED_BY_EXPIRY
+                    );
                 }
                 expireFilteredPending(living, publisherId, upToSequence);
                 expireFilteredHand(entry, Hand.MAIN_HAND, publisherId, upToSequence);
@@ -1291,15 +1328,17 @@ public final class PreviewPolicy
     }
 
     private void expireFilteredHand(PlayerEntry entry, Hand hand, int publisherId,
-        long upToSequence)
+                                    long upToSequence)
     {
         Slot<EncodedStack> slot = entry.handSlot(hand);
         if (slot.active != null && slot.active.publisherId == publisherId
             && slot.active.sequence <= upToSequence)
         {
-            restoreFieldActive(entry.entityId, slot,
-                (id, value) -> environment.restoreHandDirect(id, hand, value.bytes()),
-                PreviewMetrics.Counter.RESTORED_BY_EXPIRY);
+            restoreFieldActive(
+                    entry.entityId, slot,
+                    (id, value) -> environment.restoreHandDirect(id, hand, value.bytes()),
+                    PreviewMetrics.Counter.RESTORED_BY_EXPIRY
+            );
         }
         expireFilteredPending(slot, publisherId, upToSequence);
     }
@@ -1418,9 +1457,11 @@ public final class PreviewPolicy
         Slot<Integer> living = entry.livingFlags;
         if (living.active != null && living.active.publisherId == publisherId)
         {
-            restoreFieldActive(entry.entityId, living,
-                (id, value) -> environment.restoreLivingFlagsDirect(id, value),
-                PreviewMetrics.Counter.RESTORED_BY_REVOKE);
+            restoreFieldActive(
+                    entry.entityId, living,
+                    (id, value) -> environment.restoreLivingFlagsDirect(id, value),
+                    PreviewMetrics.Counter.RESTORED_BY_REVOKE
+            );
         }
         dropPublisherPendingAndBarrier(living, publisherId);
         restoreHandForPublisher(entry, Hand.MAIN_HAND, publisherId);
@@ -1432,9 +1473,11 @@ public final class PreviewPolicy
         Slot<EncodedStack> slot = entry.handSlot(hand);
         if (slot.active != null && slot.active.publisherId == publisherId)
         {
-            restoreFieldActive(entry.entityId, slot,
-                (id, value) -> environment.restoreHandDirect(id, hand, value.bytes()),
-                PreviewMetrics.Counter.RESTORED_BY_REVOKE);
+            restoreFieldActive(
+                    entry.entityId, slot,
+                    (id, value) -> environment.restoreHandDirect(id, hand, value.bytes()),
+                    PreviewMetrics.Counter.RESTORED_BY_REVOKE
+            );
         }
         dropPublisherPendingAndBarrier(slot, publisherId);
     }
@@ -1522,15 +1565,21 @@ public final class PreviewPolicy
             return;
         }
         restoreMovementActive(entry, PreviewMetrics.Counter.RESTORED_BY_RESET);
-        restoreFieldActive(entityId, entry.livingFlags,
-            (id, value) -> environment.restoreLivingFlagsDirect(id, value),
-            PreviewMetrics.Counter.RESTORED_BY_RESET);
-        restoreFieldActive(entityId, entry.mainHand,
-            (id, value) -> environment.restoreHandDirect(id, Hand.MAIN_HAND, value.bytes()),
-            PreviewMetrics.Counter.RESTORED_BY_RESET);
-        restoreFieldActive(entityId, entry.offHand,
-            (id, value) -> environment.restoreHandDirect(id, Hand.OFF_HAND, value.bytes()),
-            PreviewMetrics.Counter.RESTORED_BY_RESET);
+        restoreFieldActive(
+                entityId, entry.livingFlags,
+                (id, value) -> environment.restoreLivingFlagsDirect(id, value),
+                PreviewMetrics.Counter.RESTORED_BY_RESET
+        );
+        restoreFieldActive(
+                entityId, entry.mainHand,
+                (id, value) -> environment.restoreHandDirect(id, Hand.MAIN_HAND, value.bytes()),
+                PreviewMetrics.Counter.RESTORED_BY_RESET
+        );
+        restoreFieldActive(
+                entityId, entry.offHand,
+                (id, value) -> environment.restoreHandDirect(id, Hand.OFF_HAND, value.bytes()),
+                PreviewMetrics.Counter.RESTORED_BY_RESET
+        );
         overlay.removePlayer(entityId);
     }
 
@@ -1567,14 +1616,20 @@ public final class PreviewPolicy
         for (PlayerEntry entry : overlay.players())
         {
             restoreMovementActive(entry, reason);
-            restoreFieldActive(entry.entityId, entry.livingFlags,
-                (id, value) -> environment.restoreLivingFlagsDirect(id, value), reason);
-            restoreFieldActive(entry.entityId, entry.mainHand,
-                (id, value) -> environment.restoreHandDirect(id, Hand.MAIN_HAND, value.bytes()),
-                reason);
-            restoreFieldActive(entry.entityId, entry.offHand,
-                (id, value) -> environment.restoreHandDirect(id, Hand.OFF_HAND, value.bytes()),
-                reason);
+            restoreFieldActive(
+                    entry.entityId, entry.livingFlags,
+                    (id, value) -> environment.restoreLivingFlagsDirect(id, value), reason
+            );
+            restoreFieldActive(
+                    entry.entityId, entry.mainHand,
+                    (id, value) -> environment.restoreHandDirect(id, Hand.MAIN_HAND, value.bytes()),
+                    reason
+            );
+            restoreFieldActive(
+                    entry.entityId, entry.offHand,
+                    (id, value) -> environment.restoreHandDirect(id, Hand.OFF_HAND, value.bytes()),
+                    reason
+            );
             entry.movement.clearAll();
             entry.movementHistory.clear();
             entry.livingFlags.clearAll();
@@ -1800,14 +1855,14 @@ public final class PreviewPolicy
     private void raiseBarrier(Slot<?> slot, int stream, Integer droppedPublisher, long now)
     {
         Integer publisher = droppedPublisher != null ? droppedPublisher
-            : (slot.barrier != null ? slot.barrier.publisherId : null);
+                                                     : (slot.barrier != null ? slot.barrier.publisherId : null);
         slot.barrier = new Barrier(stream, publisher, now);
     }
 
     private void raiseBlockBarrier(Entry entry, int stream, Integer droppedPublisher, long now)
     {
         Integer publisher = droppedPublisher != null ? droppedPublisher
-            : (entry.barrier != null ? entry.barrier.publisherId : null);
+                                                     : (entry.barrier != null ? entry.barrier.publisherId : null);
         entry.barrier = new Barrier(stream, publisher, now);
     }
 
@@ -1843,7 +1898,7 @@ public final class PreviewPolicy
     }
 
     private <T> void restoreFieldActive(int entityId, Slot<T> slot, StreamAction<T> restoreAction,
-        PreviewMetrics.Counter reason)
+                                        PreviewMetrics.Counter reason)
     {
         Active<T> active = slot.active;
         if (active == null)
@@ -1919,7 +1974,7 @@ public final class PreviewPolicy
     private boolean isCompleteMovement(AuthoritativeMovement update)
     {
         return update.hasPosition() && update.hasRotation() && update.hasHeadYaw()
-            && (update.hasFlags() || update.hasOnGround());
+               && (update.hasFlags() || update.hasOnGround());
     }
 
     private long nowForPolicy()
@@ -1941,7 +1996,7 @@ public final class PreviewPolicy
         if (metrics.get(PreviewMetrics.Counter.FAILURES) <= MAX_LOGGED_FAILURES)
         {
             String message = failure.getClass().getSimpleName()
-                + (failure.getMessage() == null ? "" : ": " + failure.getMessage());
+                             + (failure.getMessage() == null ? "" : ": " + failure.getMessage());
             if (message.length() > 200)
             {
                 message = message.substring(0, 200);

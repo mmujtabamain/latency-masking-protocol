@@ -3,8 +3,8 @@ package com.mmujtabamain.lmpmc.capture;
 import java.util.Objects;
 
 /**
- * Immutable ownership record for one attached connection. The binding remembers which middleware
- * owns the tap so detaching on either side can never touch the other side's pipeline.
+ * Immutable ownership record for one attached connection. The binding remembers which middleware owns the tap so
+ * detaching on either side can never touch the other side's pipeline.
  */
 public record CaptureBinding(CaptureMiddleware middleware, ConnectionTap tap, PlayerIdentity playerIdentity)
 {

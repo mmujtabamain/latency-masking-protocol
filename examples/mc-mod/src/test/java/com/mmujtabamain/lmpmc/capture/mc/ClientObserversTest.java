@@ -1,18 +1,14 @@
 package com.mmujtabamain.lmpmc.capture.mc;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import com.mmujtabamain.lmpmc.capture.CaptureObservation;
 import com.mmujtabamain.lmpmc.capture.OwnedBytes;
+import org.junit.jupiter.api.Test;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class ClientObserversTest
 {
@@ -47,19 +43,23 @@ class ClientObserversTest
     {
         List<CaptureObservation> sent = new ArrayList<>();
         ClientStatusObserver observer = new ClientStatusObserver(sent::add);
-        OwnedBytes emptyHand = new OwnedBytes(new byte[] { 0 });
-        OwnedBytes sword = new OwnedBytes(new byte[] { 1, 2, 3 });
+        OwnedBytes emptyHand = new OwnedBytes(new byte[]{0});
+        OwnedBytes sword = new OwnedBytes(new byte[]{1, 2, 3});
 
         assertTrue(observer.observe(1, sword, emptyHand));
-        assertFalse(observer.observe(1, new OwnedBytes(new byte[] { 1, 2, 3 }),
-            new OwnedBytes(new byte[] { 0 })));
+        assertFalse(observer.observe(
+                1, new OwnedBytes(new byte[]{1, 2, 3}),
+                new OwnedBytes(new byte[]{0})
+        ));
         assertTrue(observer.observe(3, OwnedBytes.EMPTY, sword));
         assertFalse(observer.observe(4, OwnedBytes.EMPTY, sword));
         assertFalse(observer.observe(0, new OwnedBytes(new byte[61]), OwnedBytes.EMPTY));
 
         assertEquals(2, sent.size());
-        CaptureObservation.Status last = assertInstanceOf(CaptureObservation.Status.class,
-            sent.get(1));
+        CaptureObservation.Status last = assertInstanceOf(
+                CaptureObservation.Status.class,
+                sent.get(1)
+        );
         assertEquals(3, last.livingFlags());
         assertTrue(last.mainHand().isEmpty());
         assertEquals(3, last.offHand().length());
@@ -73,7 +73,7 @@ class ClientObserversTest
     {
         List<CaptureObservation> sent = new ArrayList<>();
         ClientPredictionObserver observer =
-            new ClientPredictionObserver(sent::add, Thread.currentThread(), 4, 3);
+                new ClientPredictionObserver(sent::add, Thread.currentThread(), 4, 3);
 
         assertTrue(observer.observeOutermostPredictedBlock(1, 100L, 11, false));
         // Secondary/nested update in the same sequence is ignored.
@@ -125,33 +125,39 @@ class ClientObserversTest
         ClientPredictionObserver prediction = new ClientPredictionObserver(value -> { });
 
         Throwable movementFailure = runOffThread(
-            () -> movement.observe(0, 0, 0, 0, 0, 0, false, false, false, false, false));
+                () -> movement.observe(0, 0, 0, 0, 0, 0, false, false, false, false, false));
         assertInstanceOf(IllegalStateException.class, movementFailure);
         Throwable statusFailure = runOffThread(
-            () -> status.observe(0, OwnedBytes.EMPTY, OwnedBytes.EMPTY));
+                () -> status.observe(0, OwnedBytes.EMPTY, OwnedBytes.EMPTY));
         assertInstanceOf(IllegalStateException.class, statusFailure);
         Throwable predictionFailure = runOffThread(
-            () -> prediction.observeOutermostPredictedBlock(1, 0L, 1, false));
+                () -> prediction.observeOutermostPredictedBlock(1, 0L, 1, false));
         assertInstanceOf(IllegalStateException.class, predictionFailure);
-        assertThrows(IllegalArgumentException.class,
-            () -> new ClientPredictionObserver(value -> { }, Thread.currentThread(), 0, 1));
-        assertThrows(IllegalArgumentException.class,
-            () -> new ClientPredictionObserver(value -> { }, Thread.currentThread(), 1, 0));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new ClientPredictionObserver(value -> { }, Thread.currentThread(), 0, 1)
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new ClientPredictionObserver(value -> { }, Thread.currentThread(), 1, 0)
+        );
     }
 
     private static Throwable runOffThread(ThrowingRunnable action)
     {
         AtomicReference<Throwable> failure = new AtomicReference<>();
-        Thread thread = new Thread(() -> {
-            try
-            {
-                action.run();
-            }
-            catch (Throwable t)
-            {
-                failure.set(t);
-            }
-        }, "observer-test-off-thread");
+        Thread thread = new Thread(
+                () -> {
+                    try
+                    {
+                        action.run();
+                    }
+                    catch (Throwable t)
+                    {
+                        failure.set(t);
+                    }
+                }, "observer-test-off-thread"
+        );
         thread.start();
         try
         {

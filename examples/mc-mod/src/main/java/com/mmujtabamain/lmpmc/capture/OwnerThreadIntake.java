@@ -7,11 +7,10 @@ import java.util.function.Consumer;
 
 /**
  * Non-blocking hand-off from capture/worker threads to the Minecraft owner thread.
- *
+ * <p>
  * Any thread may {@link #offer(PacketSnapshot)}, but snapshots may only be consumed through
- * {@link #drain(int, Consumer)} on the thread that created this intake. Native core calls belong
- * in that drain sink (directly or through {@link OwnerThreadCapturePump}); worker threads must
- * never create or call native handles.
+ * {@link #drain(int, Consumer)} on the thread that created this intake. Native core calls belong in that drain sink
+ * (directly or through {@link OwnerThreadCapturePump}); worker threads must never create or call native handles.
  */
 public final class OwnerThreadIntake
 {
@@ -54,8 +53,8 @@ public final class OwnerThreadIntake
     }
 
     /**
-     * Drains at most {@code max} snapshots in FIFO order on the owner thread. Exceptions from the
-     * sink are isolated per snapshot and counted.
+     * Drains at most {@code max} snapshots in FIFO order on the owner thread. Exceptions from the sink are isolated per
+     * snapshot and counted.
      *
      * @return number of snapshots processed (including ones whose sink threw)
      */

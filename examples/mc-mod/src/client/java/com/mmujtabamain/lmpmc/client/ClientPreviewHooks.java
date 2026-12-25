@@ -7,30 +7,11 @@ import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.AuthoritativeMovement;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.MovementState;
 import com.mmujtabamain.lmpmc.preview.PreviewPolicy;
 import com.mojang.datafixers.util.Pair;
-import java.util.ArrayList;
-import java.util.List;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
-import net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket;
-import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
-import net.minecraft.network.protocol.game.ClientboundMoveEntityPacket;
-import net.minecraft.network.protocol.game.ClientboundMoveVehiclePacket;
-import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
-import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
-import net.minecraft.network.protocol.game.ClientboundRotateHeadPacket;
-import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
-import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
-import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
-import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.Pose;
-import net.minecraft.world.entity.PositionMoveRotation;
-import net.minecraft.world.entity.Relative;
+import net.minecraft.network.protocol.game.*;
+import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
@@ -38,11 +19,13 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Client-thread authoritative packet hooks. When a remote player or previewed block has an active
- * preview, authoritative server state replaces it directly (snap/head/pose/flags/hand/block
- * literal) with no interpolation or ghost restoration; every authoritative key raises the
- * policy's stale-preview barrier until COVERAGE.
+ * Client-thread authoritative packet hooks. When a remote player or previewed block has an active preview,
+ * authoritative server state replaces it directly (snap/head/pose/flags/hand/block literal) with no interpolation or
+ * ghost restoration; every authoritative key raises the policy's stale-preview barrier until COVERAGE.
  */
 public final class ClientPreviewHooks
 {
@@ -59,8 +42,8 @@ public final class ClientPreviewHooks
     {
         Minecraft minecraft = Minecraft.getInstance();
         return entity instanceof Player player && minecraft.player != null
-            && player.getId() != minecraft.player.getId() && player != minecraft.player
-            && !player.isLocalPlayer() && !player.isRemoved();
+               && player.getId() != minecraft.player.getId() && player != minecraft.player
+               && !player.isLocalPlayer() && !player.isRemoved();
     }
 
     // ---------------------------------------------------------------------
@@ -92,10 +75,12 @@ public final class ClientPreviewHooks
             boolean hasRotation = packet.hasRotation();
             float yRot = hasRotation ? packet.getYRot() : 0.0F;
             float xRot = hasRotation ? packet.getXRot() : 0.0F;
-            AuthoritativeMovement update = new AuthoritativeMovement(hasPosition, x, y, z,
-                hasRotation, yRot, xRot, false, 0.0F, true, packet.isOnGround(), false, 0);
+            AuthoritativeMovement update = new AuthoritativeMovement(
+                    hasPosition, x, y, z,
+                    hasRotation, yRot, xRot, false, 0.0F, true, packet.isOnGround(), false, 0
+            );
             PreviewPolicy.AuthoritativeMovementDecision decision =
-                policy.onAuthoritativeMovementChecked(entityId, update);
+                    policy.onAuthoritativeMovementChecked(entityId, update);
             if (decision == PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH) return false;
             if (path != null)
             {
@@ -110,7 +95,7 @@ public final class ClientPreviewHooks
     }
 
     public static boolean onEntityPositionSync(ClientPacketListener listener,
-        ClientboundEntityPositionSyncPacket packet)
+                                               ClientboundEntityPositionSyncPacket packet)
     {
         PreviewPolicy policy = policy();
         if (policy == null || listener.getLevel() == null) return false;
@@ -121,11 +106,13 @@ public final class ClientPreviewHooks
             var path = packet.position();
             if (path == null) return false;
             Vec3 end = path.endPosition();
-            AuthoritativeMovement update = new AuthoritativeMovement(true, end.x, end.y, end.z,
-                true, packet.yRot(), packet.xRot(), true, packet.yHeadRot(), true,
-                packet.onGround(), false, 0);
+            AuthoritativeMovement update = new AuthoritativeMovement(
+                    true, end.x, end.y, end.z,
+                    true, packet.yRot(), packet.xRot(), true, packet.yHeadRot(), true,
+                    packet.onGround(), false, 0
+            );
             PreviewPolicy.AuthoritativeMovementDecision decision =
-                policy.onAuthoritativeMovementChecked(entity.getId(), update);
+                    policy.onAuthoritativeMovementChecked(entity.getId(), update);
             if (decision == PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH) return false;
             entity.getPositionCodec().setBase(end);
             return true;
@@ -137,7 +124,7 @@ public final class ClientPreviewHooks
     }
 
     public static boolean onTeleportEntity(ClientPacketListener listener,
-        ClientboundTeleportEntityPacket packet)
+                                           ClientboundTeleportEntityPacket packet)
     {
         PreviewPolicy policy = policy();
         if (policy == null || listener.getLevel() == null) return false;
@@ -146,14 +133,18 @@ public final class ClientPreviewHooks
             Entity entity = listener.getLevel().getEntity(packet.id());
             if (!isRemotePlayer(entity)) return false;
             PositionMoveRotation current = PositionMoveRotation.of(entity);
-            PositionMoveRotation absolute = PositionMoveRotation.calculateAbsolute(packet.change(),
-                current, packet.relatives());
+            PositionMoveRotation absolute = PositionMoveRotation.calculateAbsolute(
+                    packet.change(),
+                    current, packet.relatives()
+            );
             Vec3 pos = absolute.position();
-            AuthoritativeMovement update = new AuthoritativeMovement(true, pos.x, pos.y, pos.z,
-                true, absolute.yRot(), absolute.xRot(), false, 0.0F, true, packet.onGround(),
-                false, 0);
+            AuthoritativeMovement update = new AuthoritativeMovement(
+                    true, pos.x, pos.y, pos.z,
+                    true, absolute.yRot(), absolute.xRot(), false, 0.0F, true, packet.onGround(),
+                    false, 0
+            );
             PreviewPolicy.AuthoritativeMovementDecision decision =
-                policy.onAuthoritativeMovementChecked(entity.getId(), update);
+                    policy.onAuthoritativeMovementChecked(entity.getId(), update);
             if (decision == PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH) return false;
             entity.setDeltaMovement(absolute.deltaMovement());
             entity.getPositionCodec().setBase(pos);
@@ -173,8 +164,10 @@ public final class ClientPreviewHooks
         {
             Entity entity = packet.getEntity(listener.getLevel());
             if (!isRemotePlayer(entity)) return false;
-            AuthoritativeMovement update = new AuthoritativeMovement(false, 0.0, 0.0, 0.0, false,
-                0.0F, 0.0F, true, packet.getYHeadRot(), false, false, false, 0);
+            AuthoritativeMovement update = new AuthoritativeMovement(
+                    false, 0.0, 0.0, 0.0, false,
+                    0.0F, 0.0F, true, packet.getYHeadRot(), false, false, false, 0
+            );
             return policy.onAuthoritativeMovementChecked(entity.getId(), update).handled();
         }
         catch (Throwable failure)
@@ -195,10 +188,12 @@ public final class ClientPreviewHooks
             if (!(vehicle instanceof Player) || !isRemotePlayer(vehicle)) return false;
             var movingTo = packet.movingTo();
             Vec3 pos = movingTo.position();
-            AuthoritativeMovement update = new AuthoritativeMovement(true, pos.x, pos.y, pos.z,
-                true, movingTo.yRot(), movingTo.xRot(), false, 0.0F, false, false, false, 0);
+            AuthoritativeMovement update = new AuthoritativeMovement(
+                    true, pos.x, pos.y, pos.z,
+                    true, movingTo.yRot(), movingTo.xRot(), false, 0.0F, false, false, false, 0
+            );
             PreviewPolicy.AuthoritativeMovementDecision decision =
-                policy.onAuthoritativeMovementChecked(vehicle.getId(), update);
+                    policy.onAuthoritativeMovementChecked(vehicle.getId(), update);
             if (decision == PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH) return false;
             vehicle.getPositionCodec().setBase(pos);
             return true;
@@ -230,24 +225,24 @@ public final class ClientPreviewHooks
     }
 
     public static void onSectionBlocksUpdate(ClientPacketListener listener,
-        ClientboundSectionBlocksUpdatePacket packet)
+                                             ClientboundSectionBlocksUpdatePacket packet)
     {
         PreviewPolicy policy = policy();
         if (policy == null) return;
         try
         {
             packet.runUpdates((pos, state) ->
-            {
-                try
-                {
-                    if (state != null)
-                        policy.onAuthoritativeBlockUpdate(pos.asLong(), Block.getId(state));
-                }
-                catch (Throwable ignored)
-                {
-                    // Per-block policy failures stay isolated.
-                }
-            });
+                              {
+                                  try
+                                  {
+                                      if (state != null)
+                                          policy.onAuthoritativeBlockUpdate(pos.asLong(), Block.getId(state));
+                                  }
+                                  catch (Throwable ignored)
+                                  {
+                                      // Per-block policy failures stay isolated.
+                                  }
+                              });
         }
         catch (Throwable ignored)
         {
@@ -303,14 +298,22 @@ public final class ClientPreviewHooks
                 int flags = confirmed != null ? confirmed.flags() : flagsFromEntity(entity);
                 if (hasShared)
                 {
-                    flags = setFlag(flags, PreviewElements.MovementElement.FLAG_SNEAKING,
-                        (shared & (1 << 1)) != 0);
-                    flags = setFlag(flags, PreviewElements.MovementElement.FLAG_SPRINTING,
-                        (shared & (1 << 3)) != 0);
-                    flags = setFlag(flags, PreviewElements.MovementElement.FLAG_SWIMMING,
-                        (shared & (1 << 4)) != 0);
-                    flags = setFlag(flags, PreviewElements.MovementElement.FLAG_ELYTRA,
-                        (shared & (1 << 7)) != 0);
+                    flags = setFlag(
+                            flags, PreviewElements.MovementElement.FLAG_SNEAKING,
+                            (shared & (1 << 1)) != 0
+                    );
+                    flags = setFlag(
+                            flags, PreviewElements.MovementElement.FLAG_SPRINTING,
+                            (shared & (1 << 3)) != 0
+                    );
+                    flags = setFlag(
+                            flags, PreviewElements.MovementElement.FLAG_SWIMMING,
+                            (shared & (1 << 4)) != 0
+                    );
+                    flags = setFlag(
+                            flags, PreviewElements.MovementElement.FLAG_ELYTRA,
+                            (shared & (1 << 7)) != 0
+                    );
                 }
                 if (hasPose)
                 {
@@ -344,7 +347,7 @@ public final class ClientPreviewHooks
     }
 
     public static void onSetEntityDataTail(ClientPacketListener listener,
-        ClientboundSetEntityDataPacket packet)
+                                           ClientboundSetEntityDataPacket packet)
     {
         PreviewPolicy policy = policy();
         if (policy == null || listener.getLevel() == null) return;
@@ -399,8 +402,10 @@ public final class ClientPreviewHooks
                 EquipmentSlot slot = pair.getFirst();
                 if (slot != EquipmentSlot.MAINHAND && slot != EquipmentSlot.OFFHAND) continue;
                 ItemStack stack = pair.getSecond() == null ? ItemStack.EMPTY : pair.getSecond();
-                var encoded = com.mmujtabamain.lmpmc.capture.mc.ItemStackSnapshots.encode(stack,
-                    PreviewElements.EncodedStack.MAX_CONFIRMED_BYTES);
+                var encoded = com.mmujtabamain.lmpmc.capture.mc.ItemStackSnapshots.encode(
+                        stack,
+                        PreviewElements.EncodedStack.MAX_CONFIRMED_BYTES
+                );
                 if (encoded.truncated() || encoded.bytes().length() < 1) continue;
                 Hand hand = slot == EquipmentSlot.MAINHAND ? Hand.MAIN_HAND : Hand.OFF_HAND;
                 policy.onAuthoritativeHand(entity.getId(), hand, encoded.bytes().copy());
@@ -449,7 +454,7 @@ public final class ClientPreviewHooks
     }
 
     public static void onForgetLevelChunk(ClientPacketListener listener,
-        ClientboundForgetLevelChunkPacket packet)
+                                          ClientboundForgetLevelChunkPacket packet)
     {
         PreviewPolicy policy = policy();
         if (policy == null) return;

@@ -3,8 +3,8 @@ package com.mmujtabamain.lmpmc.capture;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Toggleable capture middleware. The hook checks the volatile enabled flag before touching any
- * per-connection tap; attach/detach manage per-connection queues on top of one async worker.
+ * Toggleable capture middleware. The hook checks the volatile enabled flag before touching any per-connection tap;
+ * attach/detach manage per-connection queues on top of one async worker.
  */
 public final class CaptureMiddleware implements AutoCloseable
 {
@@ -13,7 +13,7 @@ public final class CaptureMiddleware implements AutoCloseable
     private volatile boolean enabled;
 
     public CaptureMiddleware(SnapshotHandler handler, int perConnectionQueueCapacity, String workerName,
-        boolean initiallyEnabled)
+                             boolean initiallyEnabled)
     {
         this.service = new CaptureService(handler, perConnectionQueueCapacity, workerName);
         this.enabled = initiallyEnabled;
