@@ -50,7 +50,7 @@ fn uint box_color(int id)
 
 // ENet connect data identifies the protocol. Wire version 3 has five channels: the two dedicated
 // movement channels below, then LMP previews (2), control (3) and generic events (4).
-const uint PROTOCOL_VERSION = 0x4c4d5003;
+const uint PROTOCOL_VERSION = 0x4c4d5004;
 const int INPUT_CHANNEL = 0;
 const int SNAPSHOT_CHANNEL = 1;
 const int CHANNELS = 5;

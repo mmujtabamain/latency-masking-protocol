@@ -9,7 +9,7 @@ package com.mmujtabamain.lmpmc.peer;
  */
 public final class PeerProtocol
 {
-    public static final int PEER_VERSION = 0x4c4d5083;
+    public static final int PEER_VERSION = 0x4c4d5084;
     public static final int HANDSHAKE_BYTES = 4;
     public static final int PACKET_CEILING = 1200;
     public static final int MIN_RECORD_BYTES = 4;
