@@ -41,7 +41,6 @@ fn int network_thread(void* argument)
 	Session* session = mem::new(Session);
 	defer mem::free(session);
 	lmp::Config config = lmp::default_config();
-	config.expiry_initial = 4 * lmp::SEC + 500 * lmp::MS;
 	if (!session.open((String)g_connect_host[:g_connect_host_length], g_connect_port, g_mode, config,
 		{ .context = session, .on_event = &on_protocol_event }, 0, g_spatial, g_mode == Mode.SERVER))
 	{

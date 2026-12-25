@@ -18,11 +18,7 @@ enum MsgType : char
 	SUBSCRIPTION,
 	UNSUBSCRIBE,
 	STREAM,
-	BASELINE_BEGIN,
-	BASELINE_CHUNK,
-	BASELINE_END,
 	COVERAGE,
-	RECOVERY,
 	DISCOVER,
 	CANDIDATES,
 	PROBE_ASK,
@@ -43,9 +39,7 @@ enum MsgType : char
 	PEER_HELLO,
 	// Events, channel 4.
 	SUBMIT,
-	CANONICAL,
-	REJECT,
-	RESYNC,
+	VERDICT,
 	// Previews and probes, channel 2.
 	PREVIEW,
 	RELAY,
@@ -65,45 +59,42 @@ struct Spec
 
 // Indexed by MsgType ordinal.
 const Spec[*] SPECS = {
-	{ "", -1 },                 // NONE
-	{ "bhw", CHANNEL_CONTROL },  // HELLO: mode, peer port, client tag
+	{ "", -1 }, // NONE
+	{ "bhw", CHANNEL_CONTROL }, // HELLO: mode, peer port, client tag
 	{ "qwwh", CHANNEL_CONTROL }, // WELCOME: session, player id, observed ipv4, observed port
-	{ "qbq", CHANNEL_CONTROL },  // SUBSCRIBE: group, role, request id
+	{ "qbq", CHANNEL_CONTROL }, // SUBSCRIBE: group, role, request id
 	{ "qbqb", CHANNEL_CONTROL }, // SUBSCRIPTION: group, role, generation, status
-	{ "qb", CHANNEL_CONTROL },   // UNSUBSCRIBE: group, role
-	{ "qbhl", CHANNEL_CONTROL }, // STREAM: stream, policy, payload bound, permitted groups
-	{ "qqqw", CHANNEL_CONTROL }, // BASELINE_BEGIN: stream, revision, generation, total length
-	{ "qhp", CHANNEL_CONTROL },  // BASELINE_CHUNK: stream, index, bytes
-	{ "qqh", CHANNEL_CONTROL },  // BASELINE_END: stream, revision, chunk count
-	{ "qqq", CHANNEL_CONTROL },  // COVERAGE: stream, publisher session, resolved-through sequence
-	{ "qqqb", CHANNEL_CONTROL }, // RECOVERY: stream, generation, last applied revision, reason
-	{ "qbl", CHANNEL_CONTROL },  // DISCOVER: request id, count, exclusions
-	{ "ql", CHANNEL_CONTROL },   // CANDIDATES: request id, (candidate, group) pairs
-	{ "qq", CHANNEL_CONTROL },   // PROBE_ASK: candidate session, group
+	{ "qb", CHANNEL_CONTROL }, // UNSUBSCRIBE: group, role
+	{ "qbhl", CHANNEL_CONTROL }, // STREAM: stream, element size (0 = variable), payload bound, permitted groups
+	{ "qqq", CHANNEL_CONTROL }, // COVERAGE: stream, publisher session, covered-through sequence
+	{ "qbl", CHANNEL_CONTROL }, // DISCOVER: request id, count, exclusions
+	{ "ql", CHANNEL_CONTROL }, // CANDIDATES: request id, (candidate, group) pairs
+	{ "qq", CHANNEL_CONTROL }, // PROBE_ASK: candidate session, group
 	{ "qqwhwb", CHANNEL_CONTROL }, // INTRODUCTION: pair id, partner session, ipv4, port, expiry ms, initiator
 	{ "qqwb", CHANNEL_CONTROL }, // PROBE_DONE: pair id, partner session, rtt us, ok
-	{ "qqqwq", CHANNEL_CONTROL }, // ADMIT_ASK: request id, recipient session, group, estimated saving us, replaced grant
+	{
+		"qqqwq",
+		CHANNEL_CONTROL
+	}, // ADMIT_ASK: request id, recipient session, group, estimated saving us, replaced grant
 	{ "qqqw", CHANNEL_CONTROL }, // ADMIT_OFFER: request id, publisher session, group, estimated saving us
-	{ "qb", CHANNEL_CONTROL },   // ADMIT_REPLY: request id, accept
+	{ "qb", CHANNEL_CONTROL }, // ADMIT_REPLY: request id, accept
 	{ "qqqqqqw", CHANNEL_CONTROL }, // GRANT: grant, publisher, subscriber, group, pub gen, sub gen, lease ms
 	{ "qqqq", CHANNEL_CONTROL }, // GRANT_TRANSFER: old grant, new grant, new group, new publisher generation
-	{ "qb", CHANNEL_CONTROL },   // REVOKE: grant, reason
-	{ "l", CHANNEL_CONTROL },    // RENEW: grants
-	{ "qb", CHANNEL_CONTROL },   // RELEASE: grant, reason
-	{ "qww", CHANNEL_CONTROL },  // SERVER_TIMING: stream, server wait us, processing delay us
-	{ "w", CHANNEL_CONTROL },    // RTT_REPORT: rtt to server us
-	{ "qw", CHANNEL_CONTROL },   // PEER_TIMING: session, its rtt to server us
+	{ "qb", CHANNEL_CONTROL }, // REVOKE: grant, reason
+	{ "l", CHANNEL_CONTROL }, // RENEW: grants
+	{ "qb", CHANNEL_CONTROL }, // RELEASE: grant, reason
+	{ "qww", CHANNEL_CONTROL }, // SERVER_TIMING: stream, server wait us, processing delay us
+	{ "w", CHANNEL_CONTROL }, // RTT_REPORT: rtt to server us
+	{ "qw", CHANNEL_CONTROL }, // PEER_TIMING: session, its rtt to server us
 	{ "qqqb", CHANNEL_CONTROL }, // PEER_HELLO: introduction pair id, sender session, partner session, role
-	{ "qqqp", CHANNEL_EVENTS },  // SUBMIT: session, stream, sequence, payload
-	{ "qbqqqp", CHANNEL_EVENTS }, // CANONICAL: revision, outcome, session, stream, sequence, payload
-	{ "qqqh", CHANNEL_EVENTS },  // REJECT: session, stream, sequence, reason
-	{ "qq", CHANNEL_EVENTS },    // RESYNC: stream, resolved-through sequence
-	{ "qqqqp", CHANNEL_PREVIEW }, // PREVIEW: grant, session, stream, sequence, payload
-	{ "qqqp", CHANNEL_PREVIEW }, // RELAY: session, stream, sequence, payload
-	{ "qqq", CHANNEL_PREVIEW },  // PROBE: pair id, nonce, sender timestamp
-	{ "qqq", CHANNEL_PREVIEW },  // PROBE_REPLY: pair id, nonce, echoed timestamp
+	{ "qqp", CHANNEL_EVENTS }, // SUBMIT: stream, sequence, element bytes
+	{ "qqqbp", CHANNEL_EVENTS }, // VERDICT: stream, publisher session, sequence, accepted, digest (empty reject)
+	{ "qqqqp", CHANNEL_PREVIEW }, // PREVIEW: grant, session, stream, sequence, element bytes
+	{ "qqqp", CHANNEL_PREVIEW }, // RELAY: session, stream, sequence, element bytes
+	{ "qqq", CHANNEL_PREVIEW }, // PROBE: pair id, nonce, sender timestamp
+	{ "qqq", CHANNEL_PREVIEW }, // PROBE_REPLY: pair id, nonce, echoed timestamp
 	{ "qqww", CHANNEL_CONTROL }, // REPORT: grant, matched count, mean lead us, useful count
-	{ "qwb", CHANNEL_CONTROL },  // PLAYER: session, application player id, present
+	{ "qwb", CHANNEL_CONTROL }, // PLAYER: session, application player id, present
 };
 
 struct Msg
@@ -131,7 +122,7 @@ fn int encode(Msg* m, char[] out)
 {
 	if (m.type == MsgType.NONE || (usz)m.type.ordinal >= SPECS.len) return 0;
 	String schema = SPECS[m.type.ordinal].schema;
-	usz at = ENVELOPE;
+	usz at        = ENVELOPE;
 	int field;
 	foreach (letter : schema)
 	{
@@ -186,7 +177,7 @@ fn int encode(Msg* m, char[] out)
 // buffer is reused. Returns false for any malformed, misplaced or oversized message.
 fn bool decode(char[] bytes, int channel, Msg* m)
 {
-	*m = {};
+	*m = { };
 	if (bytes.len < ENVELOPE || bytes.len > PACKET_CEILING) return false;
 	int type = bytes[0];
 	if (type <= 0 || type >= (int)SPECS.len) return false;

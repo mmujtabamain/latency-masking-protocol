@@ -1,4 +1,4 @@
-<!-- last updated: 2026-12-22 -->
+<!-- last updated: 2026-12-24 -->
 
 * **Minecraft Version:** 26.4.1
 * **Mod Loader:** Fabric (Loader `0.20.1`, API `0.170.0+26.4.1`, Loom `1.19.7`)

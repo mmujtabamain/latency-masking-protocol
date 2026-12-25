@@ -32,7 +32,7 @@ permissions:
   contents: write
 
 env:
-  # TODO: replace with the LMP Netplay Modrinth + CurseForge project IDs
+  # TODO: replace with the LMP MC Modrinth + CurseForge project IDs
   # (create the projects first, then paste their IDs here). One project per
   # platform serves every Minecraft version.
   MODRINTH_ID: 

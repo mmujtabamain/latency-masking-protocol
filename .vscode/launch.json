@@ -4,24 +4,13 @@
     {
       "type": "c3",
       "request": "launch",
-      "name": "Debug server",
-      "program": "${workspaceFolder}/build/debug/server",
+      "name": "Debug scale",
+      "program": "${workspaceFolder}/build/scale/scale",
       "args": [],
-      "cwd": "${workspaceFolder}/build/debug",
+      "cwd": "${workspaceFolder}/build/scale",
       "stopOnEntry": false,
       "backend": "auto",
-      "preLaunchTask": "Build (debug)"
-    },
-    {
-      "type": "c3",
-      "request": "launch",
-      "name": "Debug client",
-      "program": "${workspaceFolder}/build/debug/client",
-      "args": [],
-      "cwd": "${workspaceFolder}/build/debug",
-      "stopOnEntry": false,
-      "backend": "auto",
-      "preLaunchTask": "Build (debug)"
+      "preLaunchTask": "Build scale (debug)"
     }
   ]
 }

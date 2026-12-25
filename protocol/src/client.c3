@@ -4,21 +4,21 @@ import std::core::mem;
 
 // Client side of LMP. Connection handle UPSTREAM is the server; every other handle is a direct
 // peer link chosen by the transport adapter. Only the upstream connection can carry authority,
-// membership, grants or relayed previews; a peer can only send previews, probes and its hello.
+// membership, verdicts, coverage or relayed previews; a peer can only send previews, probes and
+// its hello.
 
-const int MAX_SUBSCRIPTIONS = 2 * MAX_GROUPS_PER_SESSION;
+const int MAX_SUBSCRIPTIONS  = 2 * MAX_GROUPS_PER_SESSION;
 const int MAX_CLIENT_STREAMS = 32;
-const int MAX_CLIENT_GRANTS = 128;
-const int MAX_PEERS = 32;
-const long BASELINE_TIMEOUT = 5 * SEC;
-
-alias InstallFn = fn void(void* context, ulong stream, ulong revision, char[] state);
+const int MAX_CLIENT_GRANTS  = 128;
+const int MAX_PEERS          = 32;
+const int MAX_BINDINGS       = 256;
+const int REVOKED_MEMORY     = 16;
+const long REVOKED_WINDOW    = 2 * SEC;
 
 struct ClientApp
 {
 	void* context;
 	EventFn on_event;
-	InstallFn install;
 }
 
 struct Subscription
@@ -29,34 +29,16 @@ struct Subscription
 	bool active;
 }
 
-struct Assembly
-{
-	bool active;
-	ulong revision;
-	ulong generation;
-	int length;
-	int received;
-	int next_chunk;
-	char* buffer;
-	long started;
-	ulong[MAX_PUBLISHERS] sessions;
-	ulong[MAX_PUBLISHERS] through;
-	int coverage_count;
-}
-
 struct ClientStream
 {
 	bool used;
 	ulong id;
-	Policy policy;
+	int element_size; // fixed element size, 0 = variable up to payload_bound
 	int payload_bound;
 	ulong[MAX_LIST] groups;
 	int group_count;
-	StreamRx* rx;
-	CoveredRx* covered;
-	ulong next_sequence;      // publisher side: last assigned sequence
-	ulong resolved;           // publisher side: last decided own sequence
-	Assembly assembly;
+	ElementRx* rx;
+	ulong next_sequence; // publisher side: last assigned sequence
 	long server_wait;
 	long processing_delay;
 }
@@ -71,8 +53,8 @@ struct ClientGrant
 	ulong publisher_generation;
 	ulong subscriber_generation;
 	long lease_until;
-	long last_preview;    // receiver: last accepted preview on this route
-	long off_since;       // receiver: a transfer is pending since this preview time
+	long last_preview; // receiver: last accepted preview on this route
+	long off_since; // receiver: a transfer is pending since this preview time
 }
 
 struct PeerLink
@@ -80,7 +62,7 @@ struct PeerLink
 	bool used;
 	ulong session;
 	int conn;
-	bool ready;   // Peer hello validated in both directions
+	bool ready; // Peer hello validated in both directions
 }
 
 // Application identities bound to session incarnations by the server (PLAYER records).
@@ -89,8 +71,6 @@ struct Binding
 	ulong session;
 	int player;
 }
-
-const int MAX_BINDINGS = 256;
 
 struct ClientMetrics
 {
@@ -102,16 +82,19 @@ struct ClientMetrics
 	long unauthorized_previews;
 	long backpressure;
 	long relayed_received;
-	long resyncs;
 	long stale_previews;
-	long transfers;          // grant transfers received as a subscriber
-	long transfer_off_sum;   // preview-off time across transfers, microseconds
+	long transfers;
+	long transfer_off_sum;
 	long transfer_off_count;
 	long transfer_off_max;
+	long probe_successes;
+	long probe_failures;
+	long hellos_rejected;
+	long refused_connections;
+	long coverage_received;
+	long verdicts_accepted;
+	long verdicts_rejected;
 }
-
-const int REVOKED_MEMORY = 16;
-const long REVOKED_WINDOW = 2 * SEC;
 
 struct Revoked
 {
@@ -133,70 +116,62 @@ struct ClientCore
 	ClientGrant[MAX_CLIENT_GRANTS] grants;
 	PeerLink[MAX_PEERS] peers;
 	Outbox outbox;
-	Budget budget;
 	ClientApp app;
 	ClientMetrics metrics;
 	long next_renew;
-	long server_rtt;          // own RTT to the server, microseconds; -1 unknown
-	long upstream_queue;      // measured sampling-to-send time, including any sending delay
+	long server_rtt; // own RTT to the server, microseconds; -1 unknown
+	long upstream_queue; // measured sampling-to-send time, including any sending delay
 	long next_rtt_report;
-	long next_route_report;
-	RouteTally[MAX_PUBLISHERS] tallies;
 	Revoked[REVOKED_MEMORY] revoked;
 	int revoked_next;
 	Binding[MAX_BINDINGS] bindings;
-	Discovery discovery;
-}
-
-// Receiver-side usefulness per publisher for decided streams (COVERED streams keep their own).
-struct RouteTally
-{
-	ulong publisher;
-	ulong grant;              // the incoming grant the reported totals belong to
-	long eligible;
-	long useful;
-	long lead_sum;
-	// Totals already reported, per publisher.
-	long reported_eligible;
-	long reported_useful;
-	long reported_lead;
+	Link[MAX_LINKS] links;
+	IntroRec[16] intros;
+	Dial[8] dials;
+	int dial_count;
+	Dial current_dial;
+	int[16] hangups;
+	int hangup_count;
+	ulong next_nonce;
+	ClientProfile profile;
+	bool links_enabled;
 }
 
 fn void ClientCore.init(&self, Config config, char mode, ushort peer_port, ClientApp app)
 {
-	*self = { .config = config, .mode = mode, .peer_port = peer_port, .app = app, .server_rtt = -1 };
+	*self = {
+		.config = config,
+		.mode = mode,
+		.peer_port = peer_port,
+		.app = app,
+		.server_rtt = -1,
+		.links_enabled = (mode & MODE_PEERS) != 0 && (!config.direct_preview || peer_port != 0)
+	};
 	self.outbox.init(2048);
-	self.budget.limit = PREVIEW_BYTES_PER_CLIENT;
-	self.discovery.init(config);
 }
 
 fn void ClientCore.free(&self)
 {
 	foreach (&s : self.streams)
 	{
-		if (!s.used) continue;
-		if (s.rx)
-		{
-			s.rx.free();
-			mem::free(s.rx);
-		}
-		if (s.covered)
-		{
-			s.covered.free();
-			mem::free(s.covered);
-		}
-		if (s.assembly.buffer) mem::free(s.assembly.buffer);
+		if (!s.used || !s.rx) continue;
+		s.rx.free();
+		mem::free(s.rx);
 	}
 	self.outbox.free();
-	self.discovery.free();
 }
 
 // Called once the upstream transport connection is established.
 fn void ClientCore.start(&self)
 {
-	ulong caps = (ulong)(self.config.outgoing_cap & 0xFF) << 16 | (ulong)(self.config.incoming_cap & 0xFF) << 8 |
-		(ulong)(self.config.physical_cap & 0xFF);
-	Msg hello = msg(MsgType.HELLO, self.mode, self.peer_port, caps);
+	if (self.config.direct_preview)
+	{
+		self.send_direct_hello();
+		return;
+	}
+	ulong caps = (ulong)(self.config.outgoing_cap & 0xFF) << 16 | (ulong)(self.config.incoming_cap & 0xFF) << 8
+		| (ulong)(self.config.physical_cap & 0xFF);
+	Msg hello  = msg(MsgType.HELLO, self.mode, self.peer_port, caps);
 	self.send(UPSTREAM, &hello);
 }
 
@@ -207,28 +182,9 @@ fn void ClientCore.emit(&self, Event* e)
 	if (self.app.on_event) self.app.on_event(self.app.context, e);
 }
 
-// Receivers report through the core, which reacts to GAP by requesting recovery.
 fn void client_sink(void* context, Event* e)
 {
 	ClientCore* self = (ClientCore*)context;
-	if ((e.type == EventType.DELIVER || e.type == EventType.REJECT) && e.id.session != self.session)
-	{
-		RouteTally* t = self.tally(e.id.session);
-		if (t)
-		{
-			t.eligible++;
-			if (e.matched && e.lead > 0)
-			{
-				t.useful++;
-				t.lead_sum += e.lead;
-			}
-		}
-	}
-	if (e.type == EventType.GAP)
-	{
-		ClientStream* s = self.stream(e.stream);
-		if (s) self.request_baseline(s, 1);
-	}
 	self.emit(e);
 }
 
@@ -244,24 +200,13 @@ fn bool ClientCore.recently_revoked(&self, ulong grant, long now)
 	return false;
 }
 
-fn RouteTally* ClientCore.tally(&self, ulong publisher)
-{
-	RouteTally* free_slot = null;
-	foreach (&t : self.tallies)
-	{
-		if (t.publisher == publisher) return t;
-		if (!t.publisher && !free_slot) free_slot = t;
-	}
-	if (free_slot) *free_slot = { .publisher = publisher };
-	return free_slot;
-}
-
 // The adapter reports its measured RTT to the server; the server learns it at most once per
 // reevaluation period and shares it only with publishers that receive this client as a candidate.
 fn void ClientCore.set_server_rtt(&self, long rtt, long now)
 {
 	if (rtt < 0) return;
 	self.server_rtt = rtt;
+	if (self.config.direct_preview) return;
 	if (!self.welcomed || now < self.next_rtt_report) return;
 	self.next_rtt_report = now + self.config.reevaluate_interval;
 	Msg report = msg(MsgType.RTT_REPORT, (ulong)rtt);
@@ -279,56 +224,6 @@ fn long ClientCore.server_wait_for(&self, ulong group)
 	return wait;
 }
 
-// Every reevaluation period each receiver reports, per incoming route, the operations settled
-// since its last report, how many were previewed early and their mean lead. Feedback is used
-// for route selection only, never for authority.
-fn void ClientCore.report_routes(&self, long now)
-{
-	if (now < self.next_route_report) return;
-	self.next_route_report = now + self.config.reevaluate_interval;
-	foreach (&g : self.grants)
-	{
-		if (!g.used || g.subscriber != self.session) continue;
-		int conn = self.peer_conn(g.publisher);
-		if (conn < 0) continue;
-		long eligible;
-		long useful;
-		long lead;
-		foreach (&s : self.streams)
-		{
-			if (!s.used || !s.covered || !s.permits(g.group)) continue;
-			CoveredPublisher* p = s.covered.publisher(g.publisher, false);
-			if (!p) continue;
-			eligible += p.eligible;
-			useful += p.useful;
-			lead += p.lead_sum;
-		}
-		RouteTally* t = self.tally(g.publisher);
-		if (!t) continue;
-		eligible += t.eligible;
-		useful += t.useful;
-		lead += t.lead_sum;
-		if (t.grant != g.id)
-		{
-			// A new route: measure from its activation, not from the session's start.
-			t.grant = g.id;
-			t.reported_eligible = eligible;
-			t.reported_useful = useful;
-			t.reported_lead = lead;
-			continue;
-		}
-		long d_eligible = eligible - t.reported_eligible;
-		long d_useful = useful - t.reported_useful;
-		long d_lead = lead - t.reported_lead;
-		t.reported_eligible = eligible;
-		t.reported_useful = useful;
-		t.reported_lead = lead;
-		if (d_eligible <= 0) continue;
-		Msg report = msg(MsgType.REPORT, g.id, (ulong)d_eligible, d_useful > 0 ? (ulong)(d_lead / d_useful) : 0, (ulong)d_useful);
-		(void)self.send(conn, &report);
-	}
-}
-
 fn ClientStream* ClientCore.stream(&self, ulong id)
 {
 	foreach (&s : self.streams) if (s.used && s.id == id) return s;
@@ -341,9 +236,23 @@ fn Subscription* ClientCore.subscription(&self, ulong group, char role)
 	return null;
 }
 
+fn bool ClientCore.has_subscription(&self, char role)
+{
+	foreach (&s : self.subscriptions) if (s.active && s.role == role) return true;
+	return false;
+}
+
 fn bool ClientStream.permits(&self, ulong group)
 {
+	if (self.group_count == 0) return true;
 	for (int i = 0; i < self.group_count; i++) if (self.groups[i] == group) return true;
+	return false;
+}
+
+fn bool ClientCore.subscribed_to(&self, ClientStream* s)
+{
+	if (!s.group_count) return self.has_subscription(ROLE_SUBSCRIBE);
+	for (int i = 0; i < s.group_count; i++) if (self.generation(s.groups[i], ROLE_SUBSCRIBE)) return true;
 	return false;
 }
 
@@ -368,71 +277,82 @@ fn void ClientCore.unsubscribe(&self, ulong group, char role)
 	self.send(UPSTREAM, &m);
 }
 
-// The group this client currently publishes the stream in, or 0.
+// The group this client currently publishes the stream in, or 0. The server records the most
+// recently subscribed permitted publication group for the stream, so the client uses the same.
 fn ulong ClientCore.publication_group(&self, ulong stream)
 {
 	ClientStream* st = self.stream(stream);
+	ulong group;
 	foreach (&s : self.subscriptions)
 	{
 		if (!s.active || s.role != ROLE_PUBLISH) continue;
-		if (!st || st.permits(s.group)) return s.group;
+		if (!st || st.permits(s.group)) group = s.group;
 	}
-	return 0;
+	return group;
 }
 
 fn void ClientCore.drop_membership(&self, ulong group, char role)
 {
 	Subscription* sub = self.subscription(group, role);
-	if (sub) *sub = {};
+	if (sub) *sub = { };
 	foreach (&g : self.grants)
 	{
 		if (!g.used || g.group != group) continue;
-		if ((role == ROLE_SUBSCRIBE && g.subscriber == self.session) || (role == ROLE_PUBLISH && g.publisher == self.session))
+		if ((role == ROLE_SUBSCRIBE && g.subscriber == self.session)
+			|| (role == ROLE_PUBLISH && g.publisher == self.session))
 		{
-			self.forget_grant(g);
+			self.forget_grant(g, 0, 2);
 		}
 	}
 	if (role != ROLE_SUBSCRIBE) return;
 	foreach (&s : self.streams)
 	{
-		if (!s.used || !s.permits(group)) continue;
-		if (s.rx)
+		if (!s.used || !s.rx || !s.permits(group)) continue;
+		if (s.group_count == 0)
 		{
-			// Stop accepting the stream's previews and discard their overlays; a rejoin needs a new baseline.
-			for (int p = 0; p < s.rx.publisher_count; p++) s.rx.discard_publisher(s.rx.publishers[p].session);
-			s.rx.ready = false;
+			// Direct-previews groups are keyed by the publisher's session.
+			s.rx.discard(group);
+		}
+		else
+		{
+			for (int p = 0; p < s.rx.publisher_count; p++) s.rx.discard(s.rx.publishers[p].session);
 		}
 	}
 }
 
-// Publishes an operation on an ordered stream: the upstream submission is queued before any
-// preview copy; previews are optional and their failure only increments a metric.
-fn Status ClientCore.publish(&self, ulong stream, char[] payload, OpId* id)
+// Publishes one element on an element stream: the upstream SUBMIT is queued before any preview
+// copy. The returned sequence starts at 1 per publisher and stream.
+fn Status ClientCore.publish(&self, ulong stream, char[] element, long now, ulong* out_sequence)
 {
+	if (out_sequence) *out_sequence = 0;
 	ClientStream* s = self.stream(stream);
-	if (!s || !s.policy.decided()) return Status.INVALID_STREAM;
+	if (!s || !s.rx) return Status.INVALID_STREAM;
 	if (!self.welcomed) return Status.NOT_READY;
-	ulong group = s.groups[0];
-	if (!self.generation(group, ROLE_PUBLISH)) return Status.UNAUTHORIZED;
-	if (payload.len > s.payload_bound) return Status.TOO_LARGE;
+	ulong group = self.publication_group(stream);
+	if (!group || !self.generation(group, ROLE_PUBLISH)) return Status.UNAUTHORIZED;
+	if (element.len > (usz)s.payload_bound) return Status.TOO_LARGE;
+	if (!s.rx.valid_payload(element)) return Status.INVALID;
 	if (self.outbox.space() < 1)
 	{
 		self.metrics.backpressure++;
 		return Status.BACKPRESSURE;
 	}
-	OpId op = { self.session, stream, s.next_sequence + 1 };
-	Msg submit = msg(MsgType.SUBMIT, op.session, op.stream, op.sequence);
-	submit.payload = payload;
-	if (!self.send(UPSTREAM, &submit)) return Status.BACKPRESSURE;
-	s.next_sequence++;
+	ulong sequence = s.next_sequence + 1;
+	Msg submit     = msg(MsgType.SUBMIT, stream, sequence);
+	submit.payload = element;
+	if (!self.send(UPSTREAM, &submit))
+	{
+		self.metrics.backpressure++;
+		return Status.BACKPRESSURE;
+	}
+	s.next_sequence = sequence;
 	self.metrics.published++;
-	*id = op;
-	if (s.policy == Policy.AUTHORITATIVE) return Status.OK;
-	Msg preview = msg(MsgType.PREVIEW, 0, op.session, op.stream, op.sequence);
-	preview.payload = payload;
+	if (out_sequence) *out_sequence = sequence;
+	Msg preview = msg(MsgType.PREVIEW, 0, self.session, stream, sequence);
+	preview.payload = element;
 	foreach (&g : self.grants)
 	{
-		if (!g.used || g.publisher != self.session || !s.permits(g.group)) continue;
+		if (!g.used || g.publisher != self.session || g.group != group) continue;
 		int conn = self.peer_conn(g.subscriber);
 		if (conn < 0) continue;
 		preview.f[0] = g.id;
@@ -442,20 +362,22 @@ fn Status ClientCore.publish(&self, ulong stream, char[] payload, OpId* id)
 			continue;
 		}
 		self.metrics.previews_sent++;
+		Link* l = self.link_by_conn(conn);
+		if (l) l.last_used = now;
 	}
 	return Status.OK;
 }
 
-// Sends a COVERED batch (fixed-size elements for sequences newest - n + 1 .. newest) to every
-// outgoing route of the publisher's current group. The application has already queued the same
-// operations upstream on its own channel. Returns the number of previews sent.
-fn int ClientCore.preview_covered(&self, ulong stream, ulong group, ulong newest, int element, char[] payload)
+// Sends one element preview over outgoing routes of a group without submitting it upstream.
+// Returns the number of previews sent.
+fn int ClientCore.preview_element(&self, ulong stream, ulong group, ulong sequence, char[] element, long now)
 {
+	if (!sequence) return 0;
 	ClientStream* s = self.stream(stream);
-	if (!s || s.policy != Policy.COVERED || !self.generation(group, ROLE_PUBLISH)) return 0;
-	Msg preview = msg(MsgType.PREVIEW, 0, self.session, stream, newest);
-	preview.flags = (char)(0x80 | element);
-	preview.payload = payload;
+	if (!s || !s.rx || !group || !s.permits(group) || !self.generation(group, ROLE_PUBLISH)) return 0;
+	if (!s.rx.valid_payload(element)) return 0;
+	Msg preview = msg(MsgType.PREVIEW, 0, self.session, stream, sequence);
+	preview.payload = element;
 	int sent;
 	foreach (&g : self.grants)
 	{
@@ -470,15 +392,10 @@ fn int ClientCore.preview_covered(&self, ulong stream, ulong group, ulong newest
 		}
 		sent++;
 		self.metrics.previews_sent++;
+		Link* l = self.link_by_conn(conn);
+		if (l) l.last_used = now;
 	}
 	return sent;
-}
-
-// Checkpoint coverage for a COVERED stream comes from the application's own authoritative feed.
-fn void ClientCore.covered_checkpoint(&self, ulong stream, ulong publisher, ulong coverage, long now)
-{
-	ClientStream* s = self.stream(stream);
-	if (s && s.covered) s.covered.on_checkpoint(publisher, coverage, now);
 }
 
 fn int ClientCore.peer_conn(&self, ulong session)
@@ -513,7 +430,6 @@ fn bool ClientCore.bind_peer(&self, ulong session, int conn)
 	return false;
 }
 
-// A peer connection went away: stop its routes and discard its provisional overlays.
 // A peer link closed. `graceful`: the other side closed it on purpose (an unneeded standby or
 // probe link), which is not a path failure.
 fn void ClientCore.peer_lost(&self, int conn, bool graceful = false)
@@ -522,9 +438,29 @@ fn void ClientCore.peer_lost(&self, int conn, bool graceful = false)
 	{
 		if (!p.used || p.conn != conn) continue;
 		ulong session = p.session;
-		*p = {};
+		*p = { };
+		bool had_link;
+		foreach (&l : self.links)
+		{
+			if (!l.used || l.session != session) continue;
+			had_link = true;
+			*l = { };
+		}
 		self.discard_publisher(session);
-		self.discovery.on_peer_lost(self, session, graceful);
+		if (self.profile.on_peer_lost) self.profile.on_peer_lost(
+			self.profile.context,
+			self,
+			session,
+			graceful,
+			had_link
+		);
+		// Grants over the lost link are released so both budgets free up.
+		foreach (&g : self.grants)
+		{
+			if (!g.used || (g.publisher != session && g.subscriber != session)) continue;
+			Msg release = msg(MsgType.RELEASE, g.id, 7);
+			(void)self.send(UPSTREAM, &release);
+		}
 	}
 }
 
@@ -532,9 +468,17 @@ fn void ClientCore.discard_publisher(&self, ulong session)
 {
 	foreach (&s : self.streams)
 	{
-		if (!s.used) continue;
-		if (s.rx) s.rx.discard_publisher(session);
-		if (s.covered) s.covered.discard(session);
+		if (!s.used || !s.rx) continue;
+		s.rx.discard(session);
+	}
+}
+
+fn void ClientCore.forget_publisher(&self, ulong session)
+{
+	foreach (&s : self.streams)
+	{
+		if (!s.used || !s.rx) continue;
+		s.rx.forget(session);
 	}
 }
 
@@ -545,19 +489,35 @@ fn ClientGrant* ClientCore.grant(&self, ulong id)
 	return null;
 }
 
-fn void ClientCore.forget_grant(&self, ClientGrant* g, long now = 0)
+fn void ClientCore.emit_revoke(&self, ClientGrant* g, int reason, long now)
 {
-	ulong publisher = g.publisher;
+	Event e = {
+		.type = EventType.REVOKE,
+		.stream = 0,
+		.id = { g.publisher, 0, 0 },
+		.subscriber = g.subscriber,
+		.grant = g.id,
+		.group = g.group,
+		.reason = reason
+	};
+	self.emit(&e);
+	(void)now;
+}
+
+fn void ClientCore.forget_grant(&self, ClientGrant* g, long now = 0, int reason = 0)
+{
+	ulong publisher  = g.publisher;
 	ulong subscriber = g.subscriber;
-	bool incoming = g.subscriber == self.session;
-	*g = {};
+	bool incoming    = g.subscriber == self.session;
+	self.emit_revoke(g, reason, now);
+	*g = { };
 	if (incoming)
 	{
 		self.discard_publisher(publisher);
 	}
-	else
+	else if (self.profile.on_grant_gone)
 	{
-		self.discovery.on_grant_gone(self, subscriber, now);
+		self.profile.on_grant_gone(self.profile.context, self, subscriber, now);
 	}
 }
 
@@ -604,30 +564,16 @@ fn void ClientCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 			self.on_subscription(&m);
 		case MsgType.STREAM:
 			self.on_stream(&m, now);
-		case MsgType.BASELINE_BEGIN:
-		case MsgType.BASELINE_CHUNK:
-		case MsgType.BASELINE_END:
 		case MsgType.COVERAGE:
-			self.on_baseline(&m, now);
-		case MsgType.CANONICAL:
-			self.on_canonical(&m, now);
-		case MsgType.REJECT:
-			self.on_reject(&m, now);
-		case MsgType.RESYNC:
-			ClientStream* s = self.stream(m.f[0]);
-			if (s)
-			{
-				self.metrics.resyncs++;
-				s.next_sequence = m.f[1];
-				s.resolved = m.f[1];
-			}
+			self.on_coverage(&m, now);
+		case MsgType.VERDICT:
+			self.on_verdict(&m);
 		case MsgType.GRANT:
 			self.on_grant(&m, now);
 		case MsgType.GRANT_TRANSFER:
 			ClientGrant* g = self.grant(m.f[0]);
 			if (g)
 			{
-				// Previews scoped to the old generation are refused from here on.
 				self.remember_revoked(g.id, now);
 				g.id = m.f[1];
 				g.group = m.f[2];
@@ -638,13 +584,23 @@ fn void ClientCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 					self.metrics.transfers++;
 					if (g.last_preview) g.off_since = g.last_preview;
 				}
+				Event e = {
+					.type = EventType.GRANT,
+					.stream = 0,
+					.id = { g.publisher, 0, 0 },
+					.subscriber = g.subscriber,
+					.grant = g.id,
+					.group = g.group,
+					.transfer = true
+				};
+				self.emit(&e);
 			}
 		case MsgType.REVOKE:
 			ClientGrant* g = self.grant(m.f[0]);
 			if (g)
 			{
 				self.remember_revoked(g.id, now);
-				self.forget_grant(g, now);
+				self.forget_grant(g, now, (int)m.f[1]);
 			}
 		case MsgType.SERVER_TIMING:
 			ClientStream* s = self.stream(m.f[0]);
@@ -656,27 +612,64 @@ fn void ClientCore.on_receive(&self, int conn, int channel, char[] bytes, long n
 		case MsgType.RELAY:
 			self.on_relay(&m, now);
 		case MsgType.PLAYER:
-			self.bind_player(m.f[0], (int)m.f[1], m.f[2] != 0);
+			self.bind_player(m.f[0], (int)m.f[1], m.f[2], now);
+		case MsgType.PEER_TIMING:
+			if (self.profile.on_peer_timing)
+			{
+				self.profile.on_peer_timing(self.profile.context, self, m.f[0], m.f[1], now);
+			}
+			else
+			{
+				self.metrics.upstream_invalid++;
+			}
+		case MsgType.INTRODUCTION:
+			self.on_introduction(&m, now);
 		default:
-			self.discovery.on_upstream(self, &m, now);
+			if (self.profile.on_message)
+			{
+				self.profile.on_message(self.profile.context, self, &m, now);
+			}
+			else
+			{
+				self.metrics.upstream_invalid++;
+			}
 	}
 }
 
-fn void ClientCore.bind_player(&self, ulong session, int player, bool present)
+fn void ClientCore.bind_player(&self, ulong session, int player, ulong present_bits, long now = 0)
 {
+	bool present = present_bits != 0;
+	if (self.config.direct_preview && !present)
+	{
+		self.forget_publisher(session);
+		foreach (&g : self.grants)
+		{
+			if (!g.used || (g.publisher != session && g.subscriber != session)) continue;
+			self.emit_revoke(g, 1, now);
+			*g = { };
+		}
+		foreach (&l : self.links) if (l.used && l.session == session) self.hangup(l);
+		foreach (&b : self.bindings) if (b.session == session) *b = { };
+		return;
+	}
 	foreach (&b : self.bindings)
 	{
 		if (b.session == session || (present && b.player == player))
 		{
 			if (present)
 			{
-				*b = { session, player };
+				*b = { .session = session, .player = player };
 			}
 			else
 			{
-				*b = {};
+				*b = { };
 				self.discard_publisher(session);
-				self.discovery.forget(self, session);
+				if (self.profile.on_session_forgotten) self.profile.on_session_forgotten(
+					self.profile.context,
+					self,
+					session
+				);
+				foreach (&l : self.links) if (l.used && l.session == session) self.hangup(l);
 			}
 			return;
 		}
@@ -685,9 +678,10 @@ fn void ClientCore.bind_player(&self, ulong session, int player, bool present)
 	foreach (&b : self.bindings)
 	{
 		if (b.session) continue;
-		*b = { session, player };
+		*b = { .session = session, .player = player };
 		return;
 	}
+	(void)now;
 }
 
 fn ulong ClientCore.session_of(&self, int player)
@@ -706,8 +700,8 @@ fn int ClientCore.player_of(&self, ulong session)
 
 fn void ClientCore.on_subscription(&self, Msg* m)
 {
-	ulong group = m.f[0];
-	char role = (char)m.f[1];
+	ulong group      = m.f[0];
+	char role        = (char)m.f[1];
 	ulong generation = m.f[2];
 	if (m.f[3] != 0)
 	{
@@ -728,25 +722,32 @@ fn void ClientCore.on_subscription(&self, Msg* m)
 	*sub = { .group = group, .role = role, .generation = generation, .active = true };
 	if (role == ROLE_PUBLISH)
 	{
-		// A publisher moved to a new publication group drops its old one.
+		// A publisher moved to a new publication group drops its old one when a stream spans both.
 		foreach (&s : self.subscriptions)
 		{
 			if (!s.active || s.role != ROLE_PUBLISH || s.group == group) continue;
-			ClientStream* covered = null;
-			foreach (&st : self.streams) if (st.used && st.policy == Policy.COVERED && st.permits(group) && st.permits(s.group)) covered = st;
-			if (covered)
+			ClientStream* shared = null;
+			foreach (&st : self.streams) if (st.used && st.permits(group) && st.permits(s.group)) shared = st;
+			if (shared)
 			{
-				self.discovery.on_publication_moved(s.group, group);
-				*s = {};
+				if (self.profile.on_publication_moved)
+				{
+					self.profile.on_publication_moved(self.profile.context, self, s.group, group);
+				}
+				*s = { };
 			}
 		}
 	}
-	self.discovery.on_membership(self);
+	if (self.profile.on_membership) self.profile.on_membership(self.profile.context, self);
 }
 
 fn void ClientCore.on_stream(&self, Msg* m, long now)
 {
-	ulong id = m.f[0];
+	ulong id    = m.f[0];
+	int element = (int)m.f[1];
+	int bound   = (int)m.f[2];
+	if (!id || bound <= 0 || bound > lmp::MAX_PAYLOAD || element < 0 || element > lmp::MAX_ELEMENT
+		|| (element && element > bound)) return;
 	ClientStream* s = self.stream(id);
 	if (!s)
 	{
@@ -756,127 +757,69 @@ fn void ClientCore.on_stream(&self, Msg* m, long now)
 			s = slot;
 			break;
 		}
-		if (!s || m.f[1] > Policy.COVERED.ordinal) return;
-		*s = { .used = true, .id = id, .policy = (Policy)m.f[1], .payload_bound = (int)m.f[2] };
-		Sink sink = { &client_sink, self };
-		if (s.policy == Policy.COVERED)
+		if (!s) return;
+		*s = { .used = true, .id = id, .element_size = element, .payload_bound = bound };
+		s.rx = mem::new(ElementRx);
+		s.rx.init(id, element, bound, { &client_sink, self });
+	}
+	else
+	{
+		s.element_size = element;
+		s.payload_bound = bound;
+		if (s.rx)
 		{
-			s.covered = mem::new(CoveredRx);
-			s.covered.init(id, self.config.expiry_initial, sink);
-		}
-		else
-		{
-			s.rx = mem::new(StreamRx);
-			s.rx.init(id, s.policy, self.config.expiry_initial, &self.budget, sink);
+			s.rx.element = element;
+			s.rx.payload_bound = bound;
 		}
 	}
 	s.group_count = m.list_len;
 	for (int i = 0; i < m.list_len; i++) s.groups[i] = m.list[i];
+	(void)now;
 }
 
-fn void ClientCore.request_baseline(&self, ClientStream* s, int reason)
-{
-	if (s.assembly.active) return;
-	Msg m = msg(MsgType.RECOVERY, s.id, self.generation(s.groups[0], ROLE_SUBSCRIBE), s.rx ? s.rx.revision : 0, (ulong)reason);
-	self.send(UPSTREAM, &m);
-}
-
-fn void ClientCore.on_baseline(&self, Msg* m, long now)
+fn void ClientCore.on_coverage(&self, Msg* m, long now)
 {
 	ClientStream* s = self.stream(m.f[0]);
-	if (!s || !s.rx) return;
-	Assembly* a = &s.assembly;
-	switch (m.type)
+	if (!s || !s.rx || !m.f[1] || !m.f[2]) return;
+	if (s.rx.on_coverage(m.f[1], m.f[2], now)) self.metrics.coverage_received++;
+}
+
+fn void ClientCore.on_verdict(&self, Msg* m)
+{
+	ClientStream* s = self.stream(m.f[0]);
+	if (!s || !s.rx || !m.f[1] || !m.f[2])
 	{
-		case MsgType.BASELINE_BEGIN:
-			if (m.f[3] > BASELINE_LIMIT) return;
-			if (!a.buffer) a.buffer = mem::malloc(BASELINE_LIMIT);
-			*a = { .active = true, .revision = m.f[1], .generation = m.f[2], .length = (int)m.f[3], .buffer = a.buffer,
-				.started = now };
-			s.rx.recovering = true;
-		case MsgType.BASELINE_CHUNK:
-			if (!a.active || m.f[1] != (ulong)a.next_chunk || a.received + (int)m.payload.len > a.length)
-			{
-				self.abort_assembly(s);
-				return;
-			}
-			mem::copy(a.buffer + a.received, m.payload.ptr, m.payload.len);
-			a.received += (int)m.payload.len;
-			a.next_chunk++;
-		case MsgType.COVERAGE:
-			if (a.active)
-			{
-				if (a.coverage_count < MAX_PUBLISHERS)
-				{
-					a.sessions[a.coverage_count] = m.f[1];
-					a.through[a.coverage_count++] = m.f[2];
-				}
-			}
-			else
-			{
-				s.rx.on_coverage(m.f[1], m.f[2]);
-			}
-		case MsgType.BASELINE_END:
-			if (!a.active || a.received != a.length || m.f[1] != a.revision)
-			{
-				self.abort_assembly(s);
-				return;
-			}
-			a.active = false;
-			// Never expose partially assembled state: install only the complete baseline.
-			if (self.app.install) self.app.install(self.app.context, s.id, a.revision, a.buffer[:a.length]);
-			s.rx.install_baseline(a.revision, a.sessions[:a.coverage_count], a.through[:a.coverage_count], now);
-		default:
-	}
-}
-
-fn void ClientCore.abort_assembly(&self, ClientStream* s)
-{
-	s.assembly.active = false;
-	self.request_baseline(s, 2);
-}
-
-fn bool ClientCore.subscribed_to(&self, ClientStream* s)
-{
-	for (int i = 0; i < s.group_count; i++) if (self.generation(s.groups[i], ROLE_SUBSCRIBE)) return true;
-	return false;
-}
-
-fn void ClientCore.on_canonical(&self, Msg* m, long now)
-{
-	OpId id = { m.f[2], m.f[3], m.f[4] };
-	ClientStream* s = self.stream(id.stream);
-	if (!s || !s.rx || m.f[1] > Outcome.REJECTED.ordinal) return;
-	Outcome outcome = (Outcome)m.f[1];
-	if (id.session == self.session && id.sequence > s.resolved) s.resolved = id.sequence;
-	if (!self.subscribed_to(s))
-	{
-		// A publisher that does not subscribe still hears its own decision exactly once.
-		Event e = { .type = EventType.DELIVER, .stream = s.id, .id = id, .revision = m.f[0], .outcome = outcome, .payload = m.payload };
-		self.emit(&e);
+		self.metrics.upstream_invalid++;
 		return;
 	}
-	s.rx.on_canonical(m.f[0], outcome, id, m.payload, now);
-}
-
-fn void ClientCore.on_reject(&self, Msg* m, long now)
-{
-	OpId id = { m.f[0], m.f[1], m.f[2] };
-	ClientStream* s = self.stream(id.stream);
-	if (!s || !s.rx) return;
-	if (id.session == self.session && id.sequence > s.resolved) s.resolved = id.sequence;
-	if (!self.subscribed_to(s))
+	bool accepted = m.f[3] != 0;
+	if ((accepted && m.payload.len != DIGEST_SIZE) || (!accepted && m.payload.len != 0))
 	{
-		Event e = { .type = EventType.REJECT, .stream = s.id, .id = id, .outcome = Outcome.REJECTED };
-		self.emit(&e);
+		self.metrics.upstream_invalid++;
 		return;
 	}
-	s.rx.on_reject(id, now);
+	if (accepted)
+	{
+		self.metrics.verdicts_accepted++;
+	}
+	else
+	{
+		self.metrics.verdicts_rejected++;
+	}
+	Event e = {
+		.type = EventType.VERDICT,
+		.stream = s.id,
+		.id = { m.f[1], s.id, m.f[2] },
+		.element = (int)m.payload.len,
+		.accepted = accepted,
+		.payload = m.payload
+	};
+	self.emit(&e);
 }
 
 fn void ClientCore.on_grant(&self, Msg* m, long now)
 {
-	ulong publisher = m.f[1];
+	ulong publisher  = m.f[1];
 	ulong subscriber = m.f[2];
 	if (publisher != self.session && subscriber != self.session) return;
 	ClientGrant* g = self.grant(m.f[0]);
@@ -890,9 +833,26 @@ fn void ClientCore.on_grant(&self, Msg* m, long now)
 		}
 		if (!g) return;
 	}
-	*g = { .used = true, .id = m.f[0], .publisher = publisher, .subscriber = subscriber, .group = m.f[3],
-		.publisher_generation = m.f[4], .subscriber_generation = m.f[5], .lease_until = now + (long)m.f[6] * MS };
-	self.discovery.on_grant(self, g, now);
+	*g = {
+		.used = true,
+		.id = m.f[0],
+		.publisher = publisher,
+		.subscriber = subscriber,
+		.group = m.f[3],
+		.publisher_generation = m.f[4],
+		.subscriber_generation = m.f[5],
+		.lease_until = now + (long)m.f[6] * MS
+	};
+	Event e = {
+		.type = EventType.GRANT,
+		.stream = 0,
+		.id = { publisher, 0, 0 },
+		.subscriber = subscriber,
+		.grant = g.id,
+		.group = g.group
+	};
+	self.emit(&e);
+	if (self.profile.on_grant) self.profile.on_grant(self.profile.context, self, g, now);
 }
 
 // A preview is accepted only on the route its grant was issued for, from the grant's publisher,
@@ -906,6 +866,19 @@ fn ClientGrant* ClientCore.authorize_preview(&self, int conn, ulong grant, ulong
 	return g;
 }
 
+fn void ClientCore.note_preview_route(&self, ClientGrant* route, long now)
+{
+	if (route.off_since)
+	{
+		long off = now - route.off_since;
+		self.metrics.transfer_off_sum += off;
+		self.metrics.transfer_off_count++;
+		if (off > self.metrics.transfer_off_max) self.metrics.transfer_off_max = off;
+		route.off_since = 0;
+	}
+	route.last_preview = now;
+}
+
 fn void ClientCore.on_peer_message(&self, int conn, Msg* m, long now)
 {
 	switch (m.type)
@@ -913,23 +886,14 @@ fn void ClientCore.on_peer_message(&self, int conn, Msg* m, long now)
 		case MsgType.PREVIEW:
 			OpId id = { m.f[1], m.f[2], m.f[3] };
 			ClientStream* s = self.stream(id.stream);
-			ClientGrant* route = s ? self.authorize_preview(conn, m.f[0], id.session, s) : null;
-			if (route)
+			if (!s || !s.rx)
 			{
-				if (route.off_since)
-				{
-					// Preview-off time per crossing: last preview of the old generation to the first of the new.
-					long off = now - route.off_since;
-					self.metrics.transfer_off_sum += off;
-					self.metrics.transfer_off_count++;
-					if (off > self.metrics.transfer_off_max) self.metrics.transfer_off_max = off;
-					route.off_since = 0;
-				}
-				route.last_preview = now;
+				self.metrics.peer_invalid++;
+				return;
 			}
+			ClientGrant* route = self.authorize_preview(conn, m.f[0], id.session, s);
 			if (!route)
 			{
-				// Previews already in flight on a route that was just retired are stale, not hostile.
 				if (self.recently_revoked(m.f[0], now))
 				{
 					self.metrics.stale_previews++;
@@ -940,20 +904,19 @@ fn void ClientCore.on_peer_message(&self, int conn, Msg* m, long now)
 				}
 				return;
 			}
-			self.discovery.on_preview_arrival(self, conn, id, now);
-			if (s.covered)
+			Link* l = self.link_by_conn(conn);
+			if (l) l.last_used = now;
+			self.note_preview_route(route, now);
+			if (m.flags != 0 || !s.rx.valid_payload(m.payload))
 			{
-				if (!(m.flags & 0x80)) return;
-				(void)s.covered.on_batch(id.session, id.sequence, m.flags & 0x7F, m.payload, now);
+				self.metrics.peer_invalid++;
+				return;
 			}
-			else if (s.rx)
-			{
-				(void)s.rx.on_preview(id, m.payload, m.f[0], now);
-			}
+			(void)s.rx.on_element(id.session, id.sequence, m.payload, now, false);
 		case MsgType.PEER_HELLO:
 		case MsgType.PROBE:
 		case MsgType.PROBE_REPLY:
-			self.discovery.on_peer(self, conn, m, now);
+			self.on_peer_record(conn, m, now);
 		case MsgType.REPORT:
 			// Only the subscriber of one of our outgoing routes, over its own link, reports on it.
 			ClientGrant* g = self.grant(m.f[0]);
@@ -962,9 +925,12 @@ fn void ClientCore.on_peer_message(&self, int conn, Msg* m, long now)
 				self.metrics.peer_invalid++;
 				return;
 			}
-			self.discovery.on_report(self, g, (long)m.f[1], (long)m.f[2], (long)m.f[3], now);
+			if (self.profile.on_report)
+			{
+				self.profile.on_report(self.profile.context, self, g, (long)m.f[1], (long)m.f[2], (long)m.f[3], now);
+			}
 		default:
-			// Authority, membership or grants from a peer are never accepted.
+			// Authority, membership, grants, verdicts or coverage from a peer are never accepted.
 			self.metrics.peer_invalid++;
 	}
 }
@@ -972,21 +938,20 @@ fn void ClientCore.on_peer_message(&self, int conn, Msg* m, long now)
 fn void ClientCore.on_relay(&self, Msg* m, long now)
 {
 	ClientStream* s = self.stream(m.f[1]);
-	if (!s || !s.covered || !(m.flags & 0x80) || !self.subscribed_to(s)) return;
+	if (!s || !s.rx || m.flags != 0 || !m.f[0] || m.f[0] == self.session || !self.subscribed_to(
+		s
+	) || !s.rx.valid_payload(m.payload))
+	{
+		self.metrics.peer_invalid++;
+		return;
+	}
 	self.metrics.relayed_received++;
-	(void)s.covered.on_batch(m.f[0], m.f[2], m.flags & 0x7F, m.payload, now);
+	(void)s.rx.on_element(m.f[0], m.f[2], m.payload, now, true);
 }
 
 fn void ClientCore.service(&self, long now)
 {
-	foreach (&s : self.streams)
-	{
-		if (!s.used) continue;
-		if (s.rx) s.rx.service(now);
-		if (s.covered) s.covered.service(now);
-		if (s.assembly.active && now - s.assembly.started > BASELINE_TIMEOUT) self.abort_assembly(s);
-	}
-	if (self.welcomed) self.report_routes(now);
+	if (self.profile.on_pre_service) self.profile.on_pre_service(self.profile.context, self, now);
 	// Leases are renewed in one batch per connection.
 	if (now >= self.next_renew)
 	{
@@ -1004,5 +969,29 @@ fn void ClientCore.service(&self, long now)
 		}
 		if (renew.list_len) self.send(UPSTREAM, &renew);
 	}
-	self.discovery.service(self, now);
+	long interval = self.config.direct_preview ? SEC : self.config.reevaluate_interval;
+	if (self.welcomed && self.server_rtt > 0 && now >= self.next_rtt_report)
+	{
+		self.next_rtt_report = now + interval;
+		ulong rtt  = self.server_rtt > 0xFFFF_FFFF ? 0xFFFF_FFFF : (ulong)self.server_rtt;
+		Msg report = msg(MsgType.RTT_REPORT, rtt);
+		self.send(UPSTREAM, &report);
+	}
+	if (self.profile.on_service)
+	{
+		self.profile.on_service(self.profile.context, self, now);
+		return;
+	}
+	self.service_links(now);
+	if (self.config.direct_preview)
+	{
+		foreach (&l : self.links)
+		{
+			if (!l.used) continue;
+			bool used = l.probing;
+			foreach (&g : self.grants) if (g.used
+				&& (g.publisher == l.session || g.subscriber == l.session)) used = true;
+			if (!used && now - l.last_used > self.config.idle_demote) self.hangup(l);
+		}
+	}
 }

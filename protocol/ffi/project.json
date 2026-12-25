@@ -1,0 +1,16 @@
+{
+  "langrev": "1",
+  "warnings": ["no-unused"],
+  "sources": ["../src/**", "lmp_ffi.c3"],
+  "c-sources": ["lmp_jni.c"],
+  "c-include-dirs": ["${JAVA_HOME}/include", "${JAVA_HOME}/include/darwin", "${JAVA_HOME}/include/linux", "${JAVA_HOME}/include/win32", "."],
+  "targets": {
+    "lmpjni": {
+      "type": "dynamic-lib"
+    }
+  },
+  "build-dir": "../../build/ffi",
+  "output": "../../build/ffi",
+  "single-module": true,
+  "opt": "O2"
+}

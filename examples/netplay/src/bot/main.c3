@@ -3,6 +3,7 @@ module bot;
 import enet;
 import game;
 import lmp;
+import lmp_full;
 import shared;
 import std::core::mem;
 import std::io;
@@ -24,7 +25,6 @@ struct Options
 	String trace;
 	int send_delay_ms;
 	Mode mode;
-	double list_rate;
 	bool trace_previews;
 	int outgoing_cap;
 	int incoming_cap;
@@ -38,7 +38,7 @@ fn void usage()
 {
 	io::eprintn("Usage: bot [--host <address>] [--port <port>] [--seed <n>] [--duration <seconds>]");
 	io::eprintn("           [--script onsets|continuous|idle] [--trace <file>] [--send-delay <ms>]");
-	io::eprintn("           [--mode server|relay|mesh|random|adaptive] [--list-rate <per second>]");
+	io::eprintn("           [--mode server|relay|mesh|random|adaptive]");
 	io::eprintn("           [--trace-previews 1] [--caps <outgoing> <incoming>] [--spatial 1] [--peer-port <port>]");
 	io::eprintn("           [--render interpolated|latest]");
 	io::eprintn("           [--impair upstream|peer[:<port>][@<start ms>]=<delay ms>[/<jitter ms>[/<loss %>]]]...");
@@ -67,7 +67,8 @@ fn bool parse(String[] args, Options* options)
 				if (options.send_delay_ms < 0 || options.send_delay_ms > shared::MAX_DELAY_MS) return false;
 			case "--mode":
 				if (!game::parse_mode(value, &options.mode)) return false;
-			case "--list-rate": options.list_rate = value.to_double() ?? 0;
+			// Accepted for older scripts; the speculative list demo is gone.
+			case "--list-rate": if ((value.to_double() ?? -1) < 0) return false;
 			case "--trace-previews": options.trace_previews = value == "1";
 			case "--spatial": options.spatial = value == "1";
 			case "--render":
@@ -117,11 +118,6 @@ struct Bot
 	shared::Trace trace;
 	RemoteView remote;
 	SnapshotHistory history;
-	// The generic list (LIST_STREAM) as this subscriber sees it.
-	long list_count;
-	ulong list_hash;
-	long list_previews;
-	long list_published;
 	// Spatial relevance, judged against this bot's latest authoritative snapshot.
 	int[shared::MAX_CLIENTS + 1] cell;          // by player ID, -1 unknown
 	long[shared::MAX_CLIENTS + 1] cell_changed; // when the cell last changed, microseconds
@@ -169,56 +165,14 @@ fn void track_cells(Bot* bot, WorldState* world, long now)
 fn void on_event(void* context, lmp::Event* e)
 {
 	Bot* bot = (Bot*)context;
+	if (e.stream != shared::MOVEMENT_STREAM || e.type != lmp::EventType.PREVIEW) return;
 	long now = shared::now_us();
-	if (e.stream == shared::MOVEMENT_STREAM)
+	bot.remote.on_preview(bot.session.core, e.id.session, now);
+	if (bot.options.spatial) judge_preview(bot, e.id.session, now);
+	if (bot.options.trace_previews)
 	{
-		if (e.type == EventType.PREVIEW)
-		{
-			bot.remote.on_preview(bot.session.core, e.id.session, now);
-			if (bot.options.spatial) judge_preview(bot, e.id.session, now);
-			if (bot.options.trace_previews)
-			{
-				bot.trace.event(now, "pv", "\"id\":%d,\"seq\":%d", bot.session.core.player_of(e.id.session), e.id.sequence);
-			}
-		}
-		return;
+		bot.trace.event(now, "pv", "\"id\":%d,\"seq\":%d", bot.session.core.player_of(e.id.session), e.id.sequence);
 	}
-	if (e.stream != shared::LIST_STREAM) return;
-	switch (e.type)
-	{
-		case EventType.PREVIEW:
-			bot.list_previews++;
-		case EventType.DELIVER:
-			bot.list_count++;
-			bot.list_hash = mix(bot.list_hash, e.payload);
-		default:
-	}
-}
-
-// Baselines carry the committed count; the running hash covers entries delivered after it.
-fn void on_install(void* context, ulong stream, ulong revision, char[] state)
-{
-	Bot* bot = (Bot*)context;
-	if (stream != shared::LIST_STREAM || state.len < 4) return;
-	bot.list_count = (long)state[0] << 24 | (long)state[1] << 16 | (long)state[2] << 8 | (long)state[3];
-	// The baseline carries the retained tail of entries in order; the hash restarts from it.
-	bot.list_hash = 0;
-	usz at = 4;
-	while (at < state.len)
-	{
-		usz length = state[at++];
-		if (at + length > state.len) break;
-		bot.list_hash = mix(bot.list_hash, state[at:length]);
-		at += length;
-	}
-	bot.trace.event(shared::now_us(), "baseline", "\"stream\":%d,\"revision\":%d,\"count\":%d", stream, revision, bot.list_count);
-}
-
-fn ulong mix(ulong hash, char[] bytes)
-{
-	ulong h = hash ^ 0x9E3779B97F4A7C15;
-	foreach (b : bytes) h = (h ^ b) * 0x100000001B3;
-	return h ^ ((ulong)bytes.len * 0x2545F4914F6CDD1D);
 }
 
 fn lmp::Config session_config(Options* options)
@@ -240,8 +194,6 @@ fn lmp::Config session_config(Options* options)
 		config.physical_cap = shared::MAX_CLIENTS - 1;
 		config.candidate_cap = shared::MAX_CLIENTS - 1;
 	}
-	// The movement demo allows for intentionally injected delays of up to four seconds combined.
-	config.expiry_initial = 4 * lmp::SEC + 500 * lmp::MS;
 	return config;
 }
 
@@ -262,7 +214,7 @@ fn int run(Options* options)
 	Session* session = &bot.session;
 	enet::lmp_impair_seed(options.seed * 0x2545F4914F6CDD1D + 7);
 	if (!session.open(options.host, options.port, options.mode, session_config(options),
-		{ .context = bot, .on_event = &on_event, .install = &on_install }, options.peer_port, options.spatial))
+		{ .context = bot, .on_event = &on_event }, options.peer_port, options.spatial))
 	{
 		io::eprintn("Could not connect to the server.");
 		return 1;
@@ -282,8 +234,6 @@ fn int run(Options* options)
 	long next_frame;
 	long next_routes;
 	long pending_onset;
-	long next_list;
-	game::Rng list_rng = { options.seed * 77 + 5 };
 	WorldState world;
 	bot.trace.event(shared::now_us(), "start", "\"mode\":\"%s\",\"seed\":%d,\"send_delay_ms\":%d",
 		options.mode.name(), options.seed, options.send_delay_ms);
@@ -313,9 +263,7 @@ fn int run(Options* options)
 			{
 				stop_at = received + time::ms((long)(options.duration * 1000));
 				next_tick = received;
-				next_list = at;
 				bot.trace.event(at, "join", "\"id\":%d", next.self_id);
-				if (options.list_rate > 0) session.core.subscribe(shared::LIST_GROUP, lmp::ROLE_PUBLISH);
 			}
 			BoxState* self = game::local_box(&next);
 			prediction.reconcile({ self.x, self.y }, session.applied);
@@ -384,15 +332,6 @@ fn int run(Options* options)
 		}
 
 		long at = shared::now_us();
-		if (options.list_rate > 0 && at >= next_list)
-		{
-			next_list = at + (long)(1_000_000 / options.list_rate);
-			char[12] entry;
-			int length = list_rng.range(0, 12);
-			for (int i = 0; i < length; i++) entry[i] = (char)list_rng.range(0, 255);
-			OpId id;
-			if (session.core.publish(shared::LIST_STREAM, entry[:length], &id) == Status.OK) bot.list_published++;
-		}
 		if (session.mode.peers() && at >= next_routes)
 		{
 			next_routes = at + 1_000_000;
@@ -426,9 +365,30 @@ fn int run(Options* options)
 			}
 		}
 	}
-	// Let in-flight decisions settle before reporting the final state.
+	// Let in-flight decisions settle before reporting the final state, keeping the render state
+	// current as snapshots arrive (the bot otherwise only renders inside the active loop).
 	Clock drain_until = clock::now() + time::ms(800);
-	while (clock::now() < drain_until) (void)session.poll(1);
+	long drain_next = shared::now_us();
+	while (clock::now() < drain_until)
+	{
+		PollResult result = session.poll(1);
+		if (result == PollResult.SNAPSHOT)
+		{
+			Clock received = clock::now();
+			long at = shared::now_us();
+			bot.history.record(&session.world, received);
+			bot.remote.on_snapshot(&session.world, session.movement(), session.core, at);
+		}
+		long at = shared::now_us();
+		if (at < drain_next) continue;
+		drain_next = at + FRAME_US;
+		Clock frame_now = clock::now();
+		for (int i = 0; i < session.world.count; i++)
+		{
+			if (session.world.boxes[i].id == session.world.self_id) continue;
+			(void)bot.remote.display(&session.world.boxes[i], &bot.history, session.movement(), frame_now, at);
+		}
+	}
 	long final_at = shared::now_us();
 	@pool()
 	{
@@ -452,11 +412,11 @@ fn int run(Options* options)
 	enet::Traffic peer = session.metrics.peer_traffic;
 	shared::ImpairCounters impaired = bot.options.impair.report(shared::now_us(), &bot.trace, true);
 	bot.trace.event(shared::now_us(), "end",
-		"\"id\":%d,\"x\":%.2f,\"y\":%.2f,\"seq\":%d,\"ack\":%d,\"previews_sent\":%d,\"previews_dropped\":%d,\"relayed\":%d,\"unauthorized\":%d,\"stale_previews\":%d,\"corrections\":%d,\"correction_distance\":%.2f,\"snaps\":%d,\"fallbacks\":%d,\"list_count\":%d,\"list_hash\":\"%x\",\"list_published\":%d,\"list_previews\":%d,\"upstream_events\":%d,\"peer_events\":%d,\"peer_bounded\":%d,\"relevant\":%d,\"irrelevant\":%d,\"cell_changes\":%d,\"transfers\":%d,\"transfer_off_us\":%d,\"transfer_off_max_us\":%d,\"up_sent\":%d,\"up_received\":%d,\"up_packets\":%d,\"peer_sent\":%d,\"peer_received\":%d,\"peer_packets\":%d,\"impair_dropped\":%d,\"impair_delayed\":%d,\"impair_overflow\":%d,\"render\":\"%s\"",
+		"\"id\":%d,\"x\":%.2f,\"y\":%.2f,\"seq\":%d,\"ack\":%d,\"previews_sent\":%d,\"previews_dropped\":%d,\"relayed\":%d,\"unauthorized\":%d,\"stale_previews\":%d,\"corrections\":%d,\"correction_distance\":%.2f,\"snaps\":%d,\"fallbacks\":%d,\"upstream_events\":%d,\"peer_events\":%d,\"peer_bounded\":%d,\"relevant\":%d,\"irrelevant\":%d,\"cell_changes\":%d,\"transfers\":%d,\"transfer_off_us\":%d,\"transfer_off_max_us\":%d,\"up_sent\":%d,\"up_received\":%d,\"up_packets\":%d,\"peer_sent\":%d,\"peer_received\":%d,\"peer_packets\":%d,\"impair_dropped\":%d,\"impair_delayed\":%d,\"impair_overflow\":%d,\"render\":\"%s\"",
 		session.world.self_id, self ? self.x : 0, self ? self.y : 0, prediction.sequence, session.applied,
 		cm.previews_sent, cm.previews_dropped, cm.relayed_received, cm.unauthorized_previews, cm.stale_previews, rm.corrections,
-		rm.correction_distance, rm.snaps, rm.fallbacks, bot.list_count, bot.list_hash, bot.list_published,
-		bot.list_previews, session.metrics.upstream_events, session.metrics.peer_events, session.metrics.peer_bounded,
+		rm.correction_distance, rm.snaps, rm.fallbacks,
+		session.metrics.upstream_events, session.metrics.peer_events, session.metrics.peer_bounded,
 		bot.relevant_previews, bot.irrelevant_previews, session.metrics.cell_changes, cm.transfers,
 		cm.transfer_off_count ? cm.transfer_off_sum / cm.transfer_off_count : -1, cm.transfer_off_max,
 		up.sent, up.received, up.packets_sent + up.packets_received, peer.sent, peer.received,
@@ -522,11 +482,25 @@ fn void trace_routes(Bot* bot, Session* session)
 			if (n++) routes.append(",");
 			routes.appendf("[%d,%d]", core.player_of(g.publisher), g.group);
 		}
-		lmp::DiscoveryMetrics* dm = &core.discovery.metrics;
+		lmp_full::DiscoveryMetrics* dm = session.full ? &session.full.metrics : null;
+		int candidates = session.full ? session.full.candidate_count() : 0;
+		long discover = dm ? dm.discover_requests : 0;
+		long introductions = dm ? dm.introductions : 0;
+		long declined_intro = dm ? dm.declined_introductions : 0;
+		long probe_ok = dm ? dm.probe_successes : 0;
+		long probe_failed = dm ? dm.probe_failures : 0;
+		long admissions = dm ? dm.admissions : 0;
+		long admission_declines = dm ? dm.admission_declines : 0;
+		long offers_accepted = dm ? dm.offers_accepted : 0;
+		long offers_declined = dm ? dm.offers_declined : 0;
+		long hellos_rejected = dm ? dm.hellos_rejected : 0;
+		long refused = dm ? dm.refused_connections : 0;
+		long replacements = dm ? dm.replacements : 0;
+		long demotions = dm ? dm.demotions : 0;
 		routes.appendf("],\"links\":%d,\"candidates\":%d,\"discover\":%d,\"introductions\":%d,\"declined_intro\":%d,\"probe_ok\":%d,\"probe_failed\":%d,\"admissions\":%d,\"admission_declines\":%d,\"offers_accepted\":%d,\"offers_declined\":%d,\"hellos_rejected\":%d,\"refused\":%d,\"replacements\":%d,\"demotions\":%d",
-			core.discovery.link_count(), core.discovery.candidate_count(), dm.discover_requests, dm.introductions,
-			dm.declined_introductions, dm.probe_successes, dm.probe_failures, dm.admissions, dm.admission_declines,
-			dm.offers_accepted, dm.offers_declined, dm.hellos_rejected, dm.refused_connections, dm.replacements, dm.demotions);
+			core.link_count(), candidates, discover, introductions,
+			declined_intro, probe_ok, probe_failed, admissions, admission_declines,
+			offers_accepted, offers_declined, hellos_rejected, refused, replacements, demotions);
 		bot.trace.event(shared::now_us(), "routes", "%s", routes.str_view());
 	};
 }
