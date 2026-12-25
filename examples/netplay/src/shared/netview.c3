@@ -280,7 +280,7 @@ fn void Snapshot.capture(&self, lmp::ServerCore* core, Seed[] seeds, long now, l
 	ulong[MAX_LINKS] introductions;
 	for (int i = 0; i < lmp::MAX_INTRODUCTIONS; i++)
 	{
-		lmp::Introduction* intro = &core.disc.introductions[i];
+		lmp::Introduction* intro = &core.introductions[i];
 		if (!intro.used) continue;
 		int a = self.node_of_slot(intro.a);
 		int b = self.node_of_slot(intro.b);
@@ -303,7 +303,7 @@ fn void Snapshot.capture(&self, lmp::ServerCore* core, Seed[] seeds, long now, l
 		self.groups[group].publishers = (int)slot.publishers.len();
 		self.groups[group].subscribers = (int)slot.subscribers.len();
 	}
-	// Groups in id order: the global and list groups first, then the cells.
+	// Groups in id order: the global group first, then the cells.
 	for (int i = 1; i < self.group_count; i++)
 	{
 		Group g = self.groups[i];
@@ -396,11 +396,10 @@ fn String mode_name(char mode)
 	return "server only";
 }
 
-// "global", "list", "cell 12" or the raw id.
+// "global", "cell 12" or the raw id.
 fn String group_name(ulong group)
 {
 	if (group == shared::GLOBAL_GROUP) return "global";
-	if (group == shared::LIST_GROUP) return "list";
 	if (group >= shared::CELL_GROUP_BASE && group < shared::CELL_GROUP_BASE + shared::CELLS)
 	{
 		return string::tformat("cell %d", (int)(group - shared::CELL_GROUP_BASE));
@@ -427,7 +426,6 @@ fn String Activity.describe(&self)
 fn uint group_color(ulong group)
 {
 	if (group == shared::GLOBAL_GROUP) return 0x60A5FAFF;
-	if (group == shared::LIST_GROUP) return 0xF472B6FF;
 	const uint[8] PALETTE = { 0x34D399FF, 0xFBBF24FF, 0xA78BFAFF, 0xF87171FF, 0x22D3EEFF, 0xA3E635FF, 0xFB923CFF, 0xE879F9FF };
 	return PALETTE[(group * 5 + group / 8) % 8];
 }

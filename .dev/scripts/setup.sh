@@ -3,20 +3,15 @@
 set -eu
 
 project_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-. "$project_root/.dev/scripts/development.sh"
 
-requested_preset=debug
 clean_setup=OFF
 for argument in "$@"; do
     case "$argument" in
         --clean|ON) clean_setup=ON ;;
         OFF) ;;
-        debug|release) requested_preset=$argument ;;
-        *) requested_preset=$argument ;;
+        *) echo "Usage: $0 [--clean]" >&2; exit 1 ;;
     esac
 done
-
-preset=$(resolve_development_preset "$requested_preset")
 
 if [ "$clean_setup" = "ON" ]; then
     echo "WARNING: Clean setup deletes common/c3, build, and downloaded C3 archives, including local changes in those directories." >&2
@@ -30,14 +25,13 @@ fi
 
 mkdir -p "$project_root/common/lib"
 
-printf '%s\n' "-- Checking C3 toolchain ($preset)"
+printf '%s\n' "-- Checking C3 toolchain"
 "$project_root/.dev/scripts/toolchain.sh" ensure c3c
 "$project_root/.dev/scripts/toolchain.sh" ensure c3fmt
 "$project_root/.dev/scripts/toolchain.sh" ensure c3_ls
 "$project_root/common/c3/c3c" --version >/dev/null
 
 printf '%s\n' "-- Checking C3 dependencies"
-"$project_root/common/c3/c3c" project fetch >/dev/null
+(cd "$project_root" && "$project_root/common/c3/c3c" project fetch >/dev/null)
 
-build_development_project "$project_root" "$preset" all
-printf '%s\n' "-- Setup complete ($preset)"
+printf '%s\n' "-- LMP core setup complete. Run ./run.sh or ./tools/test_protocol.sh to test the protocol."

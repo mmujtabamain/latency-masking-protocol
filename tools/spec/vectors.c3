@@ -98,11 +98,10 @@ fn int main()
 		lmp::Msg empty = { .type = (lmp::MsgType)t };
 		emit(&empty, false);
 	}
-	// A COVERED preview batch: flag 0x80 | element size 5, three elements.
-	lmp::Msg batch = lmp::msg(lmp::MsgType.PREVIEW, 7, 0x0000_0001_0000_0002, 1, 42);
-	batch.flags = (char)(0x80 | 5);
-	batch.payload = payload[:15];
-	emit(&batch, false);
+	// An element preview with flags 0 and a 5-byte element payload.
+	lmp::Msg preview = lmp::msg(lmp::MsgType.PREVIEW, 7, 0x0000_0001_0000_0002, 1, 42);
+	preview.payload = payload[:5];
+	emit(&preview, false);
 	io::printf("\n  ],\n  \"invalid\": [");
 	char[lmp::PACKET_CEILING] out;
 	lmp::Msg hello = lmp::msg(lmp::MsgType.HELLO, 2, 40000, 0x00040408);

@@ -6,42 +6,19 @@ plugins {
 version = "v${project.mod_version}+mc-${project.minecraft_version}"
 group = project.maven_group
 
-// Loom still handles Mojang downloads on a normal network. A prefilled
-// artifact cache also supports networks where libraries.minecraft.net resets.
-def localLibraries = file('.gradle/demo/maven')
 repositories {
 	// Loom adds the essential Minecraft/Fabric maven repos automatically; only add
 	// repositories for the mods you depend on.
-	if (localLibraries.isDirectory()) {
-		removeAll { it instanceof MavenArtifactRepository && it.url?.host == 'libraries.minecraft.net' }
-		def local = maven {
-			url = localLibraries
-			metadataSources { artifact() }
-		}
-		remove(local)
-		addFirst(local)
-	}
-	maven {
-		url "https://api.modrinth.com/maven"
-		content { includeGroup("maven.modrinth") } // Fzzy Config
-	}
-	maven {
-		url "https://maven.terraformersmc.com/releases/"
-		content { includeGroup("com.terraformersmc") } // Mod Menu
-	}
+	maven { url "https://maven.shedaniel.me/" }          // Cloth Config
+	maven { url "https://maven.terraformersmc.com/releases/" } // Mod Menu
 }
 
 loom {
 	splitEnvironmentSourceSets()
 
 	runs {
-		// -PlmpTrace logs every operation's path (Trace.java) in any of these runs.
-		configureEach {
-			if (project.hasProperty("lmpTrace")) vmArg "-Dlmp.trace=true"
-			if (project.hasProperty("lmpSelfTest")) vmArg "-Dlmp.selftest=true"
-		}
-		// Two offline clients for local LMP checks: ./gradlew runClientAlice / runClientBob
-		// (each in its own run directory) against ./gradlew runServer.
+		// Two offline clients for the local demo: ./run_demo.sh (or ./gradlew runClientAlice /
+		// runClientBob) against ./gradlew runServer. -PtileDemo places them side by side.
 		clientAlice {
 			client()
 			name "Client Alice"
@@ -57,14 +34,14 @@ loom {
 			programArgs "--username", "Bob", "--quickPlayMultiplayer", "127.0.0.1:25565"
 		}
 		server {
-			// -PserverHeap=900m: for boxes with a memory limit (tools-speculative-check.sh).
+			// -PserverHeap=900m: for boxes with a memory limit.
 			if (project.hasProperty("serverHeap")) vmArg "-Xmx${project.serverHeap}"
 			runDir "run/server"
 		}
 	}
 
 	mods {
-		"lmp-netplay" {
+		"lmp-mc" {
 			sourceSet sourceSets.main
 			sourceSet sourceSets.client
 		}
@@ -81,10 +58,20 @@ dependencies {
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
 	// Loom 1.17 on MC 26.x no longer remaps mods (Mojang mappings ship deobfuscated),
-	// so mod deps use plain implementation — there is no modImplementation/modApi.
-	implementation "maven.modrinth:fzzy-config:${project.fzzy_config_version}"
-	implementation "net.fabricmc:fabric-language-kotlin:${project.fabric_kotlin_version}"
-	implementation "com.terraformersmc:modmenu:${project.modmenu_version}"
+	// so mod deps use plain configurations — there is no modImplementation/modApi.
+	// Both are optional at runtime and client-only: dedicated servers load without them.
+	// Keep them compile-only for the mod jar, and add them only to the dev client runtime
+	// classpath (run_demo) so the Mod Menu config screen is available there.
+	compileOnly "me.shedaniel.cloth:cloth-config-fabric:${project.cloth_config_version}"
+	compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
+	clientRuntimeOnly("me.shedaniel.cloth:cloth-config-fabric:${project.cloth_config_version}") {
+		exclude group: "net.fabricmc.fabric-api"
+		exclude group: "net.fabricmc", module: "fabric-loader"
+	}
+	clientRuntimeOnly("com.terraformersmc:modmenu:${project.modmenu_version}") {
+		exclude group: "net.fabricmc.fabric-api"
+		exclude group: "net.fabricmc", module: "fabric-loader"
+	}
 
 	// Plain JUnit 5 for Minecraft-free unit tests (these never load Minecraft).
 	testImplementation "org.junit.jupiter:junit-jupiter-api:5.10.0"
@@ -92,30 +79,44 @@ dependencies {
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.10.0"
 }
 
+def lmpHostPlatform = {
+	def os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT)
+	def arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT)
+	def archKey = (arch == "aarch64" || arch == "arm64") ? "aarch64"
+		: (arch == "x86_64" || arch == "amd64") ? "x86_64" : arch
+	if (os.contains("mac") || os.contains("darwin")) return "macos-" + archKey
+	if (os.contains("win")) return "windows-" + archKey
+	return "linux-" + archKey
+}
+
+tasks.register("buildNative") {
+	group = "build"
+	description = "Build and stage the host liblmpjni into build/native/<platform>"
+	doLast {
+		def platform = project.hasProperty("lmpNativePlatform")
+			? project.property("lmpNativePlatform").toString() : lmpHostPlatform()
+		def script = file("../../protocol/ffi/build_native.sh")
+		if (!script.exists()) {
+			throw new GradleException("Missing native build script: ${script}")
+		}
+		def outRoot = layout.buildDirectory.dir("native").get().asFile
+		outRoot.mkdirs()
+		def process = new ProcessBuilder("bash", script.absolutePath, outRoot.absolutePath, platform)
+			.inheritIO()
+			.start()
+		def status = process.waitFor()
+		if (status != 0) {
+			throw new GradleException("protocol/ffi/build_native.sh failed with exit code ${status}")
+		}
+	}
+}
+
 test {
 	useJUnitPlatform()
-}
-
-// The headless two-client check: two bots join a running server with the mod (./gradlew runServer)
-// over the real game protocol and check that LMP routes, direct previews and revocation work.
-tasks.register("botCheck", JavaExec) {
-	group = "verification"
-	description = "Two headless LMP bots against a running server: ./gradlew botCheck --args='127.0.0.1 25565'"
-	classpath = sourceSets.test.runtimeClasspath
-	mainClass = "com.mmujtabamain.lmpnetplay.bot.LmpBotCheck"
-	workingDir = file("run/bot")
-	doFirst { file("run/bot").mkdirs() }
-}
-
-// Whole actions between two bots, one with the mod's hidden server (tools-speculative-check.sh).
-tasks.register("speculativeCheck", JavaExec) {
-	group = "verification"
-	description = "Two bots against a running server: actions show early, once, and end as the server says"
-	classpath = sourceSets.test.runtimeClasspath
-	mainClass = "com.mmujtabamain.lmpnetplay.bot.SpeculativeCheck"
-	maxHeapSize = "700m"
-	workingDir = file("run/bot")
-	doFirst { file("run/bot").mkdirs() }
+	def nativeDir = project.hasProperty("lmpNativeDir") ? project.property("lmpNativeDir") : null
+	if (nativeDir != null) {
+		systemProperty "lmp.native.dir", nativeDir.toString()
+	}
 }
 
 processResources {

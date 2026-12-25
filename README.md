@@ -1,255 +1,141 @@
 # Latency Masking Protocol
 
-A small C3 client/server world built on the `gpui` bindings. The server owns
-one box per connected client in a 1000 × 1000 world. The client camera follows
-its own box as it moves with WASD or the arrow keys.
+The Latency Masking Protocol (LMP) is a transport-independent C3 core for speculative
+delivery. A publisher sends each operation to the authoritative server and, when it holds a
+direct grant, may also send a preview to an interested subscriber. The subscriber shows
+previews provisionally and settles them when the server's verdict or coverage arrives. The
+server remains the only authority.
+
+This repository's root is the LMP protocol core, its C ABI and its protocol tooling.
+Runnable consumers live under `examples/`.
+
+## Protocol model (wire version 4)
+
+The core is sans-I/O: it never reads a clock, opens a socket or knows application state.
+An adapter hands it bytes and monotonic timestamps and drains its outbox.
+
+- Every operation is an **element** identified by `(publisher session, stream, sequence)`.
+- **Submissions** go upstream on stream channels; the server answers each with a **verdict**
+  (accepted with a digest, or rejected) or canonical outcome.
+- Ordered element streams settle by **coverage**: a snapshot, checkpoint or coverage record
+  covers every sequence at or below a watermark, so consumers replay only the pending
+  elements above it.
+- **Grants** authorize previews on direct peer links or server-relayed previews; the server
+  issues, transfers and revokes them, and receivers validate previews against grants and
+  coverage.
+- The core keeps only validation watermarks, grants and bounded diagnostics. Consumers own
+  their preview/element stores and reconciliation state.
+
+Wire version 4 uses `0x4c4d5004` as connect data (`0x4c4d5084` on peer links) and five ENet
+channels: input, snapshot, preview/relay, control and element events. The normative wire
+specification is [docs/spec/lmp.md](docs/spec/lmp.md) with conformance vectors in
+`docs/spec/`, and the working guide is [docs/lmp.md](docs/lmp.md). The full discovery policy
+(`lmp_full`) lives in `protocol/src/full/`.
 
 ## Repository layout
 
-| Directory | Contents |
+| Path | Contents |
 | --- | --- |
-| `protocol/src/` | Transport-independent LMP core, using only the C3 standard library |
-| `protocol/test/` | Protocol tests and deterministic simulations |
-| `examples/netplay/` | Client, server, bot, game rules, ENet adapter and demo tests |
-| `examples/mc-mod/` | LMP Netplay: the same idea as a Minecraft 26.4 Fabric mod, with a pure-Java LMP ([README](examples/mc-mod/README.md)) |
-| `docs/spec/` | The LMP wire specification and the codec's conformance vectors |
-| `common/assets/` | Shared fonts and runtime assets |
-| `common/bindings/` | C3 bindings for ENet and GPUI |
-| `common/native/`, `common/vendor/` | Native host build scripts, patches and upstream dependencies |
-| `common/c3/`, `common/lib/` | Local toolchain installed by setup and C3 libraries |
-| `common/test/` | Binding and native host tests |
-| `tools/` | Scale harness, benchmarks, evaluation, packaging and verification |
+| `protocol/src/` | Transport-independent LMP core (`lmp`) and full discovery policy (`lmp_full`), using only the C3 standard library |
+| `protocol/test/` | Deterministic protocol tests and in-memory simulations |
+| `protocol/ffi/` | Core-only flat C ABI, JNI shim and native build script |
+| `docs/spec/` | Wire specification and codec conformance vectors |
+| `docs/lmp.md`, `docs/plan/`, `docs/eval/` | Working guide, design plan and evaluation report |
+| `docs/architecture.md`, `docs/abi.md`, `docs/packaging.md`, `docs/performance.md` | GPUI bindings, ABI, packaging and performance notes |
+| `common/bindings/` | C3 bindings for ENet and GPUI used by consumers |
+| `common/test/` | Binding and native host tests (compiled by consumer projects) |
+| `common/native/`, `common/vendor/`, `common/assets/` | Native GPUI host build scripts, patches, vendored ENet/GPUI and shared assets |
+| `common/c3/`, `common/lib/` | Project-local C3 toolchain installed by setup and C3 libraries |
+| `examples/netplay/` | Standalone ENet/GPUI client, server, bot and evaluation tools; see [examples/netplay/README.md](examples/netplay/README.md) |
+| `examples/mc-mod/` | Minecraft integration using the core C ABI (`protocol/ffi`); see `examples/mc-mod/README.md` |
+| `tools/` | Protocol test runner, spec vector source, scale harness and GPUI bindings/packaging tooling |
+| `.dev/scripts/` | C3 toolchain setup and editor helpers |
 
-Run commands from the repository root. The root `project.json` builds all targets
-and collects the three test suites. Run `./tools/test_protocol.sh` to test LMP
-without building ENet, GPUI or the demo. Setup and run scripts copy shared assets
-beside the executables in `build/<preset>/`.
+Root `project.json` builds only `protocol/src/**` and tests `protocol/test/**`, plus the
+`scale` target from `tools/scale/`. It does not compile ENet, GPUI or either example.
 
-## Runnable executables
+## Setup and protocol tests
 
-Download the archive for your platform from the [v0.1.0 release](https://github.com/mmujtabamain/latency-masking-protocol/releases/tag/v0.1.0).
-GitHub Actions builds archives for Linux x86-64 (Ubuntu 24.04), macOS on Apple
-Silicon, and Windows x86-64. Each archive contains the server, client, and
-their GPUI runtime. Open two terminals in the extracted folder and start the
-server in one and the client in the other.
+Install the project-local C3 toolchain (`common/c3/c3c`, `c3fmt`, `c3_ls`) and fetch C3
+dependencies:
 
 ```sh
-./server --headless
-./client
+./setup.sh
 ```
 
-On Windows, use `./server.exe --headless` and `./client.exe` in PowerShell.
-Omit `--headless` to open the server window.
+`setup.sh` only prepares the C3 toolchain and dependencies for the protocol core. It does
+not build examples or stage GPUI assets. Use `./setup.sh --clean` to discard `common/c3/`,
+`build/` and downloaded toolchain archives and start fresh.
 
-## Targets
+Run the protocol tests:
 
-- `server` — authoritative ENet server. Opens a GPUI window by default and
-  shows the shared world. Pass `--headless` to run without a window.
-- `client` — GPUI connect form and world view. `--mode server|relay|mesh|random|adaptive`
-  chooses how remote movement is previewed (see [docs/lmp.md](docs/lmp.md)).
-- `bot` — headless scripted client for trials: same network path as the client,
-  seeded movement scripts, JSON-lines traces.
-- `scale` — in-memory discovery scale harness (10 to 10,000 sessions).
+```sh
+./run.sh                  # same as ./tools/test_protocol.sh
+sh tools/test_protocol.sh
+common/c3/c3c test        # root project, protocol tests only
+```
 
-The Latency Masking Protocol (LMP) itself lives in `protocol/src/`: a sans-I/O core
-shared by the server, the client and the bot. [docs/lmp.md](docs/lmp.md) explains
-the protocol, the modes, the trial tools and the milestone gates;
-[docs/eval/report.md](docs/eval/report.md) is the evaluation report.
+`./tools/test_protocol.sh` compiles `protocol/src` and `protocol/test` without ENet or GPUI
+and currently runs 51 deterministic tests. Build or run the discovery scale harness with:
+
+```sh
+./run.sh scale
+# or
+common/c3/c3c build scale && ./build/scale/scale
+```
+
+`tools/spec/vectors.c3` regenerates the codec conformance vectors and
+`tools/check_semantics.py`, `tools/gen/`, `tools/check_abi.sh`, `tools/package.sh` and
+`tools/patch_macho.py` are GPUI binding/packaging tools. They operate on
+`common/bindings/gpui` and the native host; the example project compiles the binding tests
+in `common/test/`.
+
+## Examples
+
+### Netplay demo
+
+`examples/netplay` is a self-contained C3 project consuming the core over ENet with a GPUI
+window. It owns its project file, build directory, runner, presets, tests and tools.
+
+```sh
+cd examples/netplay
+./setup.sh
+./run.sh server          # GUI server on 127.0.0.1:8080
+./run.sh client          # client with a connect form
+sh tools/test_net.sh     # build server/client/bot/scale and run netplay tests
+```
+
+See [examples/netplay/README.md](examples/netplay/README.md) for modes, run presets,
+per-client LMP, server options, evaluation tools and milestone gates. The release archives
+published from this repository package the netplay example executables and the GPUI runtime.
+
+### Minecraft mod
+
+`examples/mc-mod` is a separate Gradle project that talks to the LMP core through the C ABI
+and JNI shim under `protocol/ffi/`. See `examples/mc-mod/README.md`.
 
 ## GPUI bindings
 
-The `gpui` module under `common/bindings/gpui/` provides a fluent C3 API over the
-vendored GPUI.NET native host. Applications construct native elements in C3;
-the host performs layout, text shaping, painting, and window management.
-
-Build the native host once with `./common/native/build_host.sh`, then run either
-target with `./run.sh`.
+The `gpui` module under `common/bindings/gpui/` provides a fluent C3 API over the vendored
+GPUI.NET native host. Applications construct native elements in C3; the host performs
+layout, text shaping, painting and window management. Build the native host once with
+`./common/native/build_host.sh` before running a GUI consumer.
 
 - [docs/architecture.md](docs/architecture.md)
 - [docs/abi.md](docs/abi.md)
 - [docs/packaging.md](docs/packaging.md)
 - [docs/performance.md](docs/performance.md)
 
-## Build and run
+## Toolchain and editors
 
-```sh
-./setup.sh
-./run.sh server          # GUI server on 127.0.0.1:8080
-./run.sh server -- --headless
-./run.sh client          # client with a connect form
-```
-
-Run the client with an optional prefilled address:
-
-```sh
-./run.sh client -- 127.0.0.1 8080
-./run.sh client -- 127.0.0.1 8080 --connect   # skip the form
-```
-
-Pass `release` as the preset for an optimized build:
-
-```sh
-./run.sh server release -- --headless
-./run.sh client release
-```
-
-### Per-client LMP
-
-Choose **Movement mode** on the connection form or open **Debug** in any client,
-including a preset window. Changing mode rejoins only that client with a new
-player ID and spawn position. Selecting the current mode leaves it connected.
-
-| Mode | How this client receives remote movement |
-| --- | --- |
-| Server (LMP off) | Authoritative snapshots only |
-| Relay | The server forwards eligible inputs as they arrive, then confirms movement in snapshots |
-| Adaptive (default) | Direct peer previews when faster, otherwise server snapshots |
-
-Use `--mode server`, `--mode relay`, or `--mode adaptive` to choose the initial mode.
-`--no-lmp` means Server. Clients launched in Mesh or Random also retain that option.
-
-### Run presets
-
-Run presets start a local server and several automatically connected clients in
-a tiled desktop layout. Client grids are written as columns × rows. Without a
-`server-` prefix the server is headless; with it, the server window occupies the
-full-height first column.
-
-| Command | Server window | Layout |
-| --- | --- | --- |
-| `./run.sh --2x1` | headless | 2 clients side by side |
-| `./run.sh --2x2` | headless | 4 clients in a 2 × 2 grid |
-| `./run.sh --3x2` | headless | 6 clients in a 3 × 2 grid |
-| `./run.sh --server-1x2` | left column | 2 clients stacked on the right |
-| `./run.sh --server-2x2` | left column | 4 clients in a 2 × 2 grid on the right |
-
-Add `--spatial` to any preset to assign interest cells automatically as players move.
-For example, run `./run.sh --server-2x2 --spatial` and open **Network → Interests**
-to see the 5 × 5 cell grid. Presets use one global group by default.
-
-Add `release` after a preset name for an optimized build, and use
-`./run.sh --list` to print the available presets. LMP is on by default: preset
-clients run in `adaptive` mode. Name another mode after the preset
-(`./run.sh --server-1x2 relay`, `mesh` or `random`; `release relay` works too), or
-`no-lmp` to run them server-only, where remote players move only when the
-server's snapshots do and a large processing delay shows in full. A single client
-takes `--mode <mode>` or `--no-lmp` the same way. The launcher fits the grid to
-the usable area of the active desktop (excluding the macOS menu bar and Dock,
-the Windows taskbar, or the X11 work area) and stops the server when all client
-windows close or on Ctrl-C. Logs and a `state.json` placement report are
-written to `.tmp/presets/<preset>/`.
-
-Clients start one at a time and the launcher waits for each to join before
-opening the next, so window focus ends on the last client (the bottom-right
-slot). On Windows and X11 the launcher also enforces the final outer frame
-rectangle and activates that last window directly; on X11 it sends the EWMH
-move/resize and active-window requests and corrects for the window manager's
-decoration handling. `python3 tools/test_run_presets.py` checks every preset's
-window count, placement, focus, join logs and shutdown cleanup.
-
-On Wayland desktops that also provide XWayland, presets use X11 so window
-placement can be enforced. Pure Wayland does not allow applications to position
-top-level windows; clients still launch, but the compositor chooses their
-positions.
-
-Manual commands:
-
-```sh
-common/c3/c3c build server
-common/c3/c3c build client
-common/c3/c3c test
-```
-
-## Server options
-
-```text
-server [--headless] [--bind <address>] [--port <port>] [--window <x> <y> <w> <h>]
-       [--processing-delay <ms>] [--trace <file>] [--spatial]
-       [--impair server[:<port>][@<start ms>]=<delay ms>[/<jitter ms>[/<loss %>]]]...
-```
-
-`--spatial` derives movement interests from 200 × 200 cells; `--impair` injects
-seeded delay, jitter and loss beneath ENet for trials; `--trace` writes a
-JSON-lines trace.
-
-Defaults are `127.0.0.1:8080`. Use `--bind 0.0.0.0` to accept connections from
-other machines. The server assigns each client an ID, spawn position, and color.
-The port uses UDP. A disconnect event frees the player slot, and ENet
-detects unreachable peers through its timeout mechanism. Use matching client
-and server builds. Older HTTP releases are incompatible with this protocol.
-
-## Controls
-
-- `W` / up, `S` / down, `A` / left, `D` / right move the client's own box.
-- The local box stays centered with a white border as the grid scrolls.
-- Edge markers show the direction and ID of players outside the view.
-- Close the window to leave.
-
-Movement starts and stops on the next 60 Hz input tick. The client immediately
-predicts its own position and replays unacknowledged directions from each
-confirmed position. Remote players interpolate on a timeline two snapshots
-behind the server. The server window draws the current simulation directly.
-
-On the client, **Show server positions** outlines the latest received
-coordinates. The gap between an outline and its box shows how far prediction
-or remote interpolation differs from the latest snapshot.
-
-**Sending delay** and **Receiving delay** independently hold outgoing and incoming
-datagrams on both server and direct peer connections. ENet measures these delays in
-its round trips. **Processing delay** defers admission and movement on the server.
-Each control accepts 0 to 2000 ms. Large combined delays can trigger timeouts.
-
-## ENet networking
-
-ENet 1.3.18 is compiled into both executables from `common/vendor/enet/` using the
-C3 bindings in `common/bindings/enet/`. Building requires a C compiler. No separate
-ENet installation or runtime library is required.
-
-The server owns one player per connected peer, up to 32. It simulates at
-60 Hz and sends independent snapshots at 30 Hz. Client and server use the same
-movement function, with a speed of 210 world units per second and normalized
-diagonals. The server allows one movement step per player per tick.
-
-| ENet channel | Delivery | Payload |
-| --- | --- | --- |
-| 0 | Unreliable, sequenced | Newest input sequence and up to six consecutive directions |
-| 1 | Unreliable, sequenced | Server tick and absolute world with per-player coverage |
-| 2 | Unreliable, unsequenced | LMP previews (direct or server-relayed) and RTT probes |
-| 3 | Reliable, ordered | LMP control: membership, discovery, grants, timing, recovery |
-| 4 | Reliable, ordered | LMP generic event submissions and canonical outcomes |
-
-Connect data identifies protocol version 3 (`0x4c4d5003`); peer-to-peer links
-use `0x4c4d5083`. Inputs carry a 64-bit sequence followed by one byte per
-direction, oldest first. The byte is `(dx + 1) * 3 + dy + 1` for components in
-−1, 0, 1. Clients repeat recent unacknowledged commands. The server ignores
-duplicates, skips gaps beyond the history window and identifies the player by
-peer. It never accepts client coordinates. If input runs out, movement stops.
-
-Snapshots contain a 32-bit recipient ID, a 64-bit server tick and one record per
-player: 32-bit ID, two 16-bit coordinates at 1/64 world unit precision and the
-64-bit input sequence the server has consumed through (its coverage). Integers
-use network byte order. Colors derive from IDs. A 32-player snapshot is 524
-bytes before transport headers. Losing a snapshot does not affect decoding the
-next one. Channels 2 to 4 carry the LMP envelope described in
-[docs/lmp.md](docs/lmp.md).
-
-To verify a running server without opening a window, use
-`./client --probe 127.0.0.1 8080`. The probe joins, sends two moves, checks
-the acknowledged position and disconnects.
-
-## Toolchain
-
-The project-local compiler, formatter, and language server live in `common/c3/`:
+The project-local compiler, formatter and language server live in `common/c3/` after
+`./setup.sh`:
 
 - `common/c3/c3c`
 - `common/c3/c3fmt`
 - `common/c3/c3_ls`
 
-Run `./setup.sh` to download and install them. Setup unpacks the latest
-precompiled release archives into `common/c3/`.
-
-On macOS, if an archive was downloaded through a browser, approve the unpacked
-binaries once before running them:
+On macOS, if an archive was downloaded through a browser, approve the unpacked binaries once:
 
 ```sh
 xattr -d com.apple.quarantine /path/to/repo/common/c3/c3c
@@ -257,36 +143,16 @@ xattr -d com.apple.quarantine /path/to/repo/common/c3/c3fmt
 xattr -d com.apple.quarantine /path/to/repo/common/c3/c3_ls
 ```
 
-## Development
+`setup.sh` is repeatable. `--clean` deletes `common/c3/`, `build/` and downloaded toolchain
+archives; source files and `.git` remain intact.
 
-On macOS, install the Xcode command line tools.
-
-```sh
-./setup.sh
-./run.sh server
-```
-
-`common/c3/c3fmt --help` and `common/c3/c3_ls --version` work after setup.
-
-`setup.sh` is repeatable machine setup. `run.sh` builds and runs one target
-with `build/<preset>/` as its working directory; run presets are orchestrated
-by `.dev/scripts/run_preset.py`. Setup without `--clean` reuses `common/c3/`, fetched
-libraries, and build output. `--clean` discards `common/c3/`, `build/`, and
-downloaded toolchain archives and downloads the compiler fresh.
-
-## Editors
-
-Both editors use the repository-local binaries in `common/c3/`; no PATH changes or
-global tool installs are required. Run `./setup.sh` first so `c3c`, `c3fmt`,
-and `c3_ls` exist.
-
-The integrations are vendored under `.dev/editors/lmp/`:
+The editor integrations are vendored under `.dev/editors/lmp/`:
 
 - `.dev/editors/lmp/c3-zed-integration/`
 - `.dev/editors/lmp/c3-vscode-integration/`
 
-The tracked `.zed/` and `.vscode/` directories provide identical build, run,
-test, format, and debug workflows.
+The tracked `.zed/` and `.vscode/` directories provide build, test, format and debug
+workflows for the protocol core (`run.sh` and `tools/test_protocol.sh`, scale target).
 
 ### Zed
 
@@ -294,14 +160,8 @@ test, format, and debug workflows.
 2. Choose `Install Dev Extension` and select
    `.dev/editors/lmp/c3-zed-integration/` (or run
    `./.dev/scripts/editors.sh zed-path` to print the absolute path).
-3. Uninstall the registry `C3` extension if it is installed. Both extensions
-   register the `c3` language, and duplicates produce conflicting syntax and
-   language server behavior.
-
-The extension supplies syntax highlighting, `c3_ls` integration, outline, text
-objects, and bracket matching. `.zed/settings.json` enables format on save with
-`c3fmt`, and `.zed/tasks.json` provides the build, run, test, format, and setup
-tasks. `.zed/debug.json` starts CodeLLDB on the debug executable.
+3. Uninstall the registry `C3` extension if it is installed. Both extensions register the
+   `c3` language, and duplicates produce conflicting syntax and language server behavior.
 
 ### VS Code
 
@@ -312,58 +172,34 @@ tasks. `.zed/debug.json` starts CodeLLDB on the debug executable.
    ./.dev/scripts/editors.sh install-vscode
    ```
 
-2. Uninstall the official `c3.vscode-c3` extension. Both extensions register
-   the `c3` language and would otherwise fight over the language client.
+2. Uninstall the official `c3.vscode-c3` extension. Both extensions register the `c3`
+   language and would otherwise fight over the language client.
 3. Open the repository. `.vscode/settings.json` points the extension at
-   `common/c3/c3_ls`, `common/c3/c3c`, and `common/c3/c3fmt`; `.vscode/tasks.json` and
-   `.vscode/launch.json` provide the same workflows as Zed.
-
-The extension also supports workspace-relative paths in `c3.lsp.path`,
-`c3.lsp.compilerPath`, `c3.format.path`, and `c3.stdlib-path`, including
-`${workspaceFolder}`, `${workspaceRoot}`, `~`, and relative paths. When those
-settings are empty it prefers `<workspace>/common/c3/` and falls back to a managed
-download outside this repository.
-
-`./.dev/scripts/editors.sh build-vscode` runs `npm ci` and `npm run build`,
-writing `.dev/editors/lmp/c3-vscode-integration/c3-vscode-integration.vsix`.
+   `common/c3/c3_ls`, `common/c3/c3c` and `common/c3/c3fmt`.
 
 ## Dependencies
 
-Edit `project.json` (`"dependencies"` and `"dependency-search-paths"`) to add
-C3 libraries, then run `common/c3/c3c project fetch <library>` or `./setup.sh`.
-Installed `.c3l` libraries reside in `common/lib/`.
-For a fresh setup from clean downloads, run `./setup.sh --clean`.
-**Warning:** this deletes `common/c3/` and `build/`, including local changes inside
-those directories. Source files and `.git` remain intact. Use
-`./setup.sh release --clean` for a clean release setup.
+Edit root `project.json` (`"dependencies"` and `"dependency-search-paths"`) to add C3
+libraries for the core, then run `common/c3/c3c project fetch <library>` or `./setup.sh`.
+Installed `.c3l` libraries reside in `common/lib/`. The netplay example has its own
+`examples/netplay/project.json` and dependency-search path; its setup fetches its
+dependencies separately.
 
-## Git
+## Releases and Git
 
-Releases are built from `main`. From the main commit you want to release,
-create a tag that matches the version in `project.json`.
+Releases are built from `main`. From the main commit you want to release, create a tag that
+matches the version in root `project.json`:
 
 ```sh
 git tag -a v0.1.0 -m "Release v0.1.0"
 git push --atomic origin main v0.1.0
 ```
 
-If the commit is already on GitHub, push the tag and run **Release executables**
-on `main` from the Actions tab. The workflow publishes the GitHub release
-after all three platforms build and pass the tests.
-
-On `staging`, changes to release tooling run **Test release packages on
-staging**. Its artifacts include the built archives, logs, and Linux and
-Windows window captures.
-
-The **Verify released executables** workflow downloads the published packages,
-tests the headless server on all three platforms, and runs the GUI client and
-server together on Linux and Windows. Its verification artifacts contain the
-two window screenshots for each GUI platform and the process logs.
-
-GitHub Actions validates this project on macOS and Linux. Import
-`.github/rulesets/protect-main.json` in GitHub Settings → Rules → Rulesets
-to require the `Required validation` check before merging into `main`.
-Tracking the JSON alone does not activate branch protection.
+GitHub Actions validates the protocol core on macOS and Linux, builds and tests the netplay
+example from `examples/netplay`, and publishes archives containing the netplay server,
+client, GPUI runtime and shared assets. On `staging`, changes to release tooling run **Test
+release packages on staging**; **Verify released executables** downloads the published
+packages and smoke-tests them on all three platforms.
 
 If no repository exists, run inside this project:
 
@@ -376,6 +212,5 @@ git commit -m "Initial commit"
 git remote add origin <repository-url>
 ```
 
-For an existing repository, use `git remote -v` to inspect the remote. Use
-`git remote set-url origin <repository-url>` to change it, or
-`git remote add origin <repository-url>` when none exists.
+For an existing repository, inspect the remote with `git remote -v` and update it with
+`git remote set-url origin <repository-url>`.

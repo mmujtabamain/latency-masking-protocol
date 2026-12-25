@@ -1,244 +1,313 @@
-# LMP Netplay (Minecraft 26.4, Fabric)
+# LMP MC
 
-The Minecraft version of `examples/netplay`: players close to each other see each other's
-movement early, sent straight from client to client over LMP, while the server stays the only
-authority. It is a server and client mod in one jar, with a pure-Java LMP implementation
-(no C3) that follows [docs/spec/lmp.md](../../docs/spec/lmp.md).
+Fabric mod integration for the reduced LMP client-preview surface.
 
-## How it works
+- **Minecraft:** 26.4.1 (Fabric Loader 0.20.1, Fabric API 0.170.0+26.4.1, Loom 1.19.7)
+- **Java:** 25
+- **Mod id:** `lmp-mc`
+- **Package:** `com.mmujtabamain.lmpmc`
+- **Entrypoints:** `LmpMc`, `com.mmujtabamain.lmpmc.client.LmpMcClient`
+- **Optional client config deps:** Cloth Config (`26.4.173`) + Mod Menu (`22.0.0-rc.3`)
+  are `compileOnly`; dedicated servers and bare clients load without them.
 
-- **Upstream**: LMP records travel inside Minecraft's own play connection, as the custom
-  payload `lmp-netplay:lmp` (spec 10.2). Nothing changes for players without the mod.
-- **Who is close**: Minecraft's entity tracking. When player A starts tracking player B, A
-  subscribes to B; when tracking stops, the subscription and any direct route go.
-- **Direct links**: the server introduces the two clients; the one with the lower session id
-  dials the other over TCP on Minecraft's own Netty event loops and framing. They exchange a
-  Peer hello, measure the round trip with three probes, and the server grants a route each way
-  when the direct path saves at least 10 ms (spec 9).
-- **Packet timing**. After Minecraft queues a gameplay packet on the client thread, LMP
-  publishes changed public state. An idle heartbeat keeps the stream active. The original
-  packet stays on the server connection. The 40-byte player state can carry up to five
-  block changes from Minecraft's local prediction handler.
-- **World prediction**. A peer can preview a nearby block edit in a loaded chunk when
-  the original state agrees. The collision shape changes with the block. A vanilla block
-  update settles the edit. Coverage without a matching update, expiry or tracking loss
-  restores the original state. Local interactions take priority. Block entities, additional
-  writes beyond the limit, drops and server-side simulation use vanilla networking.
-- **Decided operations** (spec 9.8). Actions that need a yes or no go through one general layer.
-  LMP names the operation to the server right before vanilla's packet and previews it to nearby
-  players. Their client shows it through vanilla's normal packet handler. The server answers
-  accepted or rejected when it handles the real packet, and nothing is shown twice whichever
-  arrives first. Punching is the first kind. A new one needs a rule in `ClientOperations` and a
-  scope around vanilla's handler on the server (`ServerPunchMixin`); the rest is `lmp/Operations`.
-- **Settling**. Each preview has a sequence (`lmp-netplay:seq`). After the vanilla entity
-  update the server sends COVERAGE to settle that sequence and earlier ones. The receiving client moves the other
-  player to the newest unsettled direct action. Vanilla updates still advance the position
-  codec. When coverage catches up, matching targets need no animation and differences correct
-  the displayed pose. Swings that come from using an item or placing a block stay vanilla.
-- **Safety**: a preview is only shown if its grant, publisher, link and membership generation
-  all match (spec 9.6); peers can never send authority.
+## Wiring
 
-| Package | What it holds |
+- **Native core (ABI v3):** `com.mmujtabamain.lmpmc.natives.NativeLmp` declares the JNI surface,
+  `NativeLoader` loads the staged host `liblmpjni`, and `CoreClient` / `CoreServer` are thin
+  owner-thread wrappers that drain native outboxes/events/submissions into bounded Java queues.
+  `CoreServer` also exposes `setTiming` / `advertiseTiming` wrappers over
+  `lmp_server_set_timing` / `lmp_server_advertise_timing`.
+- **Client events** come from immutable snapshots taken at the start of a vanilla send.
+  At send return, `PreviewPacketFilter` dispatches registered serverbound packets on the
+  client thread. The asynchronous capture worker is outside the publication path.
+- **Publication** uses the LMP element-stream records. The vanilla action goes first, then
+  `core.publish` queues the LMP `SUBMIT` record upstream on the ordered game TCP connection
+  inside `lmp-netplay:lmp` framing and sends the matching `PREVIEW` to every granted subscriber
+  on ordered TCP peer links. The core assigns the per-publisher, per-stream sequence. A newly
+  subscribed viewer never needs to replay a previous click to receive the next one.
+- **Reconciliation** is consumer-owned: one bounded `PacketReconciler` per play session. The key
+  is `(publisher entity ID, stream, sequence)`. Successful application records the affected
+  fields and immutable preview bytes. Vanilla updates maintain the latest authoritative
+  values independently. An accepted verdict removes the packet without a second write.
+  Rejection, client-side preview expiry, discard or route loss restores the current server
+  values only for fields still owned by that packet. Explicit teleports take priority.
+  LMP `VERDICT`, `COVERAGE` and `DISCARD` events filter late arrivals independently of the
+  per-packet verdict; the core stores no preview or rollback state.
+- **Server:** `ServerLmp` / `LmpServerSession` run one `CoreServer` per server run, connect and
+  disconnect players, feed upstream `lmp-netplay:lmp` records from the typed play receiver on the
+  server thread, poll validated `SUBMIT` submissions each tick and answer them with
+  `ServerPreviewValidator` outcome checks and SHA-256 digest verdicts, derive player tracking
+  interest from Fabric's `EntityTrackingEvents` (clientbound player spawn packets may be
+  bundled, so packet capture is only a fallback), apply adaptive saving-based direct-preview
+  admission (plus mesh/random mode support and caps), emit per-stream coverage at tick end,
+  and drain outbox records to each player's `LmpPayload`. Stream 2, server relay and gameplay
+  simulation are not wired.
+
+## Minecraft event binding
+
+Use this build on both clients and the server. Element streams 1, 3 and 4 are bound through
+the LMP `SUBMIT`, `PREVIEW`, `VERDICT` and `COVERAGE` records carried inside the single
+`lmp-netplay:lmp` payload (channel byte plus one LMP record). Tagged player actions select the
+effect; the stream sizes are fixed by the core (40/12/123 bytes). Vanilla remains responsible
+for all gameplay effects.
+
+| Captured event | Peer preview |
 | --- | --- |
-| `lmp` | The protocol: codec, record types, `LmpServer`, `LmpClient` (no Minecraft imports) |
-| `net` | The payloads and `PeerNet` (direct links on Minecraft's Netty) |
-| `action` | Player state and optional block changes |
-| `server` | Server side: sessions, tracking as interest, coverage, logging |
-| `client` | Client side: publishing, applying direct actions, the HUD overlay, mixins, config |
+| Move player | Position and rotation via vanilla interpolation on stream 1 |
+| Use item, use on block, player action | Predicted block on stream 3 when the vanilla action sequence matches |
+| Held slot, use, interaction, player action | Changed use flags and hands on stream 4 |
+| Player input | Shift press or release, including when stationary |
+| Punch | One main-hand attack animation per punch packet |
+| Use item, use on block, interact | Interaction animation for the indicated hand |
 
-## Run it
+Stream 4 retains the 123-byte status format. Discrete actions use a first byte of
+`0x80` (sneak), `0x81` (stand), `0x82` (punch), `0x83` (main-hand use) or
+`0x84` (off-hand use) followed by 122 zero bytes. A use packet can predict a swing
+that vanilla declines. The server checks whether the corresponding handler actually
+started a new swing. The client suppresses matching vanilla swing echoes while the
+preview is pending. Damage, inventory changes and other side effects stay with vanilla.
 
-Needs JDK 25.
+The server polls each validated LMP `SUBMIT` for the player's preceding vanilla action and
+answers with `lmp_server_verdict`. On the wire the LMP `VERDICT` record carries the stream,
+publisher session, sequence, accepted flag and length-prefixed digest. An empty digest rejects
+the preview. Success carries the SHA-256 digest of the checked submitted element so a different
+peer payload cannot pass under that ID. The verdict contains no rollback state. Core events feed
+the consumer policy: `PREVIEW` applies a provisional element, `VERDICT` confirms or restores it,
+`COVERAGE` advances the watermark and `DISCARD` drops provisional state. Pending previews expire
+client-side after eight seconds. No `lmp-netplay:seq` marker or `lmp-mc:verdict` payload is
+registered.
 
-To run the local demo, read the [Minecraft EULA](https://aka.ms/MinecraftEULA).
-If you agree, create `run/server/eula.txt` containing `eula=true` and run
-`./run_demo.sh` from this directory. It starts a loopback-only server and
-tiles Alice and Bob on the primary display. Press Ctrl+C to stop the demo.
-Logs are under `run/demo/`. The launcher creates local offline server settings
-on first use and checks existing settings before starting.
-
-`./run_demo.sh --trace` also logs every operation's path through both clients and the server
-(types, sequences and times only) and packs the logs into `run/demo/lmp-trace.tar.gz` on exit.
-
-With dependencies already cached, `./run_demo.sh --cached` skips asset downloads
-and runs Gradle offline. Missing sounds and other assets will be unavailable
-until a normal online run completes.
-
-```sh
-./gradlew runServer            # dedicated server with the mod (run/server; accept the EULA there)
-./gradlew runClientAlice       # offline client "Alice", joins localhost:25565
-./gradlew runClientBob         # offline client "Bob"
-./gradlew build                # the mod jar in build/libs, for a real server and clients
-```
-
-The local server needs `online-mode=false` for the offline clients. Walk the two players near
-each other: the overlay at the top left shows `● direct` for a player whose movement arrives
-over a direct route, `◐ relay` through the server relay, `○ server` otherwise, with the route count and the measured lead.
-
-## How another player's action shows early
-
-Every client is a *speculative server*; the real one has the final say. With LMP on, the mod
-starts Minecraft's own server inside the client, in the background (a few seconds, once per join).
-It has an empty, frozen world and does nothing by itself.
-
-1. Alice breaks a block. Her client sends vanilla's packet to the server as always, and the same
-   packet as an LMP operation to Bob.
-2. Bob's hidden server gets the blocks around it as Bob's client has them, runs Alice's packet
-   under vanilla's rules, and Bob's client plays what comes out at once: blocks, particles,
-   sounds, swings. Bob never takes a result from Alice.
-3. The real server's results arrive. Events already shown are not played again, missing ones are,
-   and its blocks replace any that differ.
-
-Only the immediate result shows early. Item drops, damage, entities, flowing water and anything
-else that comes later wait for the real server; so does everything until the hidden server is
-ready, or if it cannot start. No chunk is loaded or sent by LMP, and the server shares nothing it
-would not send a vanilla client.
+To add a vanilla trigger for an existing effect, register its snapshot class in
+`PreviewPacketFilter`. New types of effects also need an encoding, a client display
+adapter and a server outcome check. All effects use the same pending packet queue.
 
 ## Settings
 
-Fzzy Config, in Mod Menu (LMP Netplay) and in `config/lmp-netplay/{client,server}.toml`. Every
-setting applies at once, without rejoining. Server settings are synced to each client's screen;
-operators can change them from it.
+The Minecraft-free, thread-safe models (`com.mmujtabamain.lmpmc.config`) are validated and
+persisted atomically as JSON under the Minecraft config directory:
 
-Or in game: `/config client` and `/config server` list the settings with their values and
-ranges; `/config client lmp false` or `/config server processingDelayMs 1000` sets one
-(tab completes names and values). `/config server …` needs an operator; it also works from the
-server console.
+- Client: `config/lmp-mc/client.json`
+- Server (dedicated and integrated): `config/lmp-mc/server.json`
 
-| Client | |
-| --- | --- |
-| `lmp` | On (default): direct previews where faster, the server relay where there is no route. Off: vanilla display only |
-| `showServerHitboxes` | Draw a cyan hitbox at each remote player's last server position (off by default). Enable with `/config client showServerHitboxes true`. |
-| `sendingDelayMs` | Everything this client sends (game connection and direct links) is held this long (0 to 2000) |
-| `receivingDelayMs` | Everything this client receives (game connection and direct links) is held this long (0 to 2000) |
+| Side | Setting | Type | Default | Range |
+| --- | --- | --- | --- | --- |
+| Client | `lmp` | bool | `true` | `true|false` |
+| Client | `showHud` | bool | `true` | `true|false` |
+| Client | `showServerHitboxes` | bool | `false` | `true|false` |
+| Client | `sendingDelayMs` | int | `0` | `0..2000` |
+| Client | `receivingDelayMs` | int | `0` | `0..2000` |
+| Client | `peerSendingDelayMs` | int | `0` | `0..2000` |
+| Client | `peerReceivingDelayMs` | int | `0` | `0..2000` |
+| Server | `processingDelayMs` | int | `0` | `0..2000` |
 
-| Server | |
-| --- | --- |
-| `processingDelayMs` | Everything each player sends is held this long before the server reads it (0 to 2000) |
-| `relayEnabled` | The server forwards each action as it arrives to players with LMP on |
+Missing files use defaults; malformed JSON falls back to defaults; out-of-range integers are
+clamped with a warning and wrong types keep the default with a warning. There is no legacy
+`Mode` selector, `relayEnabled`, stream-2/adaptive operation, legacy per-player HUD overlay, or
+Fzzy/Kotlin dependency.
 
-Everything else (route caps, timers, the peer port) is a fixed default in `LmpConfig`.
+The server processing delay is the server setting `processingDelayMs` in
+`config/lmp-mc/server.json` (default `0`), changed with
+`/lmp-config server processingDelayMs <0..2000>` by an operator/gamemaster or the server
+console. It holds every player's inbound packets for that many milliseconds before the server
+reads them and updates/advertises the native server timing live. On join and whenever it changes,
+the server sends the value to modded clients for the HUD (`srv <ms>ms`).
 
-The delays are a Netty stage at the head of each connection, so they hold every packet,
-in order, not only movement. The server logs one LMP summary line every 10 s, and each client
-logs its route, link and lead counts every 10 s.
+### Cloth Config / Mod Menu
 
-## Tests
+When Cloth Config (`cloth-config`) is loaded, Mod Menu opens the LMP MC screen built by
+`ModConfig` with all seven client options, labels and tooltips from `en_us.json`. Saving the
+screen applies each value to the live model immediately, writes `client.json`, and updates
+runtime state without rejoining. Existing `client.json` files without the peer delay keys load
+zero for both peer delays. Bare clients without Cloth Config still use the command below.
+
+### `/lmp-config` commands
+
+- `/lmp-config client [setting] [value]` works on the client with tab completion even without
+  Cloth Config. Setting names are suggested after `client`; after a boolean setting the value
+  suggestions are `true/false/on/off`, and after a delay setting they are presets within
+  `0..2000` (`0`, `50`, `100`, `250`, `500`, `1000`, `2000`). Values accept
+  `true/false/on/off/1/0` for booleans and `0..2000` for delays; invalid values are refused with
+  a message and do not change the setting. Changes apply live and save immediately.
+- `/lmp-config server [setting] [value]` is completed locally by the client (setting names plus
+  the same value suggestions) and forwarded as an `lmp-config server ...` server command; the
+  server also registers `/lmp-config` for console/direct use with server-side suggestions. It
+  requires gamemaster/op permission on the server side, supports the console, validates/clamps
+  the same `0..2000` range, saves `server.json` immediately, and applies timing live.
+  Client-typed commands cannot bypass the server-side permission check.
+
+## Top-bar HUD
+
+When `showHud` is true (default), `ClientHud` draws a compact centered top bar in-game through
+`HudElementRegistry`: LMP on/off, the server-confirmed `processingDelayMs` (`srv 100ms`, synced
+from the server via `lmp-mc:server-delay`), client game-connection and peer-link in/out delays,
+live links/routes (`core.links()` / `core.grants()`), observations published/dropped, inbound
+records, core events and failure count. Counts are sampled on the client thread; rendering never
+throws into the frame loop. Toggle it with `/lmp-config client showHud false` or the Cloth
+Config screen. The top bar and `showServerHitboxes` remain independent of the `lmp` preview
+toggle.
+
+## Simulated delays
+
+`com.mmujtabamain.lmpmc.net.DelayHandler` is a Minecraft-free Netty `ChannelDuplexHandler`
+named `lmp_mc_delay`. It holds inbound and outbound messages independently with live delay
+suppliers, FIFO order per direction, monotonic due times, and no jitter. A live shrink to zero
+never reorders messages behind earlier ones; negative supplier values clamp to zero; removing
+the handler cancels scheduled releases and releases held buffers.
+
+- **Client game connection:** installed once at the head of the play `Connection` pipeline on
+  join, with live `receivingDelayMs` inbound and `sendingDelayMs` outbound. These two settings
+  apply only to the game/server connection. It stays installed while `lmp=false`; delays
+  simulate the connection independently of the LMP preview toggle. Null/in-memory/duplicate
+  installs are ignored.
+- **Direct peer links:** `PeerLinkManager` installs the same delay stage first in each direct
+  peer-link pipeline, with live `peerReceivingDelayMs` inbound and `peerSendingDelayMs` outbound
+  from the client settings. Peer delays are separate from the game/server connection delays.
+  The default constructor keeps the existing no-delay behavior for tests.
+- **Server:** an inbound `DelayHandler` using live `processingDelayMs` is installed at the head
+  of every player connection on join, independent of native availability; null/in-memory/
+  duplicate installs are ignored. `LmpServerSession.applyTiming` sets server wait to `50000`
+  microseconds (about 50 ms) and processing delay to `ms * 1000` microseconds on session start
+  and on every `processingDelayMs` change, advertising the new timing when it changes.
+
+### Capture seam ordering (read-only, undelayed)
+
+The packet capture seam itself remains strictly read-only and never delays, mutates, cancels
+or reorders packets. Because the delay stage sits at the pipeline head:
+
+- Client **outbound** capture runs in `Connection.send` HEAD before the outbound delay stage,
+  so it sees sends before outbound delay.
+- Client **inbound** capture runs at `Connection.channelRead0` after the inbound delay stage,
+  and server capture (both directions) runs after the server's inbound delay stage, so inbound
+  capture sees packets after the inbound delay.
+- Direct **peer-link** delay is on separate peer connections and is outside capture entirely.
+
+## Blue server-hitbox boxes
+
+`ServerHitboxRenderer` runs on the client tick when `showServerHitboxes` is true and uses
+Minecraft's per-tick `Gizmos` to draw cyan (`0xFF00E5FF`, stroke `2f`) boxes for tracked remote
+players that are not local and not invisible to the local player. The box is placed at the
+server-confirmed pose using `player.getPositionCodec().getBase()` offset from the displayed
+position via the pure `ServerHitboxGeometry` helper, and uses the server-confirmed pose
+dimensions when a preview policy is active so a previewed crouch/swim does not resize the
+server box early. While a preview moves the display ahead, the box stays on the authoritative
+server position; authoritative movement replacement (including `onMoveVehicle`) keeps the
+position-codec base in sync. This works with LMP on or off and with native unavailable, and never
+throws into the tick loop.
+
+## LMP on/off toggle (`lmp`)
+
+`lmp` applies live without rejoining and all state changes happen on the client owner thread.
+One native client core/session is created per play join and kept across toggles so server
+session identity and later HELLO mode updates continue to work.
+
+- **On disable:** active previews/overlays are restored/cleared immediately through
+  `PreviewPolicy.onModeChange()`; local observation publishing stops; inbound LMP payloads and
+  peer preview events are ignored/dropped; preview hooks resolve to a null policy so vanilla
+  handles authoritative packets; peer links/listener are closed and dials/traffic are
+  suppressed; the core mode is set to `0` so the next HELLO revokes/clears server grants.
+  Logs the transition.
+- **On enable:** the peer listener is recreated with a fresh port if closed, the core mode is
+  set back to `MODE_PEERS` (adaptive) with the current/new peer port, and observations/apply
+  resume as the server re-grants on following ticks. No rejoin is needed.
+- **Fail closed:** a missing native library or failed peer listener leaves LMP off. Repeated
+  toggles, toggling while a preview is active, before welcome, during respawn/world change or
+  disconnect, and commands while off do not leak links/handles, apply previews, or crash.
+- `showServerHitboxes` and the delay settings are independent and continue to work while
+  `lmp=false`.
+
+### Adaptive direct-preview admission
+
+With `lmp=true` the client advertises `MODE_PEERS` (adaptive). Each client reports its measured
+server RTT via `clientSetRtt` (fed from Minecraft player latency once per tick) and the C3 direct
+core sends `RTT_REPORT`. The server introduces interested pairs, waits for a successful direct
+probe measurement, then grants a route only when the expected saving is at least `enterSaving`
+(10 ms):
+
+`publisher_rtt/2 + serverWait + processingDelay + subscriber_rtt/2 - direct_rtt/2`
+
+Caps are enforced per publisher/subscriber. Raising `processingDelayMs` (or either endpoint's
+server RTT) therefore makes an otherwise borderline pair eligible and a direct peer route is
+granted as soon as its probe completes; lowering it below the threshold stops new grants.
+`MODE_MESH` / `MODE_RANDOM` remain understood by the server policy for explicit tests, but the
+mod itself uses adaptive mode (`MODE_PEERS`). Server relay is not used.
+
+## Native staging and tests
 
 ```sh
-./tools-test-lmp.sh            # JUnit: golden vectors, flow and mode tests, settings, delay stage
-./tools-bot-check.sh           # headless two-client check against a real server (starts one)
-./tools-speculative-check.sh   # whole actions between two bots, one with the hidden server
-./tools-client-check.sh        # the hidden server inside the real client, no window needed
+# From examples/mc-mod: build the host library into build/native/<platform>/
+./gradlew --offline buildNative
+# Then compile/test everything (native tests skip gracefully if not staged):
+./gradlew --offline build
 ```
 
-`LMP_TRACE=1 ./tools-bot-check.sh` also logs every operation's path on the server, and
-`-PlmpTrace` does so in any Gradle run (`Trace.java`; metadata only).
+`NativeLoader` searches, in order: `-Dlmp.native.path=<file>`, `-Dlmp.native.dir` /
+`-DlmpNativeDir` / Gradle `-PlmpNativeDir`, `LMP_NATIVE_DIR`, and
+`build/native/<platform>/liblmpjni.*` relative to the working directory or parent. A missing,
+unloadable or ABI-mismatched library logs a clear warning and disables preview; gameplay stays
+vanilla.
 
-`tools-bot-check.sh` runs two bots that log in over Minecraft's own protocol code, run the mod's
-real LMP client and peer links, walk near each other, then apart. It passes when routes form
-both ways, direct previews arrive ahead of the server's coverage and decode to the other bot's
-position, nothing unauthorized is accepted, coverage never precedes the vanilla position it
-confirms, every punch is previewed once, ahead of the server's answer, and settled by it
-once, a bot switched to relay mode while connected gets
-the other's actions relayed (and its routes back when switched to adaptive), and the routes are
-revoked once tracking stops. It then types `/config server …` into the server console: a value
-is set, an out-of-range one refused, the relay switched off and on, and the change saved.
+Automated tests include `DelayHandlerTest`, `SettingsTest`, `ConfigSurfaceTest`,
+`ServerHitboxGeometryTest`, toggle/session wiring tests, peer-loopback delay tests, preview
+policy restore-on-disable coverage, and all existing capture/protocol-coexistence tests.
 
-`tools-client-check.sh` starts the hidden server inside the real game client, with every mod's hooks
-in place, and checks what it gives off; it ends before the window opens, so it needs no display.
-`tools-speculative-check.sh` plays whole actions between two bots over a real route: breaking,
-placing (bedrock too), a door, a lever with a lamp and a piston, a chest, digging in survival, and
-two refusals. Each must show early, never play twice, and leave the viewer with the real server's
-blocks.
+From the repository root, also run:
 
-## About the template this mod is built on
-
-A scaffold for a **client-side Fabric mod** wired for multiple Minecraft versions.
-Run `./tools.sh setup` once and it becomes your project.
-
-### What's included
-
-- **Gradle + Fabric Loom build** — `build.gradle`, `settings.gradle`,
-  `gradle.properties`, the Gradle wrapper, Java 25 toolchain.
-- **Cloth Config + Mod Menu** — `ModConfig` (an AutoConfig example option) exposed
-  through Mod Menu via `ModMenuIntegration`; deps and repos already declared.
-- **Decompiled-source workflow** — `mc_decompiled/` and `fabric_decompiled/` with
-  `setup.sh` fetchers and `.index/` + `.knowledge/` note conventions (see each
-  `_GUIDE.txt`). `mc_decompiled/setup.sh` downloads the Minecraft client jar and
-  decompiles it with CFR; `fabric_decompiled/setup.sh` clones the fabric-api sources
-  at the matching tag. Both write to a gitignored `sources/` dir.
-- **CI/CD pipeline** — `.github/workflows/`, all gated on the `.github/active`
-  flag (ships as `false` so the unconfigured template repo stays quiet;
-  `./tools.sh setup_publish` flips it to `true`):
-  - `build.yml` — builds + uploads artifacts on every push/PR.
-  - `version-guard.yml` — blocks merging a duplicate version into `*-main`
-    (skipped for `[skip publish]` PRs).
-  - `publish.yml` — on push to `*-main`, publishes to Modrinth + CurseForge +
-    GitHub Releases (skipped for `[skip publish]` commits).
-  - `.github/rulesets/protect-main-branches.json` — the branch-protection ruleset.
-  - `scripts/release.sh` — one-shot release driver (`--skip-publish` to promote
-    without releasing). Full release flow is documented in `INSTRUCTIONS.GIT.md`.
-  - `scripts/create_mc_version.sh` — create new Minecraft version lines.
-
-### Usage
-
-Everything runs through the **`./tools.sh`** dispatcher — each command is a thin
-wrapper around a script in `scripts/`, which you can still call directly:
-
-```
-./tools.sh setup              # turn the template into your project      (scripts/setup.sh)
-./tools.sh setup_git          # bootstrap the repo + release branches    (scripts/setup_git.sh)
-./tools.sh get_decomps        # fetch + decompile the MC/Fabric sources  (*_decompiled/setup.sh)
-./tools.sh setup_publish      # set the Modrinth / CurseForge ids        (scripts/setup_publish.sh)
-./tools.sh release            # promote staging to main and publish      (scripts/release.sh)
-./tools.sh create_mc_version <ver> [base]    # start a new Minecraft version line       (scripts/create_mc_version.sh)
+```sh
+./tools/test_protocol.sh
+protocol/ffi/build_native.sh examples/mc-mod/build/native auto
+javac -d /tmp/lmp-ffi-smoke protocol/ffi/smoke/NativeLmp.java
+java --enable-native-access=ALL-UNNAMED -cp /tmp/lmp-ffi-smoke \
+  -Dlmp.native.path=examples/mc-mod/build/native/macos-aarch64/liblmpjni.dylib \
+  com.mmujtabamain.lmpmc.natives.NativeLmp
 ```
 
-`./tools.sh setup` asks only for the mod name, a short description, the GitHub
-`owner/repo`, and the Minecraft/Fabric/Cloth/Mod Menu versions (each pre-filled
-with a default — press Enter to accept). The mod id, Java package
-(`com.<author>.<modid>`), main class, and author are derived automatically; it
-then rewrites every `__PLACEHOLDER__` token and renames the package/resource
-paths. Piping input (or accepting every default with Enter) works non-interactively.
+## Local demo
 
-The scaffolding is split into single-purpose scripts under `scripts/`:
+Needs JDK 25 and a local Minecraft EULA acceptance (the launcher never accepts it for you).
+Read the [Minecraft EULA](https://aka.ms/MinecraftEULA); if you agree, create `run/server/eula.txt`
+containing `eula=true`, then run `./run_demo.sh` from this directory (or from the repository root as
+`examples/mc-mod/run_demo.sh`). It builds and stages the host native core, starts a loopback-only
+offline server on `127.0.0.1:25565`, and launches offline clients Alice and Bob tiled side by side
+on the primary display. Press Ctrl+C to stop; logs are under `run/demo/`.
 
-- **`scripts/setup.sh`** — generate the project (tokens + path renames).
-- **`scripts/setup_git.sh`** — init the repo, commit, create the `<mc>-staging` /
-  `<mc>-main` branches, push, and apply the branch-protection ruleset via the
-  `gh` CLI.
-- **`scripts/setup_publish.sh`** — write the Modrinth / CurseForge ids into
-  `.github/workflows/publish.yml` and flip `.github/active` to `true` to turn the
-  CI workflows on (run once those projects exist).
-- **`scripts/release.sh`** / **`scripts/create_mc_version.sh`** — release driver + new
-  Minecraft-version-line creator (kept for the project's whole life).
-- **`scripts/lib.sh`** — the central library every script (and `tools.sh`)
-  sources: colors, logging, `run`, prompts, `cd_repo_root`. All scripts are
-  bash 3.2-safe (macOS stock bash).
+- `./run_demo.sh --cached` runs Gradle offline and skips asset downloads.
+- `./run_demo.sh --trace` packs the server and both client logs into
+  `run/demo/lmp-trace.tar.gz` on exit.
+- Alice and Bob are written to `run/server/ops.json` as level-4 operators on launch, so
+  `/lmp-config server …` works from either client's chat.
 
-`./tools.sh setup` offers to run `./tools.sh setup_git` when it finishes. Requirements:
-`git`, `perl`, and (for the ruleset step) the `gh` CLI.
+Individual runs are also available: `./gradlew runServer`, `./gradlew runClientAlice`,
+`./gradlew runClientBob` (accept the EULA in `run/server/eula.txt` first).
 
-### Placeholders it fills
+## Manual verification still required
 
-| Token                                                                | Meaning                                                                  |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `__MOD_ID__`                                                         | mod id (lowercase-hyphens); resource dirs, mixin json names, config name |
-| `__MOD_NAME__`                                                       | display name                                                             |
-| `__MOD_DESCRIPTION__`                                                | short description                                                        |
-| `__PACKAGE__`                                                        | maven group == Java package (also the `src/**/java/<path>` dirs)         |
-| `__MAIN_CLASS__`                                                     | main class name (`X` + `XClient`)                                        |
-| `__AUTHOR__` / `__GITHUB_OWNER__` / `__GITHUB_REPO__`                | authorship + repo links                                                  |
-| `__MC_VERSION__`                                                     | Minecraft version                                                        |
-| `__LOADER_VERSION__` / `__LOOM_VERSION__` / `__FABRIC_API_VERSION__` | Fabric toolchain                                                         |
-| `__CLOTH_CONFIG_VERSION__` / `__MODMENU_VERSION__`                   | config UI deps                                                           |
-| `__MODRINTH_ID__` / `__CURSEFORGE_ID__`                              | publish targets                                                          |
+Automated tests do not launch Minecraft or accept the Minecraft EULA. These items require an
+in-game pass:
 
-Once you've run them, `scripts/setup.sh`, `scripts/setup_git.sh`, `scripts/setup_publish.sh`,
-and this `README.md` are template-only — delete them (keep `tools.sh`,
-`scripts/lib.sh`, `scripts/release.sh`, and `scripts/create_mc_version.sh`; you'll still use
-`./tools.sh release`, `./tools.sh create_mc_version`, and `./tools.sh get_decomps`). Then
-`./gradlew build`, add an icon at `src/main/resources/assets/<mod-id>/icon.png`,
-optionally fetch the decompiled sources (`./tools.sh get_decomps`), and release
-with `./tools.sh release` (it prompts for your GitHub PAT the first time).
+1. Cloth Config / Mod Menu screen appearance (requires installing optional Cloth Config +
+   Mod Menu on the client) and immediate apply/save of all seven client fields, plus
+   `/lmp-config` tab completion (setting names and values) with and without Cloth Config.
+2. Visual cyan server-hitbox boxes at the authoritative server pose while preview display
+   moves ahead, during vehicle movement, and with `lmp=false`.
+3. Top-bar HUD: `showHud` toggle, centered bar/readability, synced `srv <ms>ms` update after
+   `/lmp-config server processingDelayMs`, and live delay/link/route/preview counters.
+4. A two-client LAN/loopback playtest against a modded Fabric server with `buildNative` staged:
+   movement stream 1 preview before the server packet, no rewind on delayed older results,
+   and direct correction on rejection, expiry or revocation.
+5. Literal block-state stream 3 preview with no neighbor/redstone/sound/particle/block-entity
+   effects, and direct reversion on a rejected or overridden placement.
+6. Status stream 4 living flags and hands, stationary Shift press/release, repeated punches
+   and both use hands. Check for a single swing per click with a one-second server delay.
+7. Live `lmp` toggling without rejoin (off restores previews/links and server grants; on
+   re-grants without rejoining), repeated toggles, and toggles during respawn/world change/
+   disconnect.
+8. Simulated delay changes live with separate controls for the game/server connection
+   (`sendingDelayMs`, `receivingDelayMs`) and direct peer links (`peerSendingDelayMs`,
+   `peerReceivingDelayMs`), plus server `processingDelayMs` + advertised timing, including
+   shrinking to zero and disconnect cleanup.
+9. Disconnect/respawn/world-change/link-loss cleanup across repeated joins without leaked links or
+   native handles; LMP disabled or native absent behaves like vanilla.
+
+Runtime diagnostics are logged on session start/stop with publish/drop/inbound/peer/outbound/tick
+failure counters, and are exposed through `ClientLmp`, `ServerLmp` and `LmpServerSession` metric
+accessors.

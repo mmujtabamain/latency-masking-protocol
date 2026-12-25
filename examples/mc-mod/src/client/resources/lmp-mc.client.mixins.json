@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "package": "com.mmujtabamain.lmpmc.client.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "ClientLevelPredictionMixin",
+    "ClientLevelPreviewMixin",
+    "ClientPacketListenerPreviewMixin",
+    "EntityAccessor",
+    "LivingEntityAccessor",
+    "PacketProcessorPreviewMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "overwrites": {
+    "requireAnnotations": true
+  }
+}

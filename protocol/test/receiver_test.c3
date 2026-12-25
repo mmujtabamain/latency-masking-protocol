@@ -7,18 +7,21 @@ import std::core::mem;
 struct Recorder
 {
 	Event[64] events;
+	char[64][128] payloads;
 	int count;
 }
 
 fn void record(void* context, Event* e)
 {
 	Recorder* r = (Recorder*)context;
-	if (r.count < r.events.len)
-	{
-		r.events[r.count] = *e;
-		r.events[r.count].payload = {};
-		r.count++;
-	}
+	if (r.count >= r.events.len) return;
+	int i = r.count;
+	r.events[i] = *e;
+	int length = (int)e.payload.len;
+	if (length > 128) length = 128;
+	if (length) r.payloads[i][:length] = e.payload[:length];
+	r.events[i].payload = r.payloads[i][:length];
+	r.count++;
 }
 
 fn int Recorder.count_of(&self, EventType type)
@@ -31,363 +34,190 @@ fn int Recorder.count_of(&self, EventType type)
 fn Event* Recorder.last(&self) => &self.events[self.count - 1];
 
 const ulong STREAM = 9;
-const ulong A = 100;
-const ulong B = 200;
+const ulong A      = 100;
+const ulong B      = 200;
 
-fn StreamRx* ready_stream(Recorder* r, Policy policy = Policy.SPECULATIVE)
+fn ElementRx* make_rx(Recorder* r, int element = 4, int bound = 8)
 {
-	StreamRx* rx = mem::new(StreamRx);
-	rx.init(STREAM, policy, lmp::SEC, null, { &record, r });
-	ulong[2] sessions = { A, B };
-	ulong[2] through = { 0, 0 };
-	rx.install_baseline(0, sessions[..], through[..], 0);
-	r.count = 0;
+	ElementRx* rx = mem::new(ElementRx);
+	rx.init(STREAM, element, bound, { &record, r });
 	return rx;
 }
 
-fn void free_stream(StreamRx* rx)
+fn void free_rx(ElementRx* rx)
 {
 	rx.free();
 	mem::free(rx);
 }
 
-fn OpId op(ulong session, ulong sequence) => { session, STREAM, sequence };
-
-// Trace 1: preview then identical canonical commits once.
-fn void identical_canonical_commits_its_preview_once() @test
+fn void previews_are_validated_against_coverage_duplicates_and_window() @test
 {
 	Recorder r;
-	StreamRx* rx = ready_stream(&r);
-	defer free_stream(rx);
-	char[2] bytes = { 4, 2 };
-	assert(rx.on_preview(op(A, 1), bytes[..], 1, 10));
-	rx.on_canonical(1, Outcome.ACCEPTED, op(A, 1), bytes[..], 50);
-	assert(r.count == 2 && r.events[1].type == EventType.DELIVER && r.events[1].matched && !r.events[1].changed);
-	assert(r.events[1].lead == 40);
-	assert(rx.pending_count == 0 && rx.metrics.matched == 1);
-	// A late copy of the preview is suppressed.
-	assert(!rx.on_preview(op(A, 1), bytes[..], 1, 60));
+	ElementRx* rx = make_rx(&r);
+	defer free_rx(rx);
+	char[4] bytes       = { 1, 2, 3, 4 };
+	char[3] short_bytes = { 1, 2, 3 };
+	assert(rx.on_element(A, 1, bytes[..], 0));
+	assert(r.count == 1 && r.last().type == EventType.PREVIEW && r.last().id.session == A);
+	assert(r.last().id.sequence == 1 && r.last().element == 4 && r.last().payload.len == 4);
+	// Duplicates are suppressed without extending or re-emitting.
+	assert(!rx.on_element(A, 1, bytes[..], 50));
+	assert(rx.metrics.duplicates == 1 && r.count == 1);
+	// Wrong element size, zero sequence and far-future sequences are refused.
+	assert(!rx.on_element(A, 2, short_bytes[..], 0));
+	assert(!rx.on_element(A, 0, bytes[..], 0));
+	assert(!rx.on_element(A, 1 + lmp::LEAD_WINDOW + 1, bytes[..], 0));
+	assert(rx.metrics.refused == 2 && rx.metrics.out_of_window == 1);
+	// Coverage settles the preview and makes late copies invalid.
+	assert(rx.on_coverage(A, 1, 100));
+	assert(r.count == 2 && r.last().type == EventType.COVERAGE && r.last().id.sequence == 1);
+	assert(rx.coverage(A) == 1);
+	assert(!rx.on_element(A, 1, bytes[..], 110));
 	assert(rx.metrics.late == 1);
-}
-
-fn void canonical_first_then_preview_is_suppressed() @test
-{
-	Recorder r;
-	StreamRx* rx = ready_stream(&r);
-	defer free_stream(rx);
-	char[1] bytes = { 1 };
-	rx.on_canonical(1, Outcome.ACCEPTED, op(A, 1), bytes[..], 5);
-	assert(r.count == 1 && !r.events[0].matched);
-	assert(!rx.on_preview(op(A, 1), bytes[..], 1, 6));
-	assert(rx.pending_count == 0);
-}
-
-fn void changed_bytes_replace_the_preview() @test
-{
-	Recorder r;
-	StreamRx* rx = ready_stream(&r);
-	defer free_stream(rx);
-	char[1] preview = { 1 };
-	char[2] canonical = { 1, 1 };
-	assert(rx.on_preview(op(A, 1), preview[..], 1, 0));
-	rx.on_canonical(1, Outcome.TRANSFORMED, op(A, 1), canonical[..], 5);
-	assert(r.last().type == EventType.DELIVER && r.last().changed && r.last().outcome == Outcome.TRANSFORMED);
-	assert(rx.metrics.corrected == 1 && rx.pending_count == 0);
-}
-
-fn void rejection_removes_the_pending_entry() @test
-{
-	Recorder r;
-	StreamRx* rx = ready_stream(&r);
-	defer free_stream(rx);
-	char[1] bytes = { 3 };
-	assert(rx.on_preview(op(A, 1), bytes[..], 1, 0));
-	rx.on_reject(op(A, 1), 5);
-	assert(r.last().type == EventType.REJECT && r.last().matched);
-	assert(rx.pending_count == 0 && rx.publishers[0].through == 1);
-	assert(!rx.on_preview(op(A, 1), bytes[..], 1, 6));
-}
-
-fn void duplicates_never_extend_the_deadline_and_conflicts_await_the_server() @test
-{
-	Recorder r;
-	StreamRx* rx = ready_stream(&r);
-	defer free_stream(rx);
-	char[1] bytes = { 3 };
-	char[1] other = { 4 };
-	assert(rx.on_preview(op(A, 1), bytes[..], 1, 0));
-	assert(!rx.on_preview(op(A, 1), bytes[..], 1, 900_000));
-	assert(!rx.on_preview(op(A, 1), other[..], 1, 900_000));
-	assert(rx.metrics.duplicates == 1 && rx.metrics.conflicts == 1);
-	int slot = rx.find(op(A, 1));
-	assert(rx.pending[slot].deadline == lmp::SEC && rx.pending[slot].payload[0] == 3);
-}
-
-// Trace 2: B:7 appears before A:43 but the server commits A first.
-fn void canonical_order_wins_over_arrival_order() @test
-{
-	Recorder r;
-	StreamRx* rx = ready_stream(&r);
-	defer free_stream(rx);
-	char[1] a = { 'a' };
-	char[1] b = { 'b' };
-	assert(rx.on_preview(op(B, 1), b[..], 2, 0));
-	assert(rx.on_preview(op(A, 1), a[..], 1, 1));
-	int[8] order;
-	assert(rx.pending_order(order[..]) == 2 && rx.pending[order[0]].id.session == B);
-	rx.on_canonical(1, Outcome.ACCEPTED, op(A, 1), a[..], 5);
-	rx.on_canonical(2, Outcome.ACCEPTED, op(B, 1), b[..], 6);
-	assert(r.events[2].id.session == A && r.events[2].revision == 1);
-	assert(r.events[3].id.session == B && r.events[3].revision == 2);
-	assert(rx.pending_count == 0);
-}
-
-// Trace 3: an expired preview cannot be resurrected; a later acceptance still applies once.
-fn void expired_preview_cannot_return_but_late_acceptance_applies() @test
-{
-	Recorder r;
-	StreamRx* rx = ready_stream(&r);
-	defer free_stream(rx);
-	char[1] bytes = { 9 };
-	assert(rx.on_preview(op(A, 1), bytes[..], 1, 0));
-	rx.service(lmp::SEC);
-	assert(r.last().type == EventType.EXPIRE && rx.pending_count == 0);
-	assert(!rx.on_preview(op(A, 1), bytes[..], 1, lmp::SEC + 1));
-	// The publisher is suspended until the server settles the expired sequence.
-	assert(!rx.on_preview(op(A, 2), bytes[..], 1, lmp::SEC + 2));
-	rx.on_canonical(1, Outcome.ACCEPTED, op(A, 1), bytes[..], lmp::SEC + 3);
-	assert(r.last().type == EventType.DELIVER && !r.last().matched);
-	assert(rx.on_preview(op(A, 2), bytes[..], 1, lmp::SEC + 4));
-}
-
-// Trace 4: an invented far-future operation never occupies state or moves a watermark.
-fn void invented_operation_is_bounded_by_the_window() @test
-{
-	Recorder r;
-	StreamRx* rx = ready_stream(&r);
-	defer free_stream(rx);
-	char[1] bytes = { 1 };
-	assert(!rx.on_preview(op(A, 999), bytes[..], 1, 0));
-	assert(rx.metrics.out_of_window == 1 && rx.pending_count == 0 && rx.publishers[0].through == 0);
-	// Unknown publishers (no established coverage) are refused too.
-	assert(!rx.on_preview(op(777, 1), bytes[..], 1, 0));
-}
-
-fn void revision_gap_suspends_and_baseline_restores() @test
-{
-	Recorder r;
-	StreamRx* rx = ready_stream(&r);
-	defer free_stream(rx);
-	char[1] bytes = { 1 };
-	rx.on_canonical(2, Outcome.ACCEPTED, op(A, 2), bytes[..], 0);
-	assert(r.last().type == EventType.GAP && rx.recovering);
-	assert(!rx.on_preview(op(B, 1), bytes[..], 2, 1));
-	rx.on_canonical(3, Outcome.ACCEPTED, op(B, 1), bytes[..], 2);
-	// Baseline at revision 1 covering A:1; buffered revisions 2 and 3 apply after it.
-	ulong[2] sessions = { A, B };
-	ulong[2] through = { 1, 0 };
-	rx.install_baseline(1, sessions[..], through[..], 3);
-	assert(!rx.recovering && rx.revision == 3);
-	assert(rx.publisher(A, false).through == 2 && rx.publisher(B, false).through == 1);
-}
-
-fn void missing_revision_filled_in_order_drains_the_buffer() @test
-{
-	Recorder r;
-	StreamRx* rx = ready_stream(&r);
-	defer free_stream(rx);
-	char[1] bytes = { 1 };
-	rx.on_canonical(1, Outcome.ACCEPTED, op(A, 1), bytes[..], 0);
-	rx.on_canonical(3, Outcome.ACCEPTED, op(A, 3), bytes[..], 0);
-	rx.recovering = false; // recovery satisfied by retransmission in this case
-	rx.on_canonical(2, Outcome.ACCEPTED, op(A, 2), bytes[..], 0);
-	assert(rx.revision == 3 && rx.gap_count == 0);
-}
-
-fn void capacity_refuses_new_previews_and_keeps_confirmed_data() @test
-{
-	Recorder r;
-	StreamRx* rx = ready_stream(&r);
-	defer free_stream(rx);
-	char[lmp::MAX_PAYLOAD] big;
-	int stored;
-	for (ulong i = 1; i <= 64; i++) if (rx.on_preview(op(A, i), big[..], 1, 0)) stored++;
-	for (ulong i = 1; i <= 4; i++) if (rx.on_preview(op(B, i), big[..], 2, 0)) stored++;
-	assert(stored == lmp::PENDING_BYTES_PER_STREAM / lmp::MAX_PAYLOAD);
-	assert(rx.metrics.refused > 0 && rx.pending_bytes <= lmp::PENDING_BYTES_PER_STREAM);
-}
-
-fn void latest_state_supersedes_older_values() @test
-{
-	Recorder r;
-	StreamRx* rx = ready_stream(&r, Policy.LATEST_STATE);
-	defer free_stream(rx);
-	char[1] one = { 1 };
-	char[1] two = { 2 };
-	assert(rx.on_preview(op(A, 1), one[..], 1, 0));
-	assert(rx.on_preview(op(A, 2), two[..], 1, 1));
-	assert(rx.pending_count == 1);
-	assert(!rx.on_preview(op(A, 1), one[..], 1, 2));
-	rx.on_canonical(5, Outcome.ACCEPTED, op(A, 2), two[..], 3);
-	assert(rx.pending_count == 0 && rx.revision == 5);
-	// An older revision is ignored.
-	rx.on_canonical(4, Outcome.ACCEPTED, op(A, 1), one[..], 4);
-	assert(rx.revision == 5);
-}
-
-fn void authoritative_streams_never_preview() @test
-{
-	Recorder r;
-	StreamRx* rx = ready_stream(&r, Policy.AUTHORITATIVE);
-	defer free_stream(rx);
-	char[1] bytes = { 1 };
-	assert(!rx.on_preview(op(A, 1), bytes[..], 1, 0));
-}
-
-fn void adaptive_expiry_follows_measured_leads() @test
-{
-	Recorder r;
-	StreamRx* rx = ready_stream(&r);
-	defer free_stream(rx);
-	char[1] bytes = { 1 };
-	for (ulong i = 1; i <= 8; i++)
-	{
-		long t = (long)i * 1000;
-		assert(rx.on_preview(op(A, i), bytes[..], 1, t));
-		rx.on_canonical(i, Outcome.ACCEPTED, op(A, i), bytes[..], t + 100_000);
-	}
-	assert(rx.expiry >= 250_000 && rx.expiry < lmp::SEC);
-}
-
-fn void coverage_window_tracks_contiguous_prefix() @test
-{
-	Coverage c = { .session = A, .known = true };
-	assert(c.settle(2) && c.through == 0 && c.settled(2) && !c.settled(1));
-	assert(c.settle(1) && c.through == 2);
-	assert(!c.settle(2 + lmp::RESOLVED_WINDOW + 1));
-	c.cover(10);
-	assert(c.through == 10 && c.window == 0);
-}
-
-// COVERED: redundant batches store each sequence once; checkpoints settle everything covered.
-fn void covered_batches_deduplicate_and_checkpoints_settle() @test
-{
-	Recorder r;
-	CoveredRx rx;
-	rx.init(STREAM, lmp::SEC, { &record, &r });
-	defer rx.free();
-	char[3] batch = { 5, 5, 3 };
-	// No coverage yet: refused.
-	assert(rx.on_batch(A, 3, 1, batch[..], 0) == 0);
-	rx.on_checkpoint(A, 0, 0);
-	assert(rx.on_batch(A, 3, 1, batch[..], 1) == 3);
-	char[3] overlap = { 5, 3, 4 };
-	assert(rx.on_batch(A, 4, 1, overlap[..], 2) == 1);
-	assert(rx.contiguous(A) == 4 && rx.get(A, 4)[0] == 4);
-	rx.on_checkpoint(A, 2, 3);
-	assert(rx.contiguous(A) == 2 && rx.get(A, 2).len == 0 && rx.get(A, 3)[0] == 3);
-	// Coverage past operations the server discarded still settles them.
-	rx.on_checkpoint(A, 10, 4);
-	assert(rx.contiguous(A) == 0 && rx.coverage(A) == 10);
 	// Coverage never moves backwards.
-	rx.on_checkpoint(A, 5, 5);
-	assert(rx.coverage(A) == 10);
+	assert(!rx.on_coverage(A, 1, 120));
+	assert(!rx.on_coverage(A, 0, 120));
+	// A fresh sequence above coverage is accepted again.
+	assert(rx.on_element(A, 2, bytes[..], 130));
+	assert(r.count == 3);
 }
 
-fn void covered_gap_stops_replay_until_filled() @test
+fn void coverage_tracks_useful_previews_and_lead_diagnostics() @test
 {
 	Recorder r;
-	CoveredRx rx;
-	rx.init(STREAM, lmp::SEC, { &record, &r });
-	defer rx.free();
-	rx.on_checkpoint(A, 0, 0);
-	char[2] tail = { 1, 1 };
-	assert(rx.on_batch(A, 5, 1, tail[..], 0) == 2);
-	assert(rx.contiguous(A) == 0);
-	char[3] head = { 2, 2, 2 };
-	assert(rx.on_batch(A, 3, 1, head[..], 1) == 3);
-	assert(rx.contiguous(A) == 5);
+	ElementRx* rx = make_rx(&r);
+	defer free_rx(rx);
+	char[4] bytes = { 9, 8, 7, 6 };
+	assert(rx.on_element(A, 1, bytes[..], 0));
+	assert(rx.on_element(A, 2, bytes[..], 10));
+	assert(rx.on_coverage(A, 2, 100));
+	ElementPublisher* p = rx.publisher(A, false);
+	assert(p && p.eligible == 2 && p.useful == 2 && p.lead_sum == 190);
+	assert(rx.recent_lead(100) == 95);
+	// Coverage past sequences that were never previewed still counts them as eligible.
+	assert(rx.on_coverage(A, 5, 200));
+	assert(p.eligible == 5 && p.useful == 2);
+	// Discard clears provisional diagnostics but keeps the monotonic watermark.
+	rx.discard(A);
+	assert(r.last().type == EventType.DISCARD && r.last().id.session == A && r.last().id.sequence == 0);
+	assert(rx.coverage(A) == 5);
+	assert(!rx.on_element(A, 3, bytes[..], 210));
+	assert(rx.on_element(A, 6, bytes[..], 220));
+	// Forgetting removes the publisher record.
+	rx.forget(A);
+	assert(rx.publisher(A, false) == null && rx.publisher_count == 0);
 }
 
-fn void covered_expiry_and_missing_checkpoints_suspend() @test
+fn void client_core_validates_routes_sizes_verdicts_and_relays() @test
 {
 	Recorder r;
-	CoveredRx rx;
-	rx.init(STREAM, lmp::SEC, { &record, &r });
-	defer rx.free();
-	rx.on_checkpoint(A, 0, 0);
-	char[1] one = { 1 };
-	assert(rx.on_batch(A, 1, 1, one[..], 0) == 1);
-	rx.service(lmp::SEC + 1);
-	assert(r.count_of(EventType.EXPIRE) == 1);
-	// No checkpoint within the window: suspended until the next checkpoint.
-	assert(rx.on_batch(A, 2, 1, one[..], lmp::SEC + 2) == 0);
-	rx.on_checkpoint(A, 1, lmp::SEC + 3);
-	assert(rx.on_batch(A, 2, 1, one[..], lmp::SEC + 4) == 1);
-	// Invented far-future batches are out of window.
-	assert(rx.on_batch(A, 100_000, 1, one[..], lmp::SEC + 5) == 0);
-	assert(rx.metrics.out_of_window == 1);
-	// Malformed element sizes are ignored.
-	char[3] odd = { 1, 2, 3 };
-	assert(rx.on_batch(A, 9, 2, odd[..], lmp::SEC + 6) == 0);
-}
+	Config config = lmp::default_config();
+	ClientCore core;
+	core.init(config, lmp::MODE_PEERS, 40001, { .context = &r, .on_event = &record });
+	defer core.free();
+	char[lmp::PACKET_CEILING] bytes;
+	Msg welcome = lmp::msg(MsgType.WELCOME, 100, 7, 0, 0);
+	int n       = lmp::encode(&welcome, bytes[..]);
+	core.on_receive(lmp::UPSTREAM, lmp::CHANNEL_CONTROL, bytes[:n], 0);
+	Msg stream = lmp::msg(MsgType.STREAM, STREAM, 4, 8);
+	stream.list[0] = 5;
+	stream.list_len = 1;
+	n = lmp::encode(&stream, bytes[..]);
+	core.on_receive(lmp::UPSTREAM, lmp::CHANNEL_CONTROL, bytes[:n], 0);
+	Msg sub = lmp::msg(MsgType.SUBSCRIPTION, 5, lmp::ROLE_SUBSCRIBE, 11, 0);
+	n = lmp::encode(&sub, bytes[..]);
+	core.on_receive(lmp::UPSTREAM, lmp::CHANNEL_CONTROL, bytes[:n], 0);
+	Msg grant = lmp::msg(MsgType.GRANT, 55, B, 100, 5, 1, 11, 30000);
+	n = lmp::encode(&grant, bytes[..]);
+	core.on_receive(lmp::UPSTREAM, lmp::CHANNEL_CONTROL, bytes[:n], 0);
+	assert(r.count == 1 && r.last().type == EventType.GRANT && r.last().grant == 55);
+	assert(core.bind_peer(B, 1));
+	ClientStream* s = core.stream(STREAM);
+	assert(s && s.rx && s.rx.element == 4 && s.rx.payload_bound == 8);
 
-// Every permutation of two previews and their two canonical events ends with each operation
-// applied once and no overlay left, recovering through a baseline when the order had a gap.
-fn void all_permutations_of_preview_and_decision_converge() @test
-{
-	int[4] order = { 0, 1, 2, 3 };
-	int permutations;
-	while (true)
-	{
-		Recorder r;
-		StreamRx* rx = ready_stream(&r);
-		char[1] a = { 1 };
-		char[1] b = { 2 };
-		foreach (step : order)
-		{
-			switch (step)
-			{
-				case 0: (void)rx.on_preview(op(A, 1), a[..], 1, 0);
-				case 1: (void)rx.on_preview(op(A, 2), b[..], 1, 0);
-				case 2: rx.on_canonical(1, Outcome.ACCEPTED, op(A, 1), a[..], 1);
-				case 3: rx.on_canonical(2, Outcome.ACCEPTED, op(A, 2), b[..], 1);
-			}
-		}
-		if (rx.recovering)
-		{
-			ulong[1] sessions = { A };
-			ulong[1] through = { 1 };
-			// The server's baseline at revision 1 contains A:1 and settles it.
-			rx.install_baseline(1, sessions[..], through[..], 2);
-		}
-		assert(rx.revision == 2 && rx.pending_count == 0, "permutation %d %d %d %d", order[0], order[1], order[2], order[3]);
-		int delivered_a;
-		int delivered_b;
-		for (int i = 0; i < r.count; i++)
-		{
-			if (r.events[i].type != EventType.DELIVER) continue;
-			if (r.events[i].id.sequence == 1) delivered_a++;
-			if (r.events[i].id.sequence == 2) delivered_b++;
-		}
-		assert(delivered_a <= 1 && delivered_b == 1);
-		free_stream(rx);
-		permutations++;
-		// Next lexicographic permutation.
-		int i = 2;
-		while (i >= 0 && order[i] > order[i + 1]) i--;
-		if (i < 0) break;
-		int j = 3;
-		while (order[j] < order[i]) j--;
-		@swap(order[i], order[j]);
-		int lo = i + 1;
-		int hi = 3;
-		while (lo < hi)
-		{
-			@swap(order[lo], order[hi]);
-			lo++;
-			hi--;
-		}
-	}
-	assert(permutations == 24);
+	char[4] element = { 1, 2, 3, 4 };
+	Msg preview     = lmp::msg(MsgType.PREVIEW, 55, B, STREAM, 1);
+	preview.payload = element[..];
+	n = lmp::encode(&preview, bytes[..]);
+	core.on_receive(1, lmp::CHANNEL_PREVIEW, bytes[:n], 10);
+	assert(r.count == 2 && r.last().type == EventType.PREVIEW && r.last().id.session == B);
+	assert(r.last().id.sequence == 1 && r.last().payload.len == 4 && r.last().payload[0] == 1);
+	// Duplicate preview is suppressed by the receiver.
+	core.on_receive(1, lmp::CHANNEL_PREVIEW, bytes[:n], 20);
+	assert(r.count == 2 && s.rx.metrics.duplicates == 1);
+	// Wrong grant id is unauthorized.
+	Msg forged = lmp::msg(MsgType.PREVIEW, 999, B, STREAM, 2);
+	forged.payload = element[..];
+	n = lmp::encode(&forged, bytes[..]);
+	core.on_receive(1, lmp::CHANNEL_PREVIEW, bytes[:n], 30);
+	assert(core.metrics.unauthorized_previews == 1 && r.count == 2);
+	// Valid grant over the wrong link is unauthorized.
+	n = lmp::encode(&preview, bytes[..]);
+	core.on_receive(2, lmp::CHANNEL_PREVIEW, bytes[:n], 30);
+	assert(core.metrics.unauthorized_previews == 2);
+	// Wrong element size and nonzero flags are invalid.
+	Msg wrong_size      = lmp::msg(MsgType.PREVIEW, 55, B, STREAM, 2);
+	char[3] short_bytes = { 1, 2, 3 };
+	wrong_size.payload = short_bytes[..];
+	n = lmp::encode(&wrong_size, bytes[..]);
+	core.on_receive(1, lmp::CHANNEL_PREVIEW, bytes[:n], 40);
+	assert(core.metrics.peer_invalid == 1 && r.count == 2);
+	Msg bad_flags = lmp::msg(MsgType.PREVIEW, 55, B, STREAM, 2);
+	bad_flags.flags = 1;
+	bad_flags.payload = element[..];
+	n = lmp::encode(&bad_flags, bytes[..]);
+	core.on_receive(1, lmp::CHANNEL_PREVIEW, bytes[:n], 40);
+	assert(core.metrics.peer_invalid == 2 && r.count == 2);
+
+	// Coverage propagates to the consumer and filters late previews.
+	Msg coverage = lmp::msg(MsgType.COVERAGE, STREAM, B, 1);
+	n = lmp::encode(&coverage, bytes[..]);
+	core.on_receive(lmp::UPSTREAM, lmp::CHANNEL_CONTROL, bytes[:n], 50);
+	assert(r.count == 3 && r.last().type == EventType.COVERAGE && r.last().id.sequence == 1);
+	assert(core.metrics.coverage_received == 1 && s.rx.coverage(B) == 1);
+	n = lmp::encode(&preview, bytes[..]);
+	core.on_receive(1, lmp::CHANNEL_PREVIEW, bytes[:n], 60);
+	assert(r.count == 3 && s.rx.metrics.late == 1);
+
+	// Accepted verdict carries the digest; malformed accepted verdicts are dropped.
+	char[32] digest = lmp::element_digest(element[..]);
+	Msg verdict     = lmp::msg(MsgType.VERDICT, STREAM, B, 1, 1);
+	verdict.payload = digest[..];
+	n = lmp::encode(&verdict, bytes[..]);
+	core.on_receive(lmp::UPSTREAM, lmp::CHANNEL_EVENTS, bytes[:n], 70);
+	assert(r.count == 4 && r.last().type == EventType.VERDICT && r.last().accepted);
+	assert(r.last().payload.len == 32 && mem::equals(r.last().payload.ptr, (char*)&digest, 32));
+	assert(core.metrics.verdicts_accepted == 1);
+	Msg bad_verdict = lmp::msg(MsgType.VERDICT, STREAM, B, 1, 1);
+	n = lmp::encode(&bad_verdict, bytes[..]);
+	core.on_receive(lmp::UPSTREAM, lmp::CHANNEL_EVENTS, bytes[:n], 70);
+	assert(core.metrics.upstream_invalid == 1 && r.count == 4);
+	Msg reject = lmp::msg(MsgType.VERDICT, STREAM, B, 2, 0);
+	n = lmp::encode(&reject, bytes[..]);
+	core.on_receive(lmp::UPSTREAM, lmp::CHANNEL_EVENTS, bytes[:n], 70);
+	assert(r.count == 5 && r.last().type == EventType.VERDICT && !r.last().accepted && r.last().payload.len == 0);
+	assert(core.metrics.verdicts_rejected == 1);
+
+	// Relayed previews follow subscription rules and emit PREVIEW events.
+	Msg relay = lmp::msg(MsgType.RELAY, B, STREAM, 2);
+	relay.payload = element[..];
+	n = lmp::encode(&relay, bytes[..]);
+	core.on_receive(lmp::UPSTREAM, lmp::CHANNEL_PREVIEW, bytes[:n], 80);
+	assert(r.count == 6 && r.last().type == EventType.PREVIEW && r.last().id.sequence == 2);
+	assert(core.metrics.relayed_received == 1 && s.rx.publisher(B, false).last_relayed == 80);
+	Msg relay_self = lmp::msg(MsgType.RELAY, 100, STREAM, 3);
+	relay_self.payload = element[..];
+	n = lmp::encode(&relay_self, bytes[..]);
+	core.on_receive(lmp::UPSTREAM, lmp::CHANNEL_PREVIEW, bytes[:n], 80);
+	assert(core.metrics.peer_invalid == 3);
+
+	// Revocation emits REVOKE and DISCARD; in-flight previews on the old grant are stale.
+	Msg revoke = lmp::msg(MsgType.REVOKE, 55, 2);
+	n = lmp::encode(&revoke, bytes[..]);
+	core.on_receive(lmp::UPSTREAM, lmp::CHANNEL_CONTROL, bytes[:n], 90);
+	assert(r.count == 8 && r.events[6].type == EventType.REVOKE && r.events[7].type == EventType.DISCARD);
+	assert(core.grant(55) == null);
+	n = lmp::encode(&preview, bytes[..]);
+	core.on_receive(1, lmp::CHANNEL_PREVIEW, bytes[:n], 100);
+	assert(core.metrics.stale_previews == 1);
 }
