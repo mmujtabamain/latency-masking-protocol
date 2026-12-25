@@ -1,0 +1,6 @@
+fr/
+seg/
+st/
+node_modules/
+*.mp4
+package*.json
