@@ -12,38 +12,44 @@ Fabric mod integration for the reduced LMP client-preview surface.
 
 ## Wiring
 
-- **Native core (ABI v2):** `com.mmujtabamain.lmpmc.natives.NativeLmp` declares the JNI surface,
+- **Native core (ABI v3):** `com.mmujtabamain.lmpmc.natives.NativeLmp` declares the JNI surface,
   `NativeLoader` loads the staged host `liblmpjni`, and `CoreClient` / `CoreServer` are thin
-  owner-thread wrappers that drain native outboxes/events into bounded Java queues.
+  owner-thread wrappers that drain native outboxes/events/submissions into bounded Java queues.
   `CoreServer` also exposes `setTiming` / `advertiseTiming` wrappers over
   `lmp_server_set_timing` / `lmp_server_advertise_timing`.
 - **Client events** come from immutable snapshots taken at the start of a vanilla send.
   At send return, `PreviewPacketFilter` dispatches registered serverbound packets on the
   client thread. The asynchronous capture worker is outside the publication path.
-- **Publication** uses a per-stream sequence. The vanilla action goes first, followed by
-  its `lmp-netplay:seq` marker. The native `preview_covered` call sends just the current
-  element on ordered TCP peer links. A newly subscribed viewer never needs to replay a
-  previous click to receive the next one.
-- **Reconciliation** uses one bounded `PacketReconciler` per play session. The key is
-  `(publisher entity ID, stream, sequence)`. Successful application records the affected
+- **Publication** uses the LMP element-stream records. The vanilla action goes first, then
+  `core.publish` queues the LMP `SUBMIT` record upstream on the ordered game TCP connection
+  inside `lmp-netplay:lmp` framing and sends the matching `PREVIEW` to every granted subscriber
+  on ordered TCP peer links. The core assigns the per-publisher, per-stream sequence. A newly
+  subscribed viewer never needs to replay a previous click to receive the next one.
+- **Reconciliation** is consumer-owned: one bounded `PacketReconciler` per play session. The key
+  is `(publisher entity ID, stream, sequence)`. Successful application records the affected
   fields and immutable preview bytes. Vanilla updates maintain the latest authoritative
   values independently. An accepted verdict removes the packet without a second write.
-  Rejection, expiry or route loss restores the current server values only for fields still
-  owned by that packet. Explicit teleports take priority. Coverage filters late arrivals
-  independently of the per-packet verdict.
+  Rejection, client-side preview expiry, discard or route loss restores the current server
+  values only for fields still owned by that packet. Explicit teleports take priority.
+  LMP `VERDICT`, `COVERAGE` and `DISCARD` events filter late arrivals independently of the
+  per-packet verdict; the core stores no preview or rollback state.
 - **Server:** `ServerLmp` / `LmpServerSession` run one `CoreServer` per server run, connect and
-  disconnect players, feed upstream records from typed play receivers on the server thread,
-  derive player tracking interest from Fabric's `EntityTrackingEvents` (clientbound player spawn
-  packets may be bundled, so packet capture is only a fallback), apply adaptive saving-based
-  direct-preview admission (plus mesh/random mode support and caps), emit per-stream coverage at
-  tick end, and drain outbox records to each player's `LmpPayload`.
-  Stream 2, relay and gameplay simulation are not wired.
+  disconnect players, feed upstream `lmp-netplay:lmp` records from the typed play receiver on the
+  server thread, poll validated `SUBMIT` submissions each tick and answer them with
+  `ServerPreviewValidator` outcome checks and SHA-256 digest verdicts, derive player tracking
+  interest from Fabric's `EntityTrackingEvents` (clientbound player spawn packets may be
+  bundled, so packet capture is only a fallback), apply adaptive saving-based direct-preview
+  admission (plus mesh/random mode support and caps), emit per-stream coverage at tick end,
+  and drain outbox records to each player's `LmpPayload`. Stream 2, server relay and gameplay
+  simulation are not wired.
 
 ## Minecraft event binding
 
-Use this build on both clients and the server. The mod extends the base COVERED binding
-with a clientbound `lmp-mc:verdict` and tagged player actions. The native ABI and
-stream sizes are unchanged. Vanilla remains responsible for all gameplay effects.
+Use this build on both clients and the server. Element streams 1, 3 and 4 are bound through
+the LMP `SUBMIT`, `PREVIEW`, `VERDICT` and `COVERAGE` records carried inside the single
+`lmp-netplay:lmp` payload (channel byte plus one LMP record). Tagged player actions select the
+effect; the stream sizes are fixed by the core (40/12/123 bytes). Vanilla remains responsible
+for all gameplay effects.
 
 | Captured event | Peer preview |
 | --- | --- |
@@ -61,11 +67,15 @@ that vanilla declines. The server checks whether the corresponding handler actua
 started a new swing. The client suppresses matching vanilla swing echoes while the
 preview is pending. Damage, inventory changes and other side effects stay with vanilla.
 
-The server checks each marker against the outcome of the preceding vanilla action.
-The verdict carries the publisher ID (varint), stream (byte), sequence (varlong) and
-length-prefixed digest. An empty digest rejects the preview. Success carries the SHA-256
-digest of the checked element so a different peer payload cannot pass under that ID.
-The verdict contains no rollback state. Pending previews expire after eight seconds.
+The server polls each validated LMP `SUBMIT` for the player's preceding vanilla action and
+answers with `lmp_server_verdict`. On the wire the LMP `VERDICT` record carries the stream,
+publisher session, sequence, accepted flag and length-prefixed digest. An empty digest rejects
+the preview. Success carries the SHA-256 digest of the checked submitted element so a different
+peer payload cannot pass under that ID. The verdict contains no rollback state. Core events feed
+the consumer policy: `PREVIEW` applies a provisional element, `VERDICT` confirms or restores it,
+`COVERAGE` advances the watermark and `DISCARD` drops provisional state. Pending previews expire
+client-side after eight seconds. No `lmp-netplay:seq` marker or `lmp-mc:verdict` payload is
+registered.
 
 To add a vanilla trigger for an existing effect, register its snapshot class in
 `PreviewPacketFilter`. New types of effects also need an encoding, a client display

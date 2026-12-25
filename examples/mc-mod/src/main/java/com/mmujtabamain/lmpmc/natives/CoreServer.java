@@ -6,11 +6,12 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Thin owner-thread wrapper over the LMP ABI v2 server core.
+ * Thin owner-thread wrapper over the LMP ABI v3 server core.
  *
  * <p>Only the direct-preview matchmaking/coordination calls are exposed: session connect and
- * disconnect, upstream record intake, interest, introductions, grants, stream coverage and service. Server relay and
- * decided operations are intentionally not wired.</p>
+ * disconnect, upstream record intake, interest, introductions, grants, submission polling, verdicts,
+ * stream coverage, explicit relay and service. Server relay and decided operations are otherwise not
+ * wired by the mod.</p>
  */
 public final class CoreServer implements AutoCloseable
 {
@@ -25,6 +26,8 @@ public final class CoreServer implements AutoCloseable
     private long lastErrorStatus;
     private final int[] outMeta = new int[2];
     private final byte[] outBuffer = new byte[NativeLmp.PACKET_CEILING];
+    private final long[] submissionMeta = new long[NativeLmp.SUBMISSION_META_WORDS];
+    private final byte[] submissionBuffer = new byte[NativeLmp.MAX_ELEMENT];
 
     public CoreServer(LmpConfig config, long run)
     {
@@ -129,12 +132,66 @@ public final class CoreServer implements AutoCloseable
         NativeLmpException.check(status, "serverRenewGrant");
     }
 
-    public void coverageStream(int conn, long stream, long sequence)
+    public long movePublication(int conn, long stream, long fromGroup, long toGroup, long now)
     {
         requireOwner();
-        int status = NativeLmp.serverCoverageStream(handle, conn, stream, sequence);
+        long[] generation = new long[1];
+        int status = NativeLmp.serverMovePublication(
+                handle, conn, stream, fromGroup, toGroup, now,
+                generation
+        );
         afterMutation();
-        NativeLmpException.check(status, "serverCoverageStream");
+        NativeLmpException.check(status, "serverMovePublication");
+        return generation[0];
+    }
+
+    public void coverage(int conn, long stream, long sequence)
+    {
+        requireOwner();
+        int status = NativeLmp.serverCoverage(handle, conn, stream, sequence);
+        afterMutation();
+        NativeLmpException.check(status, "serverCoverage");
+    }
+
+    public void relay(int conn, long stream, long sequence, byte[] element)
+    {
+        requireOwner();
+        if (element == null) throw new IllegalArgumentException("element");
+        int status = NativeLmp.serverRelay(handle, conn, stream, sequence, element, element.length);
+        afterMutation();
+        NativeLmpException.check(status, "serverRelay");
+    }
+
+    /** Polls the next validated upstream SUBMIT; returns null when none is queued. */
+    public Submission pollSubmission()
+    {
+        requireOwner();
+        int status = NativeLmp.serverPollSubmission(handle, submissionMeta, submissionBuffer);
+        if (status == 0) return null;
+        if (status < 0) throw new NativeLmpException("serverPollSubmission", status);
+        long stream = submissionMeta[NativeLmp.SUB_STREAM];
+        int length = NativeLmp.elementBytes(stream);
+        if (length < 0 || length > submissionBuffer.length) length = 0;
+        return new Submission(
+                (int) submissionMeta[NativeLmp.SUB_CONN],
+                submissionMeta[NativeLmp.SUB_SESSION],
+                (int) submissionMeta[NativeLmp.SUB_PLAYER],
+                stream,
+                submissionMeta[NativeLmp.SUB_SEQUENCE],
+                Arrays.copyOf(submissionBuffer, length)
+        );
+    }
+
+    public void verdict(int conn, long stream, long sequence, boolean accepted, byte[] digest)
+    {
+        requireOwner();
+        byte[] bytes = digest == null ? new byte[0] : digest.clone();
+        int status = NativeLmp.serverVerdict(
+                handle, conn, stream, sequence, accepted, bytes,
+                bytes.length
+        );
+        afterMutation();
+        NativeLmpException.check(status, "serverVerdict");
     }
 
     public void service(long now)
@@ -161,6 +218,22 @@ public final class CoreServer implements AutoCloseable
         int status = NativeLmp.serverAdvertiseTiming(handle);
         afterMutation();
         NativeLmpException.check(status, "serverAdvertiseTiming");
+    }
+
+    public void setRelay(boolean on)
+    {
+        requireOwner();
+        int status = NativeLmp.serverSetRelay(handle, on);
+        afterMutation();
+        NativeLmpException.check(status, "serverSetRelay");
+    }
+
+    public void setPaused(boolean on)
+    {
+        requireOwner();
+        int status = NativeLmp.serverSetPaused(handle, on);
+        afterMutation();
+        NativeLmpException.check(status, "serverSetPaused");
     }
 
     public long[] state()
@@ -209,11 +282,9 @@ public final class CoreServer implements AutoCloseable
                 out[o + NativeLmp.SES_CONN], out[o + NativeLmp.SES_PLAYER],
                 out[o + NativeLmp.SES_ID], out[o + NativeLmp.SES_MODE],
                 out[o + NativeLmp.SES_PEER_PORT], out[o + NativeLmp.SES_HELLO] != 0,
-                out[o + NativeLmp.SES_OPERATIONS] != 0, out[o + NativeLmp.SES_PEERS] != 0,
-                out[o + NativeLmp.SES_RTT], out[o + NativeLmp.SES_OUTGOING_CAP],
-                out[o + NativeLmp.SES_INCOMING_CAP], out[o + NativeLmp.SES_PHYSICAL_CAP],
-                out[o + NativeLmp.SES_OPERATIONS_OFFERED] != 0,
-                out[o + NativeLmp.SES_PRESENT]
+                out[o + NativeLmp.SES_PEERS] != 0, out[o + NativeLmp.SES_RTT],
+                out[o + NativeLmp.SES_OUTGOING_CAP], out[o + NativeLmp.SES_INCOMING_CAP],
+                out[o + NativeLmp.SES_PHYSICAL_CAP], out[o + NativeLmp.SES_PRESENT]
         );
     }
 
@@ -376,9 +447,24 @@ public final class CoreServer implements AutoCloseable
         }
     }
 
+    public record Submission(int conn, long session, int player, long stream, long sequence,
+                             byte[] element)
+    {
+        public Submission
+        {
+            element = element == null ? new byte[0] : element.clone();
+        }
+
+        @Override
+        public byte[] element()
+        {
+            return element.clone();
+        }
+    }
+
     public record SessionRow(long conn, long player, long session, long mode, long peerPort,
-                             boolean hello, boolean operations, boolean peers, long rtt, long outgoingCap,
-                             long incomingCap, long physicalCap, boolean operationsOffered, long present)
+                             boolean hello, boolean peers, long rtt, long outgoingCap,
+                             long incomingCap, long physicalCap, long present)
     {
     }
 

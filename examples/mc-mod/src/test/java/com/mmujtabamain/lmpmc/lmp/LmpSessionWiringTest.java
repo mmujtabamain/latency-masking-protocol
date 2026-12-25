@@ -89,7 +89,7 @@ class LmpSessionWiringTest
     }
 
     @Test
-    void endToEndClientServerSessionWiresPreviewApplyCoverageAndExpiry()
+    void endToEndClientServerSessionWiresPreviewVerdictsCoverageAndExpiry()
     {
         long now = 10_000_000L;
         MutableClock clock = new MutableClock();
@@ -109,6 +109,7 @@ class LmpSessionWiringTest
 
         LmpClientSession[] clients = new LmpClientSession[2];
         final boolean[] allowServerSink = {false};
+        final boolean[] accept = {true};
 
         LmpServerSession.OutboundSink sink = (connId, channel, record) ->
         {
@@ -118,7 +119,10 @@ class LmpSessionWiringTest
             target.onUpstreamRecord(channel, record, now);
             return true;
         };
-        LmpServerSession server = new LmpServerSession(LmpConfig.defaults(), 77L, sink);
+        LmpServerSession server = new LmpServerSession(
+                LmpConfig.defaults(), 77L, sink,
+                (conn, session, player, stream, sequence, element) -> accept[0]
+        );
         try
         {
             int connA = server.connect(101, "uuid-a", PEER_IPV4, 40000, now);
@@ -126,37 +130,15 @@ class LmpSessionWiringTest
             assertTrue(connA > 0 && connB > 0);
             assertFalse(server.connect(101, "uuid-a2", PEER_IPV4, 0, now) > 0);
 
-            LmpClientSession.UpstreamSender senderA = new LmpClientSession.UpstreamSender()
+            LmpClientSession.UpstreamSender senderA = (channel, record) ->
             {
-                @Override
-                public boolean sendUpstream(int channel, byte[] record)
-                {
-                    server.receiveLmp(connA, channel, record, now);
-                    return true;
-                }
-
-                @Override
-                public boolean sendSeq(int stream, long sequence, byte[] element)
-                {
-                    server.receiveSeq(connA, stream, sequence);
-                    return true;
-                }
+                server.receiveLmp(connA, channel, record, now);
+                return true;
             };
-            LmpClientSession.UpstreamSender senderB = new LmpClientSession.UpstreamSender()
+            LmpClientSession.UpstreamSender senderB = (channel, record) ->
             {
-                @Override
-                public boolean sendUpstream(int channel, byte[] record)
-                {
-                    server.receiveLmp(connB, channel, record, now);
-                    return true;
-                }
-
-                @Override
-                public boolean sendSeq(int stream, long sequence, byte[] element)
-                {
-                    server.receiveSeq(connB, stream, sequence);
-                    return true;
-                }
+                server.receiveLmp(connB, channel, record, now);
+                return true;
             };
             LmpClientSession a = new LmpClientSession(
                     LmpConfig.defaults(),
@@ -177,10 +159,9 @@ class LmpSessionWiringTest
             assertEquals(1L, b.core().state()[NativeLmp.CS_WELCOMED]);
             assertEquals(3, a.core().streams().size());
 
-            // Activity before a subscription has no verdict for the new subscriber.
-            // It must never be replayed alongside the first live event.
+            // Activity before a subscription is dropped and never reaches the server.
             assertFalse(a.onObservation(CaptureObservation.Action.PUNCH, now));
-            assertEquals(0, server.seqRecords());
+            assertEquals(0, server.submissions());
 
             // Tracking interest in both directions -> deterministic mesh introduction/grant.
             server.onAddEntity(101, 102, now);
@@ -203,71 +184,88 @@ class LmpSessionWiringTest
             assertTrue(a.core().links().stream().anyMatch(row -> row.ready()));
             assertTrue(b.core().links().stream().anyMatch(row -> row.ready()));
 
-            // Stream 1 movement: publisher A -> B preview applies directly, coverage restores.
+            // Stream 1 movement: accepted digest verdict confirms the applied preview.
+            long t = now + 100_000L;
             CaptureObservation.Movement movement = new CaptureObservation.Movement(
                     1.5, 64.5, 2.5,
                     20, 6, 25, true, true, false, false, false
             );
-            assertTrue(a.onObservation(movement, now + 100_000L));
-            b.tick(now + 100_001L);
+            assertTrue(a.onObservation(movement, t));
+            b.tick(t + 1L);
             assertEquals(1, envB.appliedMovement.size());
             assertEquals(1.5, envB.displayMovement.get(501).x());
-            server.tick(now + 100_002L);
-            // Coverage is independent of the delayed packet verdict.
+            assertEquals(1, b.policy().pendingPackets());
+            server.tick(t + 2L);
+            assertEquals(0, b.policy().pendingPackets());
             assertEquals(1.5, envB.displayMovement.get(501).x());
-            b.policy().onVerdict(new PacketId(101, 1, 1), OwnedBytes.EMPTY);
+            assertTrue(envB.restoredMovement.isEmpty());
+            assertEquals(1, server.submissions());
+            assertEquals(1, server.verdictsAccepted());
+
+            // A rejected submission restores the authoritative movement pose directly.
+            accept[0] = false;
+            assertTrue(a.onObservation(movement, t + 10_000L));
+            b.tick(t + 10_001L);
+            assertEquals(2, envB.appliedMovement.size());
+            assertEquals(1.5, envB.displayMovement.get(501).x());
+            server.tick(t + 10_002L);
+            assertEquals(0, b.policy().pendingPackets());
             assertEquals(
                     new MovementState(1, 64, 2, 10, 5, 15, 1),
                     envB.displayMovement.get(501)
             );
             assertTrue(envB.restoredMovement.size() >= 1);
+            assertEquals(1, server.verdictsRejected());
+            accept[0] = true;
 
-            // A server pose precedes native coverage on the game connection. Duplicate
-            // markers and the subsequent native checkpoint must leave the accepted pose intact.
-            assertTrue(a.onObservation(movement, now + 120_000L));
-            b.tick(now + 120_001L);
-            assertEquals(2, b.policy().overlay().activeMovementSequence(501));
-            assertFalse(server.receiveSeq(connA, 1, 1));
-            assertFalse(server.receiveSeq(connA, 1, 2));
-            int restores = envB.restoredMovement.size();
-            b.policy().onVerdict(new PacketId(101, 1, 2), new OwnedBytes(movement.encodeElement()).digest());
-            assertFalse(b.policy().overlay().hasActiveMovement(501));
-            server.tick(now + 120_002L);
-            assertEquals(restores, envB.restoredMovement.size());
-            assertEquals(1.5, envB.displayMovement.get(501).x());
-
-            // Stream 3 block: literal preview applies, authoritative coverage restores confirmed.
+            // Stream 3 block: literal preview applies; an accepted verdict confirms it and a
+            // rejected verdict restores the confirmed block state.
             CaptureObservation.PredictedBlock block = new CaptureObservation.PredictedBlock(
                     100L, 20,
                     1
             );
-            assertTrue(a.onObservation(block, now + 200_000L));
-            b.tick(now + 200_001L);
+            assertTrue(a.onObservation(block, t + 20_000L));
+            b.tick(t + 20_001L);
             assertEquals(20, envB.displayBlocks.get(100L));
-            server.tick(now + 200_002L);
-            b.policy().onVerdict(new PacketId(101, 3, 1), OwnedBytes.EMPTY);
-            assertEquals(10, envB.displayBlocks.get(100L));
+            server.tick(t + 20_002L);
+            assertEquals(0, b.policy().pendingPackets());
+            assertEquals(20, envB.displayBlocks.get(100L));
 
-            // Stream 4 status: applies, then expires via the policy clock without coverage.
+            accept[0] = false;
+            assertTrue(a.onObservation(block, t + 30_000L));
+            b.tick(t + 30_001L);
+            assertEquals(20, envB.displayBlocks.get(100L));
+            server.tick(t + 30_002L);
+            assertEquals(0, b.policy().pendingPackets());
+            assertEquals(10, envB.displayBlocks.get(100L));
+            accept[0] = true;
+
+            // Stream 4 status: applies, then expires via the policy clock before any coverage.
             CaptureObservation.Status status = new CaptureObservation.Status(
                     1,
                     new OwnedBytes(new byte[]{1, 2}), new OwnedBytes(new byte[]{0})
             );
-            assertTrue(a.onObservation(status, now + 300_000L));
-            b.tick(now + 300_001L);
+            assertTrue(a.onObservation(status, t + 40_000L));
+            b.tick(t + 40_001L);
             assertEquals(1, b.policy().pendingPackets());
             assertEquals(1, envB.displayLivingFlags.get(501));
             assertTrue(envB.appliedHands.size() >= 1);
             clock.advance(PreviewPolicy.DEFAULT_PREVIEW_TTL_MILLIS + 1);
-            b.tick(now + 6_000_000L);
+            b.tick(t + 50_001L);
+            assertEquals(0, b.policy().pendingPackets());
             assertEquals(0, envB.displayLivingFlags.get(501));
             assertTrue(envB.restoredHands.size() >= 1);
 
-            // Invalid stream 2-seq is counted and ignored, and disconnect cleanup leaves no leaks.
-            server.receiveSeq(connA, NativeLmp.OPERATION_STREAM, 9);
+            // The status submission still reaches the consumer and is answered server-side.
+            server.tick(t + 50_002L);
+            assertTrue(server.submissions() >= 5);
+
+            // Invalid channel input is rejected by the session, and disconnect cleanup leaves
+            // no native session or grant state behind.
+            server.receiveLmp(connA, 9, new byte[]{1, 0, 0, 0}, t + 60_000L);
             assertTrue(server.invalidRecords() >= 1);
-            server.disconnectByEntity(101, now + 7_000_000L);
-            server.disconnectByEntity(102, now + 7_000_000L);
+            server.disconnectByEntity(101, t + 70_000L);
+            server.disconnectByEntity(102, t + 70_000L);
             assertEquals(0, server.connectionCount());
             assertEquals(0, server.interestCount());
             assertEquals(0L, server.core().state()[NativeLmp.SS_SESSION_COUNT]);
@@ -311,7 +309,10 @@ class LmpSessionWiringTest
             target.onUpstreamRecord(channel, record, now);
             return true;
         };
-        LmpServerSession server = new LmpServerSession(LmpConfig.defaults(), 78L, sink);
+        LmpServerSession server = new LmpServerSession(
+                LmpConfig.defaults(), 78L, sink,
+                (conn, session, player, stream, sequence, element) -> true
+        );
         final int[] nextPortB = {41011};
         ArrayDeque<FakeTransport> pendingB = new ArrayDeque<>();
         pendingB.add(transportB);
@@ -333,13 +334,6 @@ class LmpSessionWiringTest
                     server.receiveLmp(connA, channel, record, now);
                     return true;
                 }
-
-                @Override
-                public boolean sendSeq(int stream, long sequence, byte[] element)
-                {
-                    server.receiveSeq(connA, stream, sequence);
-                    return true;
-                }
             };
             LmpClientSession.UpstreamSender senderB = new LmpClientSession.UpstreamSender()
             {
@@ -347,13 +341,6 @@ class LmpSessionWiringTest
                 public boolean sendUpstream(int channel, byte[] record)
                 {
                     server.receiveLmp(connB, channel, record, now);
-                    return true;
-                }
-
-                @Override
-                public boolean sendSeq(int stream, long sequence, byte[] element)
-                {
-                    server.receiveSeq(connB, stream, sequence);
                     return true;
                 }
             };
@@ -537,7 +524,10 @@ class LmpSessionWiringTest
             target.onUpstreamRecord(channel, record, now);
             return true;
         };
-        LmpServerSession server = new LmpServerSession(LmpConfig.defaults(), 79L, sink);
+        LmpServerSession server = new LmpServerSession(
+                LmpConfig.defaults(), 79L, sink,
+                (conn, session, player, stream, sequence, element) -> true
+        );
         try
         {
             int connA = server.connect(101, "uuid-a", PEER_IPV4, 43000, now);
@@ -552,13 +542,6 @@ class LmpSessionWiringTest
                     server.receiveLmp(connA, channel, record, now);
                     return true;
                 }
-
-                @Override
-                public boolean sendSeq(int stream, long sequence, byte[] element)
-                {
-                    server.receiveSeq(connA, stream, sequence);
-                    return true;
-                }
             };
             LmpClientSession.UpstreamSender senderB = new LmpClientSession.UpstreamSender()
             {
@@ -566,13 +549,6 @@ class LmpSessionWiringTest
                 public boolean sendUpstream(int channel, byte[] record)
                 {
                     server.receiveLmp(connB, channel, record, now);
-                    return true;
-                }
-
-                @Override
-                public boolean sendSeq(int stream, long sequence, byte[] element)
-                {
-                    server.receiveSeq(connB, stream, sequence);
                     return true;
                 }
             };
@@ -711,7 +687,6 @@ class LmpSessionWiringTest
     private static final class RecordingUpstream implements LmpClientSession.UpstreamSender
     {
         final List<Record> upstreamRecords = new ArrayList<>();
-        final List<SeqRecord> seqRecords = new ArrayList<>();
 
         @Override
         public boolean sendUpstream(int channel, byte[] record)
@@ -719,18 +694,9 @@ class LmpSessionWiringTest
             upstreamRecords.add(new Record(channel, record.clone()));
             return true;
         }
-
-        @Override
-        public boolean sendSeq(int stream, long sequence, byte[] element)
-        {
-            seqRecords.add(new SeqRecord(stream, sequence, element.clone()));
-            return true;
-        }
     }
 
     private record Record(int channel, byte[] record) { }
-
-    private record SeqRecord(int stream, long sequence, byte[] element) { }
 
     private static final class FakeNetwork
     {

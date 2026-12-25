@@ -4,7 +4,7 @@ import com.mmujtabamain.lmpmc.capture.OwnedBytes;
 import com.mmujtabamain.lmpmc.capture.PacketSnapshot;
 import com.mmujtabamain.lmpmc.capture.PlayerIdentity;
 import com.mmujtabamain.lmpmc.capture.WireFlow;
-import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
+import com.mmujtabamain.lmpmc.lmp.LmpPayload;
 import com.mojang.datafixers.util.Pair;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.Holder;
@@ -515,11 +515,11 @@ class MovementSnapshotFactoryTest
     }
 
     @Test
-    void typedLmpSeqPayloadCopiesExactBodyAndBounds()
+    void typedLmpPayloadCopiesExactBodyAndBounds()
     {
-        byte[] element = new byte[40];
-        for (int i = 0; i < element.length; i++) element[i] = (byte) (i + 1);
-        LmpSeqPayload payload = new LmpSeqPayload(1, 123L, element);
+        byte[] record = new byte[40];
+        for (int i = 0; i < record.length; i++) record[i] = (byte) (i + 1);
+        LmpPayload payload = new LmpPayload(4, record);
         byte[] expected = payload.encodedBody().copy();
 
         for (boolean clientbound : new boolean[]{false, true})
@@ -535,12 +535,12 @@ class MovementSnapshotFactoryTest
                             (net.minecraft.network.protocol.Packet<?>) packet
                     )
             );
-            assertEquals("lmp-netplay:seq", snapshot.payloadTypeId());
+            assertEquals("lmp-netplay:lmp", snapshot.payloadTypeId());
             assertFalse(snapshot.payloadTruncated());
             assertArrayEquals(expected, snapshot.payloadBytes().copy());
             byte[] mutated = snapshot.payloadBytes().copy();
             mutated[0] = 99;
-            assertEquals(1, snapshot.payloadBytes().byteAt(0));
+            assertEquals(4, snapshot.payloadBytes().byteAt(0));
         }
         assertEquals(OwnedBytes.EMPTY.length(), 0);
     }

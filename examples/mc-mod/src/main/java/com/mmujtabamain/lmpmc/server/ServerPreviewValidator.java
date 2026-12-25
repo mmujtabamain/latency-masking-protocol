@@ -1,12 +1,8 @@
 package com.mmujtabamain.lmpmc.server;
 
 import com.mmujtabamain.lmpmc.capture.CaptureObservation;
-import com.mmujtabamain.lmpmc.capture.OwnedBytes;
 import com.mmujtabamain.lmpmc.capture.CaptureObservation.Action;
 import com.mmujtabamain.lmpmc.capture.mc.ItemStackSnapshots;
-import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
-import com.mmujtabamain.lmpmc.lmp.PacketVerdict;
-import com.mmujtabamain.lmpmc.preview.PacketId;
 import com.mmujtabamain.lmpmc.preview.PreviewElements;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
@@ -16,33 +12,37 @@ import net.minecraft.world.level.block.Block;
 
 import java.util.Arrays;
 
-/** Read only the outcome of vanilla processing. A marker never performs an action on the server. */
+/** Read only the outcome of vanilla processing. A submitted element never performs an action on the server. */
 final class ServerPreviewValidator
 {
-    static PacketVerdict check(ServerPlayer player, LmpSeqPayload marker)
+    static boolean check(ServerPlayer player, long stream, long sequence, byte[] elementBytes)
     {
-        PacketId id = new PacketId(player.getId(), marker.streamId(), marker.sequence());
+        if (player == null || elementBytes == null) return false;
+        int streamId = (int) stream;
+        if (streamId != stream || sequence <= 0) return false;
         try
         {
-            byte[] bytes = marker.elementBytes();
-            boolean valid = bytes.length == PreviewElements.elementBytes(id.stream()) && switch (id.stream())
+            return elementBytes.length == PreviewElements.elementBytes(streamId) && switch (streamId)
             {
-                case PreviewElements.STREAM_MOVEMENT -> movement(player, PreviewElements.decodeMovement(bytes));
-                case PreviewElements.STREAM_BLOCK -> block(player, PreviewElements.decodeBlock(bytes));
+                case PreviewElements.STREAM_MOVEMENT -> movement(
+                        player,
+                        PreviewElements.decodeMovement(elementBytes)
+                );
+                case PreviewElements.STREAM_BLOCK -> block(player, PreviewElements.decodeBlock(elementBytes));
                 case PreviewElements.STREAM_STATUS ->
                 {
-                    Action action = Action.decode(bytes);
-                    yield action == null ? status(player, PreviewElements.decodeStatus(bytes)) : action(player, action);
+                    Action action = Action.decode(elementBytes);
+                    yield action == null ? status(player, PreviewElements.decodeStatus(elementBytes))
+                                         : action(player, action);
                 }
                 default -> false;
             };
-            if (valid) return new PacketVerdict(id, marker.element().digest());
         }
         catch (IllegalArgumentException invalid)
         {
             // A malformed element has a valid ID but cannot confirm a preview.
+            return false;
         }
-        return new PacketVerdict(id, OwnedBytes.EMPTY);
     }
 
     private static boolean movement(ServerPlayer player, PreviewElements.MovementElement move)

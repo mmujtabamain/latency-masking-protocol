@@ -2,7 +2,6 @@ package com.mmujtabamain.lmpmc.capture.mc;
 
 import com.mmujtabamain.lmpmc.capture.*;
 import com.mmujtabamain.lmpmc.lmp.LmpPayload;
-import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
 import com.mojang.datafixers.util.Pair;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -529,10 +528,6 @@ public final class MinecraftSnapshotFactory
         if (payload instanceof LmpPayload lmp)
         {
             return new PayloadBytes(lmp.encodedBody(), false);
-        }
-        if (payload instanceof LmpSeqPayload seq)
-        {
-            return new PayloadBytes(seq.encodedBody(), false);
         }
         if (clientbound && packet instanceof ClientboundCustomPayloadPacket play)
         {

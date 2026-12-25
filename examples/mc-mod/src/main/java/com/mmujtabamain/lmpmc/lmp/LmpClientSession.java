@@ -1,9 +1,11 @@
 package com.mmujtabamain.lmpmc.lmp;
 
 import com.mmujtabamain.lmpmc.capture.CaptureObservation;
+import com.mmujtabamain.lmpmc.capture.OwnedBytes;
 import com.mmujtabamain.lmpmc.natives.*;
 import com.mmujtabamain.lmpmc.peer.PeerEvent;
 import com.mmujtabamain.lmpmc.peer.PeerTransport;
+import com.mmujtabamain.lmpmc.preview.PacketId;
 import com.mmujtabamain.lmpmc.preview.PreviewClock;
 import com.mmujtabamain.lmpmc.preview.PreviewElements;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment;
@@ -15,12 +17,12 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * Owner-thread client preview session: upstream/peer transport glue around the ABI v2 client core, local observation
+ * Owner-thread client preview session: upstream/peer transport glue around the ABI v3 client core, local observation
  * publication and pure preview policy event pump.
  *
- * <p>No protocol logic (grants, coverage, sequences, expiry, hello, probes) is implemented here;
- * the native core owns all of it. This class only routes bytes, maintains the publisher-side per-stream sequence
- * counter required by the Minecraft binding, and maps core events to the existing pure {@link PreviewPolicy}.</p>
+ * <p>No protocol logic (grants, coverage, sequences, hello, probes) is implemented here;
+ * the native core owns all of it. This class only routes bytes and maps core events to the existing pure
+ * {@link PreviewPolicy}.</p>
  *
  * <p>The LMP on/off switch is live: disabling restores every preview through the policy, closes
  * peer links/listener, stops publishing and ignores inbound LMP payloads while off, and updates the core mode to 0 so a
@@ -32,8 +34,6 @@ public final class LmpClientSession implements AutoCloseable
     public interface UpstreamSender
     {
         boolean sendUpstream(int channel, byte[] record);
-
-        boolean sendSeq(int stream, long sequence, byte[] element);
     }
 
     private static final int EXPECTED_COVERED_STREAMS = 3;
@@ -46,7 +46,6 @@ public final class LmpClientSession implements AutoCloseable
     private final UpstreamSender upstream;
     private final Supplier<PeerTransport> transportFactory;
     private final PreviewPolicy policy;
-    private final long[] publishedSequence = new long[8];
     private final Set<Integer> openLinks = new HashSet<>();
 
     private PeerTransport transport;
@@ -409,14 +408,9 @@ public final class LmpClientSession implements AutoCloseable
                 observationsDropped++;
                 return false;
             }
-            long sequence = publishedSequence[stream] + 1L;
-            if (!upstream.sendSeq(stream, sequence, element))
-            {
-                observationsDropped++;
-                return false;
-            }
-            publishedSequence[stream] = sequence;
-            core.previewCovered(stream, group, sequence, element.length, element);
+            // Core assigns the per-stream sequence, queues the upstream SUBMIT and sends the
+            // peer PREVIEW to every granted subscriber on that route.
+            core.publish(stream, element, now);
             observationsPublished++;
             flushOutbound();
             return true;
@@ -658,19 +652,20 @@ public final class LmpClientSession implements AutoCloseable
                                 publisherId, stream,
                                 event.sequence(), event.payload()
                         );
-                        case NativeLmp.EVENT_EXPIRE -> policy.onExpire(
+                        case NativeLmp.EVENT_VERDICT -> policy.onVerdict(
+                                new PacketId(publisherId, stream, event.sequence()),
+                                event.accepted()
+                                        ? new OwnedBytes(event.payload()) : OwnedBytes.EMPTY
+                        );
+                        case NativeLmp.EVENT_COVERAGE -> policy.onCoverage(
                                 publisherId, stream,
                                 event.sequence()
                         );
                         case NativeLmp.EVENT_DISCARD -> policy.onDiscard(publisherId, stream);
-                        case NativeLmp.EVENT_CHECKPOINT -> policy.onCoverage(
-                                publisherId, stream,
-                                event.sequence()
-                        );
                         default ->
                         {
-                            // Decided-operation events (stream 2) and baselines are not part of
-                            // the reduced preview surface.
+                            // GRANT/REVOKE only report route changes; provisional state is
+                            // restored by DISCARD events and marked covered by COVERAGE.
                         }
                     }
                 }

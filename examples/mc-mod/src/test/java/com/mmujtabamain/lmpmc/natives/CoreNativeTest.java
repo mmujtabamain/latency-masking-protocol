@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -64,11 +66,78 @@ class CoreNativeTest
 
     private static void pump(CoreServer server, CoreClient a, CoreClient b, long now)
     {
-        for (int round = 0; round < 256; round++)
+        for (int round = 0; round < 512; round++)
         {
             if (!pumpOnce(server, a, b, now)) return;
         }
         throw new AssertionError("pump did not settle");
+    }
+
+    private static CoreClient.Event nextEvent(CoreClient client, int type, long stream)
+    {
+        for (int i = 0; i < 128; i++)
+        {
+            CoreClient.Event event = client.pollEvent();
+            if (event == null) break;
+            if (event.type() == type && (stream == 0 || event.stream() == stream)) return event;
+        }
+        throw new AssertionError("missing event type " + type + " stream " + stream);
+    }
+
+    private static void expectPreview(CoreClient client, long stream, long sequence, int element,
+                                      byte[] payload)
+    {
+        CoreClient.Event event = nextEvent(client, NativeLmp.EVENT_PREVIEW, stream);
+        assertEquals(stream, event.stream());
+        assertEquals(sequence, event.sequence());
+        assertEquals(element, event.element());
+        assertArrayEquals(payload, event.payload());
+    }
+
+    private static void expectVerdict(CoreClient client, long stream, long sequence,
+                                      boolean accepted, byte[] digest)
+    {
+        CoreClient.Event event = nextEvent(client, NativeLmp.EVENT_VERDICT, stream);
+        assertEquals(stream, event.stream());
+        assertEquals(sequence, event.sequence());
+        assertEquals(accepted, event.accepted());
+        assertEquals(accepted ? 1 : 0, event.flags() & 1);
+        if (accepted)
+        {
+            assertEquals(NativeLmp.DIGEST_SIZE, event.payload().length);
+            assertArrayEquals(digest, event.payload());
+        }
+        else
+        {
+            assertEquals(0, event.payload().length);
+        }
+    }
+
+    private static CoreServer.Submission pollSubmission(CoreServer server, int conn, long session,
+                                                        int player, long stream, long sequence,
+                                                        byte[] element)
+    {
+        CoreServer.Submission submission = server.pollSubmission();
+        assertNotNull(submission, "missing submission stream " + stream + " sequence " + sequence);
+        assertEquals(conn, submission.conn());
+        assertEquals(session, submission.session());
+        assertEquals(player, submission.player());
+        assertEquals(stream, submission.stream());
+        assertEquals(sequence, submission.sequence());
+        assertArrayEquals(element, submission.element());
+        return submission;
+    }
+
+    private static byte[] sha256(byte[] bytes)
+    {
+        try
+        {
+            return MessageDigest.getInstance("SHA-256").digest(bytes);
+        }
+        catch (Exception impossible)
+        {
+            throw new AssertionError(impossible);
+        }
     }
 
     @Test
@@ -94,6 +163,7 @@ class CoreNativeTest
 
         CoreServer server = new CoreServer(LmpConfig.defaults(), 11L);
         assertEquals(0L, server.state()[NativeLmp.SS_SESSION_COUNT]);
+        assertNull(server.pollSubmission());
         server.service(1_000L);
         server.close();
         assertTrue(server.isClosed());
@@ -169,7 +239,7 @@ class CoreNativeTest
     }
 
     @Test
-    void streamsOneThreeFourPreviewCoverageExpiryAndStreamTwoUnavailable()
+    void streamsOneThreeFourPreviewVerdictCoverageRelayAndCleanup()
     {
         CoreServer server = new CoreServer(LmpConfig.defaults(), 7L);
         CoreClient a = new CoreClient(
@@ -177,7 +247,7 @@ class CoreNativeTest
                 40000
         );
         CoreClient b = new CoreClient(
-                LmpConfig.defaults(), NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH,
+                LmpConfig.defaults(), NativeLmp.MODE_PEERS | NativeLmp.MODE_MESH | NativeLmp.MODE_RELAY,
                 40001
         );
         try
@@ -202,10 +272,11 @@ class CoreNativeTest
 
             var streams = a.streams();
             assertEquals(3, streams.size());
-            boolean seen1 = false, seen2 = false, seen3 = false, seen4 = false;
+            boolean seen1 = false, seen3 = false, seen4 = false;
             for (CoreClient.StreamRow row : streams)
             {
-                assertEquals(3L, row.policy()); // COVERED
+                assertEquals(0L, row.publishers());
+                assertEquals(0L, row.groups());
                 if (row.stream() == NativeLmp.MOVEMENT_STREAM)
                 {
                     seen1 = true;
@@ -224,37 +295,38 @@ class CoreNativeTest
                     assertEquals(NativeLmp.STATUS_ELEMENT, row.element());
                     assertEquals(3 * NativeLmp.STATUS_ELEMENT, row.payloadBound());
                 }
-                else if (row.stream() == NativeLmp.OPERATION_STREAM)
-                {
-                    seen2 = true;
-                }
             }
-            assertTrue(seen1 && seen3 && seen4 && !seen2);
+            assertTrue(seen1 && seen3 && seen4);
 
             CoreServer.SessionRow serverA = server.session(1);
             CoreServer.SessionRow serverB = server.session(2);
             assertNotNull(serverA);
             assertNotNull(serverB);
             assertTrue(serverA.hello() && serverB.hello());
-            assertFalse(serverA.operationsOffered());
-            assertFalse(serverB.operationsOffered());
+            assertTrue(serverA.peers() && serverB.peers());
             assertEquals(sessionA, serverA.session());
+            assertEquals(101, serverA.player());
+            assertEquals(2, server.sessions().size());
 
-            // Stream 2 is not offered and is rejected on publish and coverage.
-            byte[] small = new byte[4];
+            // Stream 2 is not offered and is rejected on publish, coverage and relay.
             NativeLmpException publish2 = assertThrows(
                     NativeLmpException.class,
-                    () -> a.publishCovered(NativeLmp.OPERATION_STREAM, 1, small, now)
+                    () -> a.publish(2, new byte[4], now)
             );
             assertEquals(NativeLmp.UNSUPPORTED, publish2.status());
             NativeLmpException coverage2 = assertThrows(
                     NativeLmpException.class,
-                    () -> server.coverageStream(1, NativeLmp.OPERATION_STREAM, 1)
+                    () -> server.coverage(1, 2, 1)
             );
             assertEquals(NativeLmp.NOT_FOUND, coverage2.status());
+            NativeLmpException relay2 = assertThrows(
+                    NativeLmpException.class,
+                    () -> server.relay(1, 2, 1, new byte[4])
+            );
+            assertEquals(NativeLmp.NOT_FOUND, relay2.status());
             NativeLmpException badSize = assertThrows(
                     NativeLmpException.class,
-                    () -> a.publishCovered(NativeLmp.BLOCK_STREAM, 1, new byte[5], now)
+                    () -> a.publish(NativeLmp.BLOCK_STREAM, new byte[5], now)
             );
             assertEquals(NativeLmp.INVALID_ARGUMENT, badSize.status());
 
@@ -281,19 +353,18 @@ class CoreNativeTest
             pump(server, a, b, now);
             assertEquals(1, a.grants().size());
             assertEquals(1, b.grants().size());
+            assertTrue(a.links().stream().anyMatch(CoreClient.ClientLinkRow::ready));
+            assertTrue(b.links().stream().anyMatch(CoreClient.ClientLinkRow::ready));
+            assertEquals(1L, a.state()[NativeLmp.CS_GRANT_COUNT]);
+            assertTrue(a.state()[NativeLmp.CS_LINK_COUNT] >= 1);
 
-            // Stream 3: publish -> preview event -> coverage checkpoint.
-            byte[] blockPayload = new byte[NativeLmp.BLOCK_ELEMENT];
-            for (int i = 0; i < blockPayload.length; i++) blockPayload[i] = (byte) (i + 1);
-            assertEquals(1, a.publishCovered(NativeLmp.BLOCK_STREAM, 1, blockPayload, now));
+            // Stream 3: publish -> submission -> preview -> digest verdict -> coverage.
+            byte[] block = new byte[NativeLmp.BLOCK_ELEMENT];
+            for (int i = 0; i < block.length; i++) block[i] = (byte) (i + 1);
+            assertEquals(1L, a.publish(NativeLmp.BLOCK_STREAM, block, now));
             pump(server, a, b, now);
-            CoreClient.Event preview = pollEvent(
-                    b, NativeLmp.EVENT_PREVIEW,
-                    NativeLmp.BLOCK_STREAM
-            );
-            assertEquals(1, preview.sequence());
-            assertEquals(NativeLmp.BLOCK_ELEMENT, preview.element());
-            assertArrayEquals(blockPayload, preview.payload());
+            pollSubmission(server, 1, sessionA, 101, NativeLmp.BLOCK_STREAM, 1, block);
+            expectPreview(b, NativeLmp.BLOCK_STREAM, 1, NativeLmp.BLOCK_ELEMENT, block);
             assertEquals(1, b.publisherCount(NativeLmp.BLOCK_STREAM));
             CoreClient.PublisherRow info = b.publisherInfoBySession(
                     NativeLmp.BLOCK_STREAM,
@@ -302,90 +373,166 @@ class CoreNativeTest
             assertNotNull(info);
             assertEquals(0L, info.coverage());
             assertEquals(1L, info.newest());
-            CoreClient.PublisherLatest latest = b.publisherLatest(
-                    NativeLmp.BLOCK_STREAM, sessionA,
-                    now
-            );
-            assertNotNull(latest);
-            assertEquals(1L, latest.sequence());
-            assertArrayEquals(blockPayload, latest.element());
-            assertArrayEquals(
-                    blockPayload,
-                    b.publisherElement(NativeLmp.BLOCK_STREAM, sessionA, 1)
-            );
-
-            server.coverageStream(1, NativeLmp.BLOCK_STREAM, 1);
+            assertNotNull(b.publisherInfo(NativeLmp.BLOCK_STREAM, 0));
+            byte[] blockDigest = sha256(block);
+            server.verdict(1, NativeLmp.BLOCK_STREAM, 1, true, blockDigest);
+            server.coverage(1, NativeLmp.BLOCK_STREAM, 1);
             pump(server, a, b, now);
-            CoreClient.Event checkpoint = pollEvent(
-                    b, NativeLmp.EVENT_CHECKPOINT,
-                    NativeLmp.BLOCK_STREAM
-            );
-            assertEquals(1, checkpoint.sequence());
-            assertNull(b.publisherLatest(NativeLmp.BLOCK_STREAM, sessionA, now));
+            expectVerdict(b, NativeLmp.BLOCK_STREAM, 1, true, blockDigest);
+            CoreClient.Event coverageEvent = nextEvent(b, NativeLmp.EVENT_COVERAGE, NativeLmp.BLOCK_STREAM);
+            assertEquals(1L, coverageEvent.sequence());
+            assertEquals(NativeLmp.BLOCK_ELEMENT, coverageEvent.element());
+            expectVerdict(a, NativeLmp.BLOCK_STREAM, 1, true, blockDigest);
+            assertTrue(b.state()[NativeLmp.CS_COVERAGE_RECEIVED] >= 1);
+            assertTrue(b.state()[NativeLmp.CS_VERDICTS_ACCEPTED] >= 1);
+            assertEquals(1L, b.publisherInfoBySession(NativeLmp.BLOCK_STREAM, sessionA).coverage());
 
-            // Stream 1 works on the same route.
+            // Mismatching and empty digests offered as accepted are relayed as rejections.
+            assertEquals(2L, a.publish(NativeLmp.BLOCK_STREAM, block, now));
+            pump(server, a, b, now);
+            pollSubmission(server, 1, sessionA, 101, NativeLmp.BLOCK_STREAM, 2, block);
+            expectPreview(b, NativeLmp.BLOCK_STREAM, 2, NativeLmp.BLOCK_ELEMENT, block);
+            byte[] wrong = blockDigest.clone();
+            wrong[0] ^= 0x55;
+            server.verdict(1, NativeLmp.BLOCK_STREAM, 2, true, wrong);
+            pump(server, a, b, now);
+            expectVerdict(b, NativeLmp.BLOCK_STREAM, 2, false, null);
+            expectVerdict(a, NativeLmp.BLOCK_STREAM, 2, false, null);
+
+            assertEquals(3L, a.publish(NativeLmp.BLOCK_STREAM, block, now));
+            pump(server, a, b, now);
+            pollSubmission(server, 1, sessionA, 101, NativeLmp.BLOCK_STREAM, 3, block);
+            expectPreview(b, NativeLmp.BLOCK_STREAM, 3, NativeLmp.BLOCK_ELEMENT, block);
+            server.verdict(1, NativeLmp.BLOCK_STREAM, 3, true, null);
+            pump(server, a, b, now);
+            expectVerdict(b, NativeLmp.BLOCK_STREAM, 3, false, null);
+            expectVerdict(a, NativeLmp.BLOCK_STREAM, 3, false, null);
+
+            // Explicit rejection and a second accepted verdict.
+            assertEquals(4L, a.publish(NativeLmp.BLOCK_STREAM, block, now));
+            pump(server, a, b, now);
+            pollSubmission(server, 1, sessionA, 101, NativeLmp.BLOCK_STREAM, 4, block);
+            expectPreview(b, NativeLmp.BLOCK_STREAM, 4, NativeLmp.BLOCK_ELEMENT, block);
+            server.verdict(1, NativeLmp.BLOCK_STREAM, 4, false, blockDigest);
+            pump(server, a, b, now);
+            expectVerdict(b, NativeLmp.BLOCK_STREAM, 4, false, null);
+            expectVerdict(a, NativeLmp.BLOCK_STREAM, 4, false, null);
+
+            assertEquals(5L, a.publish(NativeLmp.BLOCK_STREAM, block, now));
+            pump(server, a, b, now);
+            pollSubmission(server, 1, sessionA, 101, NativeLmp.BLOCK_STREAM, 5, block);
+            expectPreview(b, NativeLmp.BLOCK_STREAM, 5, NativeLmp.BLOCK_ELEMENT, block);
+            server.verdict(1, NativeLmp.BLOCK_STREAM, 5, true, blockDigest);
+            server.coverage(1, NativeLmp.BLOCK_STREAM, 5);
+            pump(server, a, b, now);
+            expectVerdict(b, NativeLmp.BLOCK_STREAM, 5, true, blockDigest);
+            assertEquals(
+                    5L,
+                    nextEvent(b, NativeLmp.EVENT_COVERAGE, NativeLmp.BLOCK_STREAM).sequence()
+            );
+            expectVerdict(a, NativeLmp.BLOCK_STREAM, 5, true, blockDigest);
+
+            // A preview at or below coverage is dropped by client validation.
+            assertEquals(1, a.preview(NativeLmp.BLOCK_STREAM, sessionA, 1, block, now));
+            pump(server, a, b, now);
+            assertTrue(b.state()[NativeLmp.CS_PREVIEWS_LATE] >= 1);
+
+            // Stream-aware relay validates elements and reaches relay-mode subscribers.
+            server.relay(1, NativeLmp.BLOCK_STREAM, 6, block);
+            NativeLmpException badRelay = assertThrows(
+                    NativeLmpException.class,
+                    () -> server.relay(1, NativeLmp.BLOCK_STREAM, 7, new byte[5])
+            );
+            assertEquals(NativeLmp.INVALID_ARGUMENT, badRelay.status());
+            pump(server, a, b, now);
+            expectPreview(b, NativeLmp.BLOCK_STREAM, 6, NativeLmp.BLOCK_ELEMENT, block);
+            CoreClient.PublisherRow relayed = b.publisherInfoBySession(
+                    NativeLmp.BLOCK_STREAM,
+                    sessionA
+            );
+            assertNotNull(relayed);
+            assertEquals(6L, relayed.newest());
+            assertTrue(relayed.lastRelayed() > 0);
+
+            // Stream 1 movement and stream 4 status work on the same route.
             byte[] movement = new byte[NativeLmp.MOVEMENT_ELEMENT];
             for (int i = 0; i < movement.length; i++) movement[i] = (byte) (i + 11);
-            assertEquals(1, a.publishCovered(NativeLmp.MOVEMENT_STREAM, 1, movement, now));
+            assertEquals(1L, a.publish(NativeLmp.MOVEMENT_STREAM, movement, now));
             pump(server, a, b, now);
-            CoreClient.Event movePreview = pollEvent(
-                    b, NativeLmp.EVENT_PREVIEW,
-                    NativeLmp.MOVEMENT_STREAM
-            );
-            assertEquals(1, movePreview.sequence());
-            assertArrayEquals(movement, movePreview.payload());
-            server.coverageStream(1, NativeLmp.MOVEMENT_STREAM, 1);
+            pollSubmission(server, 1, sessionA, 101, NativeLmp.MOVEMENT_STREAM, 1, movement);
+            expectPreview(b, NativeLmp.MOVEMENT_STREAM, 1, NativeLmp.MOVEMENT_ELEMENT, movement);
+            byte[] moveDigest = sha256(movement);
+            server.verdict(1, NativeLmp.MOVEMENT_STREAM, 1, true, moveDigest);
+            server.coverage(1, NativeLmp.MOVEMENT_STREAM, 1);
             pump(server, a, b, now);
+            expectVerdict(b, NativeLmp.MOVEMENT_STREAM, 1, true, moveDigest);
             assertEquals(
-                    1, pollEvent(
-                            b, NativeLmp.EVENT_CHECKPOINT,
-                            NativeLmp.MOVEMENT_STREAM
-                    ).sequence()
+                    1L,
+                    nextEvent(b, NativeLmp.EVENT_COVERAGE, NativeLmp.MOVEMENT_STREAM).sequence()
             );
+            expectVerdict(a, NativeLmp.MOVEMENT_STREAM, 1, true, moveDigest);
 
-            // Stream 4 preview expires without coverage and reports stream/element size.
+            // Explicit client preview on a stream with no matching submission.
+            assertEquals(1, a.preview(NativeLmp.MOVEMENT_STREAM, sessionA, 2, movement, now));
+            pump(server, a, b, now);
+            expectPreview(b, NativeLmp.MOVEMENT_STREAM, 2, NativeLmp.MOVEMENT_ELEMENT, movement);
+
             byte[] status = new byte[NativeLmp.STATUS_ELEMENT];
             for (int i = 0; i < status.length; i++) status[i] = (byte) (i + 21);
-            assertEquals(1, a.publishCovered(NativeLmp.STATUS_STREAM, 1, status, now));
+            assertEquals(1L, a.publish(NativeLmp.STATUS_STREAM, status, now));
             pump(server, a, b, now);
-            CoreClient.Event statusPreview = pollEvent(
-                    b, NativeLmp.EVENT_PREVIEW,
-                    NativeLmp.STATUS_STREAM
-            );
-            assertEquals(NativeLmp.STATUS_ELEMENT, statusPreview.element());
-            assertArrayEquals(status, statusPreview.payload());
-            long later = now + 5_500_000L;
-            a.service(now);
-            b.service(later);
-            CoreClient.Event expire = pollEvent(
-                    b, NativeLmp.EVENT_EXPIRE,
-                    NativeLmp.STATUS_STREAM
-            );
-            assertEquals(1, expire.sequence());
-            assertEquals(NativeLmp.STATUS_ELEMENT, expire.element());
-            assertNull(b.publisherLatest(NativeLmp.STATUS_STREAM, sessionA, later));
-
-            // Local covered checkpoint is stream-aware and rejects stream 2.
-            b.coveredCheckpoint(NativeLmp.BLOCK_STREAM, sessionA, 2, now);
+            pollSubmission(server, 1, sessionA, 101, NativeLmp.STATUS_STREAM, 1, status);
+            expectPreview(b, NativeLmp.STATUS_STREAM, 1, NativeLmp.STATUS_ELEMENT, status);
+            byte[] statusDigest = sha256(status);
+            server.verdict(1, NativeLmp.STATUS_STREAM, 1, true, statusDigest);
+            server.coverage(1, NativeLmp.STATUS_STREAM, 1);
+            pump(server, a, b, now);
+            expectVerdict(b, NativeLmp.STATUS_STREAM, 1, true, statusDigest);
             assertEquals(
-                    2, pollEvent(
-                            b, NativeLmp.EVENT_CHECKPOINT,
-                            NativeLmp.BLOCK_STREAM
-                    ).sequence()
+                    1L,
+                    nextEvent(b, NativeLmp.EVENT_COVERAGE, NativeLmp.STATUS_STREAM).sequence()
             );
+            expectVerdict(a, NativeLmp.STATUS_STREAM, 1, true, statusDigest);
+
+            // Membership and server metrics expose the new element model.
+            var members = server.members();
+            assertTrue(members.size() >= 2);
+            boolean publish = false, subscribe = false;
+            for (CoreServer.MemberRow member : members)
+            {
+                if (member.session() == sessionA && member.group() == sessionA
+                    && member.role() == NativeLmp.ROLE_PUBLISH) publish = true;
+                if (member.session() == sessionB && member.group() == sessionA
+                    && member.role() == NativeLmp.ROLE_SUBSCRIBE) subscribe = true;
+            }
+            assertTrue(publish && subscribe);
+            assertFalse(server.groups().isEmpty());
+            assertNotNull(server.measurements());
+            assertFalse(server.grants().isEmpty());
+
+            long[] metrics = server.metrics();
+            assertEquals(7L, metrics[NativeLmp.SM_SUBMISSIONS]);
+            assertEquals(7L, metrics[NativeLmp.SM_VERDICTS]);
+            assertEquals(4L, metrics[NativeLmp.SM_ACCEPTED]);
+            assertEquals(3L, metrics[NativeLmp.SM_REJECTED]);
+            assertEquals(2L, metrics[NativeLmp.SM_MISMATCHES]);
+            assertEquals(1L, metrics[NativeLmp.SM_INVALID]);
+            assertTrue(metrics[NativeLmp.SM_RELAYED] >= 8);
+            assertTrue(metrics[NativeLmp.SM_COVERAGE] >= 3);
+
             assertThrows(
                     NativeLmpException.class,
-                    () -> b.coveredCheckpoint(NativeLmp.OPERATION_STREAM, sessionA, 2, now)
+                    () -> server.receive(1, 3, new byte[0], now)
             );
-            assertEquals(
-                    2L, b.publisherInfoBySession(NativeLmp.BLOCK_STREAM, sessionA)
-                         .coverage()
-            );
-
-            server.disconnect(1, later);
-            server.disconnect(2, later);
+            assertTrue(NativeLmp.serverReceive(0, 1, 3, new byte[0], 0, now) < 0);
+            a.service(now + 10_000);
+            b.service(now + 10_000);
+            server.service(now + 10_000);
+            server.disconnect(1, now + 20_000);
+            server.disconnect(2, now + 20_000);
+            pump(server, a, b, now + 20_000);
             assertEquals(0L, server.state()[NativeLmp.SS_SESSION_COUNT]);
-            assertFalse(server.metrics()[NativeLmp.SM_INVALID] > 0);
+            assertEquals(0L, server.state()[NativeLmp.SS_GRANT_COUNT]);
         }
         finally
         {
@@ -445,16 +592,5 @@ class CoreNativeTest
             b.close();
             server.close();
         }
-    }
-
-    private static CoreClient.Event pollEvent(CoreClient client, int type, long stream)
-    {
-        for (int i = 0; i < 16; i++)
-        {
-            CoreClient.Event event = client.pollEvent();
-            if (event == null) break;
-            if (event.type() == type && event.stream() == stream) return event;
-        }
-        throw new AssertionError("missing event type " + type + " stream " + stream);
     }
 }

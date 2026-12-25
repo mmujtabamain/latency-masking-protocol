@@ -6,7 +6,7 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Thin owner-thread wrapper over the LMP ABI v2 client core.
+ * Thin owner-thread wrapper over the LMP ABI v3 client core.
  *
  * <p>Every native mutation automatically drains the native outbox, dial/hangup queues and event
  * queue into bounded Java queues so the core never backs up and no native handle escapes the owner thread. No protocol
@@ -130,40 +130,34 @@ public final class CoreClient implements AutoCloseable
         NativeLmpException.check(status, "clientPeerClosed");
     }
 
-    public int publishCovered(long stream, long newest, byte[] element, long now)
+    /** Publishes one element: queues the upstream SUBMIT and sends a PREVIEW to every granted subscriber. */
+    public long publish(long stream, byte[] element, long now)
+    {
+        requireOwner();
+        if (element == null) throw new IllegalArgumentException("element");
+        long[] sequence = new long[1];
+        int status = NativeLmp.clientPublish(
+                handle, stream, element, element.length,
+                now, sequence
+        );
+        afterMutation();
+        NativeLmpException.check(status, "clientPublish");
+        return sequence[0];
+    }
+
+    /** Sends one preview to granted subscribers without submitting an element upstream. */
+    public int preview(long stream, long group, long sequence, byte[] element, long now)
     {
         requireOwner();
         if (element == null) throw new IllegalArgumentException("element");
         int[] sent = new int[1];
-        int status = NativeLmp.clientPublishCovered(
-                handle, stream, newest, element, element.length,
-                now, sent
+        int status = NativeLmp.clientPreview(
+                handle, stream, group, sequence, element,
+                element.length, now, sent
         );
         afterMutation();
-        NativeLmpException.check(status, "clientPublishCovered");
+        NativeLmpException.check(status, "clientPreview");
         return sent[0];
-    }
-
-    public int previewCovered(long stream, long group, long newest, int element, byte[] payload)
-    {
-        requireOwner();
-        if (payload == null) throw new IllegalArgumentException("payload");
-        int[] sent = new int[1];
-        int status = NativeLmp.clientPreviewCovered(
-                handle, stream, group, newest, element, payload,
-                payload.length, sent
-        );
-        afterMutation();
-        NativeLmpException.check(status, "clientPreviewCovered");
-        return sent[0];
-    }
-
-    public void coveredCheckpoint(long stream, long publisher, long coverage, long now)
-    {
-        requireOwner();
-        int status = NativeLmp.clientCoveredCheckpoint(handle, stream, publisher, coverage, now);
-        afterMutation();
-        NativeLmpException.check(status, "clientCoveredCheckpoint");
     }
 
     public int playerOf(long session)
@@ -184,6 +178,19 @@ public final class CoreClient implements AutoCloseable
         return NativeLmp.clientPublisherCount(handle, stream);
     }
 
+    public PublisherRow publisherInfo(long stream, int index)
+    {
+        requireOwner();
+        long[] out = new long[NativeLmp.PUBLISHER_WORDS];
+        int status = NativeLmp.clientPublisherInfo(handle, stream, index, out);
+        if (status == 0) return null;
+        if (status < 0) throw new NativeLmpException("clientPublisherInfo", status);
+        return new PublisherRow(
+                out[NativeLmp.PUB_SESSION], out[NativeLmp.PUB_COVERAGE],
+                out[NativeLmp.PUB_NEWEST], out[NativeLmp.PUB_LAST_RELAYED]
+        );
+    }
+
     public PublisherRow publisherInfoBySession(long stream, long session)
     {
         requireOwner();
@@ -195,45 +202,6 @@ public final class CoreClient implements AutoCloseable
                 out[NativeLmp.PUB_SESSION], out[NativeLmp.PUB_COVERAGE],
                 out[NativeLmp.PUB_NEWEST], out[NativeLmp.PUB_LAST_RELAYED]
         );
-    }
-
-    public PublisherLatest publisherLatest(long stream, long session, long now)
-    {
-        requireOwner();
-        byte[] buffer = new byte[NativeLmp.MAX_ELEMENT * 3];
-        long[] sequence = new long[1];
-        int[] length = new int[1];
-        int status = NativeLmp.clientPublisherLatest(
-                handle, stream, session, now, buffer, sequence,
-                length
-        );
-        if (status == 0) return null;
-        if (status < 0) throw new NativeLmpException("clientPublisherLatest", status);
-        int len = length[0];
-        if (len < 0 || len > buffer.length) throw new NativeLmpException(
-                "clientPublisherLatest",
-                NativeLmp.INTERNAL
-        );
-        return new PublisherLatest(sequence[0], Arrays.copyOf(buffer, len));
-    }
-
-    public byte[] publisherElement(long stream, long session, long sequence)
-    {
-        requireOwner();
-        byte[] buffer = new byte[NativeLmp.MAX_ELEMENT];
-        int[] length = new int[1];
-        int status = NativeLmp.clientPublisherElement(
-                handle, stream, session, sequence, buffer,
-                length
-        );
-        if (status == 0) return null;
-        if (status < 0) throw new NativeLmpException("clientPublisherElement", status);
-        int len = length[0];
-        if (len < 0 || len > buffer.length) throw new NativeLmpException(
-                "clientPublisherElement",
-                NativeLmp.INTERNAL
-        );
-        return Arrays.copyOf(buffer, len);
     }
 
     public long[] state()
@@ -507,18 +475,18 @@ public final class CoreClient implements AutoCloseable
     }
 
     public record Event(int type, int flags, long stream, long session, long sequence,
-                        long revision, int outcome, boolean matched, boolean changed, long lead, int element,
-                        byte[] payload)
+                        long subscriber, long grant, long group, int reason, int element,
+                        boolean accepted, byte[] payload)
     {
         Event(long[] meta, byte[] payload)
         {
             this(
                     (int) meta[NativeLmp.EV_TYPE], (int) meta[NativeLmp.EV_FLAGS],
                     meta[NativeLmp.EV_STREAM], meta[NativeLmp.EV_SESSION],
-                    meta[NativeLmp.EV_SEQUENCE], meta[NativeLmp.EV_REVISION],
-                    (int) meta[NativeLmp.EV_OUTCOME], meta[NativeLmp.EV_MATCHED] != 0,
-                    meta[NativeLmp.EV_CHANGED] != 0, meta[NativeLmp.EV_LEAD],
-                    (int) meta[NativeLmp.EV_ELEMENT], payload.clone()
+                    meta[NativeLmp.EV_SEQUENCE], meta[NativeLmp.EV_SUBSCRIBER],
+                    meta[NativeLmp.EV_GRANT], meta[NativeLmp.EV_GROUP],
+                    (int) meta[NativeLmp.EV_REASON], (int) meta[NativeLmp.EV_ELEMENT],
+                    meta[NativeLmp.EV_ACCEPTED] != 0, payload.clone()
             );
         }
 
@@ -542,21 +510,8 @@ public final class CoreClient implements AutoCloseable
     {
     }
 
-    public record PublisherLatest(long sequence, byte[] element)
-    {
-        public PublisherLatest
-        {
-            element = element == null ? new byte[0] : element.clone();
-        }
-
-        @Override
-        public byte[] element()
-        {
-            return element.clone();
-        }
-    }
-
-    public record StreamRow(long stream, long policy, long payloadBound, long element, long publishers)
+    public record StreamRow(long stream, long element, long payloadBound, long publishers,
+                            long groups)
     {
     }
 

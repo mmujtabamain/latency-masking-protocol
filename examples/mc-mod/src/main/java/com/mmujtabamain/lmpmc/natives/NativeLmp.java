@@ -1,7 +1,7 @@
 package com.mmujtabamain.lmpmc.natives;
 
 /**
- * Raw JNI declarations matching {@code protocol/ffi/lmp_abi.h} (ABI version 2) and the symbol prefix in
+ * Raw JNI declarations matching {@code protocol/ffi/lmp_abi.h} (ABI version 3) and the symbol prefix in
  * {@code protocol/ffi/lmp_jni.c}.
  *
  * <p>These methods are raw bindings only. All validation, owner-thread confinement, bounded
@@ -10,7 +10,7 @@ package com.mmujtabamain.lmpmc.natives;
  */
 public final class NativeLmp
 {
-    public static final int ABI_VERSION = 2;
+    public static final int ABI_VERSION = 3;
 
     public static final int OK = 0;
     public static final int INVALID_ARGUMENT = -1;
@@ -27,30 +27,28 @@ public final class NativeLmp
     public static final int INTERNAL = -12;
 
     public static final int MOVEMENT_STREAM = 1;
-    public static final int OPERATION_STREAM = 2;
     public static final int BLOCK_STREAM = 3;
     public static final int STATUS_STREAM = 4;
     public static final int MOVEMENT_ELEMENT = 40;
     public static final int BLOCK_ELEMENT = 12;
     public static final int STATUS_ELEMENT = 123;
     public static final int MAX_ELEMENT = 127;
+    public static final int DIGEST_SIZE = 32;
     public static final int PACKET_CEILING = 1200;
     public static final int UPSTREAM = 0;
     public static final int MODE_RELAY = 1;
     public static final int MODE_PEERS = 2;
     public static final int MODE_MESH = 4;
     public static final int MODE_RANDOM = 8;
-    public static final int MODE_OPERATIONS = 16;
-    public static final int PRESENT_OPERATIONS = 2;
+    public static final int ROLE_PUBLISH = 1;
+    public static final int ROLE_SUBSCRIBE = 2;
 
     public static final int EVENT_PREVIEW = 0;
-    public static final int EVENT_DELIVER = 1;
-    public static final int EVENT_REJECT = 2;
-    public static final int EVENT_EXPIRE = 3;
-    public static final int EVENT_DISCARD = 4;
-    public static final int EVENT_CHECKPOINT = 5;
-    public static final int EVENT_BASELINE = 6;
-    public static final int EVENT_GAP = 7;
+    public static final int EVENT_VERDICT = 1;
+    public static final int EVENT_COVERAGE = 2;
+    public static final int EVENT_DISCARD = 3;
+    public static final int EVENT_GRANT = 4;
+    public static final int EVENT_REVOKE = 5;
 
     public static final int EVENT_META_WORDS = 12;
     public static final int EV_TYPE = 0;
@@ -58,26 +56,54 @@ public final class NativeLmp
     public static final int EV_STREAM = 2;
     public static final int EV_SESSION = 3;
     public static final int EV_SEQUENCE = 4;
-    public static final int EV_REVISION = 5;
-    public static final int EV_OUTCOME = 6;
-    public static final int EV_MATCHED = 7;
-    public static final int EV_CHANGED = 8;
-    public static final int EV_LEAD = 9;
+    public static final int EV_SUBSCRIBER = 5;
+    public static final int EV_GRANT = 6;
+    public static final int EV_GROUP = 7;
+    public static final int EV_REASON = 8;
+    public static final int EV_ELEMENT = 9;
     public static final int EV_PAYLOAD_LEN = 10;
-    public static final int EV_ELEMENT = 11;
+    public static final int EV_ACCEPTED = 11;
 
-    public static final int CLIENT_STATE_WORDS = 50;
+    public static final int CLIENT_STATE_WORDS = 39;
     public static final int CS_SESSION = 0;
     public static final int CS_PLAYER = 1;
     public static final int CS_WELCOMED = 2;
     public static final int CS_MODE = 3;
     public static final int CS_PEER_PORT = 4;
     public static final int CS_SERVER_RTT = 5;
-    public static final int CS_OPERATIONS_OFFERED = 6;
-    public static final int CS_OUTBOX_PENDING = 35;
-    public static final int CS_EVENTS_DROPPED = 37;
-    public static final int CS_LINK_COUNT = 38;
-    public static final int CS_GRANT_COUNT = 39;
+    public static final int CS_PUBLISHED = 6;
+    public static final int CS_PREVIEWS_SENT = 7;
+    public static final int CS_PREVIEWS_DROPPED = 8;
+    public static final int CS_PEER_INVALID = 9;
+    public static final int CS_UPSTREAM_INVALID = 10;
+    public static final int CS_UNAUTHORIZED_PREVIEWS = 11;
+    public static final int CS_BACKPRESSURE = 12;
+    public static final int CS_RELAYED_RECEIVED = 13;
+    public static final int CS_STALE_PREVIEWS = 14;
+    public static final int CS_TRANSFERS = 15;
+    public static final int CS_TRANSFER_OFF_SUM = 16;
+    public static final int CS_TRANSFER_OFF_COUNT = 17;
+    public static final int CS_TRANSFER_OFF_MAX = 18;
+    public static final int CS_PROBE_SUCCESSES = 19;
+    public static final int CS_PROBE_FAILURES = 20;
+    public static final int CS_HELLOS_REJECTED = 21;
+    public static final int CS_REFUSED_CONNECTIONS = 22;
+    public static final int CS_COVERAGE_RECEIVED = 23;
+    public static final int CS_OUTBOX_PENDING = 24;
+    public static final int CS_OUTBOX_DROPPED = 25;
+    public static final int CS_EVENTS_DROPPED = 26;
+    public static final int CS_LINK_COUNT = 27;
+    public static final int CS_GRANT_COUNT = 28;
+    public static final int CS_RECENT_LEAD = 29;
+    public static final int CS_SERVER_WAIT = 30;
+    public static final int CS_PROCESSING_DELAY = 31;
+    public static final int CS_LEAD_SUM = 32;
+    public static final int CS_LEAD_COUNT = 33;
+    public static final int CS_PREVIEWS_RECEIVED = 34;
+    public static final int CS_PREVIEWS_LATE = 35;
+    public static final int CS_PREVIEWS_INVALID = 36;
+    public static final int CS_VERDICTS_ACCEPTED = 37;
+    public static final int CS_VERDICTS_REJECTED = 38;
 
     public static final int SERVER_STATE_WORDS = 8;
     public static final int SS_SERVER_WAIT = 0;
@@ -91,11 +117,11 @@ public final class NativeLmp
 
     public static final int SERVER_METRIC_WORDS = 14;
     public static final int SM_SUBMISSIONS = 0;
-    public static final int SM_ACCEPTED = 1;
-    public static final int SM_TRANSFORMED = 2;
+    public static final int SM_VERDICTS = 1;
+    public static final int SM_ACCEPTED = 2;
     public static final int SM_REJECTED = 3;
-    public static final int SM_REPEATS = 4;
-    public static final int SM_RESYNCS = 5;
+    public static final int SM_MISMATCHES = 4;
+    public static final int SM_DUPLICATES = 5;
     public static final int SM_INVALID = 6;
     public static final int SM_RELAYED = 7;
     public static final int SM_GRANTS = 8;
@@ -105,21 +131,19 @@ public final class NativeLmp
     public static final int SM_DECLINED = 12;
     public static final int SM_COVERAGE = 13;
 
-    public static final int SESSION_WORDS = 14;
+    public static final int SESSION_WORDS = 12;
     public static final int SES_CONN = 0;
     public static final int SES_PLAYER = 1;
     public static final int SES_ID = 2;
     public static final int SES_MODE = 3;
     public static final int SES_PEER_PORT = 4;
     public static final int SES_HELLO = 5;
-    public static final int SES_OPERATIONS = 6;
-    public static final int SES_PEERS = 7;
-    public static final int SES_RTT = 8;
-    public static final int SES_OUTGOING_CAP = 9;
-    public static final int SES_INCOMING_CAP = 10;
-    public static final int SES_PHYSICAL_CAP = 11;
-    public static final int SES_OPERATIONS_OFFERED = 12;
-    public static final int SES_PRESENT = 13;
+    public static final int SES_PEERS = 6;
+    public static final int SES_RTT = 7;
+    public static final int SES_OUTGOING_CAP = 8;
+    public static final int SES_INCOMING_CAP = 9;
+    public static final int SES_PHYSICAL_CAP = 10;
+    public static final int SES_PRESENT = 11;
 
     public static final int GRANT_WORDS = 7;
     public static final int GR_ID = 0;
@@ -175,12 +199,28 @@ public final class NativeLmp
 
     public static final int STREAM_WORDS = 5;
     public static final int ST_STREAM = 0;
-    public static final int ST_POLICY = 1;
+    public static final int ST_ELEMENT = 1;
     public static final int ST_PAYLOAD_BOUND = 2;
-    public static final int ST_ELEMENT = 3;
-    public static final int ST_PUBLISHERS = 4;
+    public static final int ST_PUBLISHERS = 3;
+    public static final int ST_GROUPS = 4;
+
+    public static final int SUBMISSION_META_WORDS = 5;
+    public static final int SUB_CONN = 0;
+    public static final int SUB_SESSION = 1;
+    public static final int SUB_PLAYER = 2;
+    public static final int SUB_STREAM = 3;
+    public static final int SUB_SEQUENCE = 4;
 
     private NativeLmp() { }
+
+    /** Fixed element size advertised by the core for the element streams registered by the FFI. */
+    public static int elementBytes(long stream)
+    {
+        if (stream == MOVEMENT_STREAM) return MOVEMENT_ELEMENT;
+        if (stream == BLOCK_STREAM) return BLOCK_ELEMENT;
+        if (stream == STATUS_STREAM) return STATUS_ELEMENT;
+        return -1;
+    }
 
     static native int abiVersion();
 
@@ -220,17 +260,11 @@ public final class NativeLmp
 
     static native long clientRecentLead(long handle, long now);
 
-    static native int clientSubmitOperation(long handle, byte[] payload, int length, long now,
-                                            long[] outSequence);
+    static native int clientPublish(long handle, long stream, byte[] element, int length, long now,
+                                    long[] outSequence);
 
-    static native int clientPublishCovered(long handle, long stream, long newest, byte[] element,
-                                           int length, long now, int[] outSent);
-
-    static native int clientPreviewCovered(long handle, long stream, long group, long newest,
-                                           int element, byte[] payload, int length, int[] outSent);
-
-    static native int clientCoveredCheckpoint(long handle, long stream, long publisher,
-                                              long coverage, long now);
+    static native int clientPreview(long handle, long stream, long group, long sequence,
+                                    byte[] element, int length, long now, int[] outSent);
 
     static native int clientPlayerOf(long handle, long session);
 
@@ -242,12 +276,6 @@ public final class NativeLmp
 
     static native int clientPublisherInfoBySession(long handle, long stream, long session,
                                                    long[] out);
-
-    static native int clientPublisherLatest(long handle, long stream, long session, long now,
-                                            byte[] buffer, long[] outSequence, int[] outLength);
-
-    static native int clientPublisherElement(long handle, long stream, long session,
-                                             long sequence, byte[] buffer, int[] outLength);
 
     static native int clientStreams(long handle, long[] out);
 
@@ -278,16 +306,15 @@ public final class NativeLmp
     static native int serverMovePublication(long handle, int conn, long stream, long fromGroup,
                                             long toGroup, long now, long[] outGeneration);
 
-    static native int serverOpen(long handle, int conn, int kind, long[] outOperation);
+    static native int serverCoverage(long handle, int conn, long stream, long sequence);
 
-    static native int serverDecide(long handle, int conn, long operation, boolean accept);
+    static native int serverRelay(long handle, int conn, long stream, long sequence,
+                                  byte[] element, int length);
 
-    static native int serverComplete(long handle, int conn, long operation);
+    static native int serverPollSubmission(long handle, long[] meta, byte[] payload);
 
-    static native int serverCoverageStream(long handle, int conn, long stream, long sequence);
-
-    static native int serverRelayStream(long handle, int conn, long stream, long sequence,
-                                        byte[] element, int length);
+    static native int serverVerdict(long handle, int conn, long stream, long sequence,
+                                    boolean accepted, byte[] digest, int digestLength);
 
     static native int serverSetTiming(long handle, long serverWait, long processingDelay);
 

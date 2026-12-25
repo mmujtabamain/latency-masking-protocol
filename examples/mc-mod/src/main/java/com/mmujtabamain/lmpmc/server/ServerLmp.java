@@ -11,7 +11,6 @@ import com.mmujtabamain.lmpmc.mixin.ServerCommonPacketListenerImplAccessor;
 import com.mmujtabamain.lmpmc.natives.LmpConfig;
 import com.mmujtabamain.lmpmc.natives.NativeLoader;
 import com.mmujtabamain.lmpmc.net.DelayHandler;
-import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import io.netty.channel.Channel;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.EntityTrackingEvents;
@@ -44,7 +43,6 @@ public final class ServerLmp
     private static final AtomicLong disconnects = new AtomicLong();
     private static final AtomicLong snapshots = new AtomicLong();
     private static final AtomicLong inboundLmp = new AtomicLong();
-    private static final AtomicLong inboundSeq = new AtomicLong();
     private static final AtomicLong outboundSendFailures = new AtomicLong();
     private static final AtomicLong tickFailures = new AtomicLong();
     private static final AtomicLong observerFailures = new AtomicLong();
@@ -81,18 +79,6 @@ public final class ServerLmp
             inboundLmp.incrementAndGet();
             current.receiveLmp(handle.connId, payload.channel(), payload.recordBytes(), LmpTime.monotonicMicros());
         });
-        ServerPlayNetworking.registerGlobalReceiver(
-                LmpSeqPayload.TYPE, (payload, context) ->
-                {
-                    // Fabric dispatches on the server thread after preceding vanilla actions.
-                    LmpServerSession current = session;
-                    PlayerHandle handle = byEntityId.get(context.player().getId());
-                    if (current == null || handle == null) return;
-                    inboundSeq.incrementAndGet();
-                    if (current.receiveSeq(handle.connId, payload.streamId(), payload.sequence()))
-                        sendVerdict(context.player(), payload);
-                }
-        );
         // Simulated processing delay is installed for every player independently of native
         // availability and of the capture observer; clients also receive the live delay for HUD.
         ServerLifecycleEvents.SERVER_STARTED.register(server -> activeServer = server);
@@ -243,7 +229,8 @@ public final class ServerLmp
                 long run = Math.max(1L, seed & 0xffffffffL);
                 LmpServerSession created = new LmpServerSession(
                         LmpConfig.defaults(), run,
-                        ServerLmp::sendOutbound
+                        ServerLmp::sendOutbound,
+                        ServerLmp::checkSubmission
                 );
                 session = created;
                 applyTiming(created, ServerSettingsHolder.get().processingDelayMs, false);
@@ -430,20 +417,19 @@ public final class ServerLmp
         }
     }
 
-    private static void sendVerdict(ServerPlayer player, LmpSeqPayload marker)
+    /** Checks one submitted element against the vanilla outcome of the player's preceding action. */
+    private static boolean checkSubmission(int conn, long session, int player,
+                                           long stream, long sequence, byte[] element)
     {
-        PacketVerdict result = ServerPreviewValidator.check(player, marker);
-        for (ServerPlayer viewer : PlayerLookup.tracking(player))
+        try
         {
-            try
-            {
-                if (ServerPlayNetworking.canSend(viewer, PacketVerdict.TYPE))
-                    ServerPlayNetworking.send(viewer, result);
-            }
-            catch (RuntimeException failure)
-            {
-                outboundSendFailures.incrementAndGet();
-            }
+            PlayerHandle handle = byConnId.get(conn);
+            if (handle == null || handle.entityId() != player) return false;
+            return ServerPreviewValidator.check(handle.player(), stream, sequence, element);
+        }
+        catch (Throwable failure)
+        {
+            return false;
         }
     }
 
@@ -489,11 +475,12 @@ public final class ServerLmp
             observerFailures.incrementAndGet();
         }
         LmpMc.LOGGER.info(
-                "LMP server preview stopped ({}): connects={} disconnects={} inbound={} seq={} "
-                + "invalid={} interests={} introductions={} grants={} coverages={} outbound={} "
-                + "outDropped={} tickFailures={}",
+                "LMP server preview stopped ({}): connects={} disconnects={} inbound={} submissions={} "
+                + "accepted={} rejected={} invalid={} interests={} introductions={} grants={} "
+                + "coverages={} outbound={} outDropped={} tickFailures={}",
                 reason, current.connects(), current.disconnects(), current.inboundRecords(),
-                current.seqRecords(), current.invalidRecords(), current.interestsAdded(),
+                current.submissions(), current.verdictsAccepted(), current.verdictsRejected(),
+                current.invalidRecords(), current.interestsAdded(),
                 current.introductionsCreated(), current.grantsIssued(), current.coveragesSent(),
                 current.outboundRecords(), current.outboundDropped(), current.tickFailures()
         );
@@ -519,8 +506,6 @@ public final class ServerLmp
     public static long snapshotCount() { return snapshots.get(); }
 
     public static long inboundLmpCount() { return inboundLmp.get(); }
-
-    public static long inboundSeqCount() { return inboundSeq.get(); }
 
     public static long outboundSendFailureCount() { return outboundSendFailures.get(); }
 

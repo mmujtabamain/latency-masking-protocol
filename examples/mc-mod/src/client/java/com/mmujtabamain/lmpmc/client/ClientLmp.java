@@ -46,14 +46,12 @@ public final class ClientLmp
     private static final AtomicLong disconnects = new AtomicLong();
     private static final AtomicLong nativeUnavailable = new AtomicLong();
     private static final AtomicLong inboundPayloads = new AtomicLong();
-    private static final AtomicLong inboundSeqIgnored = new AtomicLong();
     private static final AtomicLong inboundDropped = new AtomicLong();
     private static final AtomicLong tickFailures = new AtomicLong();
     private static final AtomicLong consecutiveTickFailures = new AtomicLong();
     private static final AtomicLong snapshotCalls = new AtomicLong();
     private static final AtomicLong worldResets = new AtomicLong();
     private static final AtomicLong upstreamSendFailures = new AtomicLong();
-    private static final AtomicLong seqSendFailures = new AtomicLong();
     private static final AtomicLong sessionStartFailures = new AtomicLong();
     private static final AtomicLong lastTickMicros = new AtomicLong();
 
@@ -115,24 +113,6 @@ public final class ClientLmp
                         context.client().execute(() -> onInboundPayload(payload))
         );
         ClientPlayNetworking.registerGlobalReceiver(
-                LmpSeqPayload.TYPE, (payload, context) ->
-                        context.client().execute(() ->
-                                                 {
-                                                     inboundSeqIgnored.incrementAndGet();
-                                                 })
-        );
-        ClientPlayNetworking.registerGlobalReceiver(
-                PacketVerdict.TYPE, (result, context) ->
-                {
-                    LmpClientSession current = session;
-                    context.client().execute(() ->
-                    {
-                        if (current != null && session == current && current.policy() != null)
-                            current.policy().onVerdict(result.id(), result.digest());
-                    });
-                }
-        );
-        ClientPlayNetworking.registerGlobalReceiver(
                 ServerDelayPayload.TYPE, (payload, context) ->
                         context.client().execute(() ->
                                                          ClientHud.setServerProcessingDelay(payload.processingDelayMs()))
@@ -175,22 +155,6 @@ public final class ClientLmp
                     catch (Throwable failure)
                     {
                         upstreamSendFailures.incrementAndGet();
-                        return false;
-                    }
-                }
-
-                @Override
-                public boolean sendSeq(int stream, long sequence, byte[] element)
-                {
-                    try
-                    {
-                        if (!ClientPlayNetworking.canSend(LmpSeqPayload.TYPE)) return false;
-                        ClientPlayNetworking.send(new LmpSeqPayload(stream, sequence, element));
-                        return true;
-                    }
-                    catch (Throwable failure)
-                    {
-                        seqSendFailures.incrementAndGet();
                         return false;
                     }
                 }
@@ -471,8 +435,6 @@ public final class ClientLmp
 
     public static long inboundPayloadCount() { return inboundPayloads.get(); }
 
-    public static long inboundSeqIgnoredCount() { return inboundSeqIgnored.get(); }
-
     public static long inboundDroppedCount() { return inboundDropped.get(); }
 
     public static long tickFailureCount() { return tickFailures.get(); }
@@ -482,8 +444,6 @@ public final class ClientLmp
     public static long worldResetCount() { return worldResets.get(); }
 
     public static long upstreamSendFailureCount() { return upstreamSendFailures.get(); }
-
-    public static long seqSendFailureCount() { return seqSendFailures.get(); }
 
     public static long sessionStartFailureCount() { return sessionStartFailures.get(); }
 

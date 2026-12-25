@@ -1,5 +1,6 @@
 package com.mmujtabamain.lmpmc.lmp;
 
+import com.mmujtabamain.lmpmc.capture.OwnedBytes;
 import com.mmujtabamain.lmpmc.natives.CoreServer;
 import com.mmujtabamain.lmpmc.natives.LmpConfig;
 import com.mmujtabamain.lmpmc.natives.NativeLmp;
@@ -8,19 +9,29 @@ import com.mmujtabamain.lmpmc.natives.NativeLmpException;
 import java.util.*;
 
 /**
- * Owner-thread server coordination session around the ABI v2 server core.
+ * Owner-thread server coordination session around the ABI v3 server core.
  *
  * <p>The server is matchmaker/authority only: it connects/disconnects players, relays upstream
- * LMP records into the core, derives minimal tracking interest from AddEntity/RemoveEntities observations, applies
- * adaptive saving-based direct-preview admission (with explicit mesh/random mode support) and emits per-stream COVERAGE
- * after the tick's authoritative updates. It never simulates gameplay, computes previews, offers stream 2 or wires
- * server relay.</p>
+ * LMP records into the core, polls validated element submissions for the consumer's outcome check and answers each with
+ * a digest verdict, derives minimal tracking interest from AddEntity/RemoveEntities observations, applies adaptive
+ * saving-based direct-preview admission (with explicit mesh/random mode support) and emits per-stream COVERAGE
+ * after the tick's authoritative updates. It never simulates gameplay or computes previews.</p>
  */
 public final class LmpServerSession implements AutoCloseable
 {
     public interface OutboundSink
     {
         boolean send(int connId, int channel, byte[] record);
+    }
+
+    /**
+     * Consumer-side submission check: returns whether the submitted element matches the authoritative
+     * outcome. The session computes the SHA-256 digest and reports the verdict to the core.
+     */
+    @FunctionalInterface
+    public interface SubmissionVerifier
+    {
+        boolean verify(int conn, long session, int player, long stream, long sequence, byte[] element);
     }
 
     public static final long INTRODUCE_RETRY_MICROS = 250_000L;
@@ -35,6 +46,7 @@ public final class LmpServerSession implements AutoCloseable
     private final LmpConfig config;
     private final CoreServer core;
     private final OutboundSink outboundSink;
+    private final SubmissionVerifier submissionVerifier;
     private final LinkedHashMap<Integer, LinkState> byConn = new LinkedHashMap<>();
     private final HashMap<Integer, LinkState> byEntity = new HashMap<>();
     private final LinkedHashMap<Long, Interest> interests = new LinkedHashMap<>();
@@ -46,7 +58,9 @@ public final class LmpServerSession implements AutoCloseable
     private long connects;
     private long disconnects;
     private long inboundRecords;
-    private long seqRecords;
+    private long submissions;
+    private long verdictsAccepted;
+    private long verdictsRejected;
     private long invalidRecords;
     private long interestsAdded;
     private long interestsRemoved;
@@ -81,9 +95,18 @@ public final class LmpServerSession implements AutoCloseable
 
     public LmpServerSession(LmpConfig config, long run, OutboundSink outboundSink)
     {
+        this(config, run, outboundSink, (conn, session, player, stream, sequence, element) -> false);
+    }
+
+    public LmpServerSession(LmpConfig config, long run, OutboundSink outboundSink,
+                            SubmissionVerifier submissionVerifier)
+    {
         Objects.requireNonNull(config, "config");
         this.config = config;
         this.outboundSink = outboundSink == null ? (conn, channel, record) -> false : outboundSink;
+        this.submissionVerifier = submissionVerifier == null
+                ? (conn, session, player, stream, sequence, element) -> false
+                : submissionVerifier;
         this.ownerThread = Thread.currentThread();
         this.core = new CoreServer(config, run);
     }
@@ -256,20 +279,77 @@ public final class LmpServerSession implements AutoCloseable
         flushOutbound();
     }
 
-    public boolean receiveSeq(int conn, int stream, long sequence)
+    private void processSubmissions()
     {
-        requireOwner();
-        LinkState link = byConn.get(conn);
-        if (link == null || !isCoveredStream(stream) || sequence <= 0
-            || stream >= MAX_STREAMS_INDEX)
+        for (int guard = 0; guard < 1024; guard++)
         {
-            invalidRecords++;
-            return false;
+            CoreServer.Submission submission;
+            try
+            {
+                submission = core.pollSubmission();
+            }
+            catch (Throwable failure)
+            {
+                coordinationErrors++;
+                return;
+            }
+            if (submission == null) return;
+            submissions++;
+            long stream = submission.stream();
+            int streamId = (int) stream;
+            boolean covered = streamId == stream && streamId >= 0 && streamId < MAX_STREAMS_INDEX
+                              && isCoveredStream(streamId) && submission.sequence() > 0;
+            if (!covered)
+            {
+                invalidRecords++;
+                answerVerdict(submission, false, new byte[0]);
+                continue;
+            }
+            LinkState link = byConn.get(submission.conn());
+            if (link != null && submission.sequence() > link.highWater[streamId])
+                link.highWater[streamId] = submission.sequence();
+            boolean accepted = false;
+            try
+            {
+                accepted = submissionVerifier.verify(
+                        submission.conn(), submission.session(), submission.player(),
+                        stream, submission.sequence(), submission.element()
+                );
+            }
+            catch (Throwable failure)
+            {
+                coordinationErrors++;
+            }
+            byte[] digest = accepted
+                    ? new OwnedBytes(submission.element()).digest().copy()
+                    : new byte[0];
+            answerVerdict(submission, accepted, digest);
         }
-        seqRecords++;
-        if (sequence <= link.highWater[stream]) return false;
-        link.highWater[stream] = sequence;
-        return true;
+    }
+
+    private void answerVerdict(CoreServer.Submission submission, boolean accepted, byte[] digest)
+    {
+        try
+        {
+            core.verdict(
+                    submission.conn(), submission.stream(), submission.sequence(),
+                    accepted, digest
+            );
+            if (accepted) verdictsAccepted++;
+            else verdictsRejected++;
+        }
+        catch (NativeLmpException failure)
+        {
+            if (failure.status() != NativeLmp.NOT_READY
+                && failure.status() != NativeLmp.NOT_FOUND)
+            {
+                coordinationErrors++;
+            }
+        }
+        catch (Throwable failure)
+        {
+            coordinationErrors++;
+        }
     }
 
     public void onAddEntity(int subscriberEntityId, int targetEntityId, long now)
@@ -353,6 +433,15 @@ public final class LmpServerSession implements AutoCloseable
         try
         {
             core.service(now);
+            flushOutbound();
+        }
+        catch (Throwable failure)
+        {
+            tickFailures++;
+        }
+        try
+        {
+            processSubmissions();
             flushOutbound();
         }
         catch (Throwable failure)
@@ -461,9 +550,6 @@ public final class LmpServerSession implements AutoCloseable
                 if (grant != 0)
                 {
                     grantsIssued++;
-                    // The new subscriber needs a baseline even if the publisher has
-                    // already advanced beyond the native receiver window.
-                    java.util.Arrays.fill(publisher.covered, 0L);
                     grants.add(new CoreServer.GrantRow(
                             grant, interest.publisherConn(),
                             interest.subscriberConn(), 0L, 0L, 0L, 0L
@@ -556,7 +642,7 @@ public final class LmpServerSession implements AutoCloseable
                 if (high <= 0 || high <= link.covered[stream]) continue;
                 try
                 {
-                    core.coverageStream(link.conn, stream, high);
+                    core.coverage(link.conn, stream, high);
                     link.covered[stream] = high;
                     coveragesSent++;
                 }
@@ -623,7 +709,11 @@ public final class LmpServerSession implements AutoCloseable
 
     public long inboundRecords() { return inboundRecords; }
 
-    public long seqRecords() { return seqRecords; }
+    public long submissions() { return submissions; }
+
+    public long verdictsAccepted() { return verdictsAccepted; }
+
+    public long verdictsRejected() { return verdictsRejected; }
 
     public long invalidRecords() { return invalidRecords; }
 
