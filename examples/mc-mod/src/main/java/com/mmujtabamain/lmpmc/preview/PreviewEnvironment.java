@@ -44,6 +44,10 @@ public interface PreviewEnvironment
     // Direct movement application/replacement/restoration: no interpolation path for
     // authoritative/restore states. Preview application uses vanilla's own smooth remote-player
     // interpolation path so walking animation and tick-to-render interpolation stay natural.
+    void applySneaking(int entityId, boolean sneaking);
+
+    void swing(int entityId, com.mmujtabamain.lmpmc.capture.CaptureObservation.Action action);
+
     void applyMovementDirect(int entityId, MovementState state);
 
     /** Applies only previewed pose/shared flags/on-ground state, leaving position interpolation. */
@@ -66,8 +70,6 @@ public interface PreviewEnvironment
     void applyBlockDirect(long blockPos, int stateId);
 
     void restoreBlockDirect(long blockPos, int confirmedStateId);
-
-    void applyBlockAuthoritativeDirect(long blockPos, int newStateId);
 
     record MovementState(double x, double y, double z, float yRot, float xRot, float headYaw,
                          int flags)

@@ -92,11 +92,6 @@ public final class RemotePreviewOverlay
         players.clear();
     }
 
-    StreamState stream(int publisherId, int stream)
-    {
-        return streams.get(new StreamKey(publisherId, stream));
-    }
-
     StreamState getOrCreateStream(int publisherId, int stream)
     {
         StreamKey key = new StreamKey(publisherId, stream);
@@ -124,6 +119,8 @@ public final class RemotePreviewOverlay
     {
         final int entityId;
         final Slot<MovementState> movement = new Slot<>();
+        final Slot<Boolean> sneaking = new Slot<>();
+        final Slot<com.mmujtabamain.lmpmc.capture.CaptureObservation.Action> swing = new Slot<>();
         final Slot<Integer> livingFlags = new Slot<>();
         final Slot<EncodedStack> mainHand = new Slot<>();
         final Slot<EncodedStack> offHand = new Slot<>();

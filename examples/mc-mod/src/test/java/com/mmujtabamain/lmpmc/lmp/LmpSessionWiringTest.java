@@ -962,6 +962,12 @@ class LmpSessionWiringTest
         }
 
         @Override
+        public void applySneaking(int entityId, boolean sneaking) { }
+
+        @Override
+        public void swing(int entityId, CaptureObservation.Action action) { }
+
+        @Override
         public void applyMovementDirect(int entityId, MovementState state)
         {
             appliedMovement.add(state);
@@ -1034,12 +1040,6 @@ class LmpSessionWiringTest
             displayBlocks.put(blockPos, stateId);
         }
 
-        @Override
-        public void applyBlockAuthoritativeDirect(long blockPos, int stateId)
-        {
-            displayBlocks.put(blockPos, stateId);
-            confirmedBlocks.put(blockPos, stateId);
-        }
     }
 
     private record HandCall(Hand hand, byte[] bytes) { }

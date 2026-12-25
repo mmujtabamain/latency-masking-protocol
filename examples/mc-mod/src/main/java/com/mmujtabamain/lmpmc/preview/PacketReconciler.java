@@ -57,6 +57,14 @@ final class PacketReconciler
         }
     }
 
+    boolean hasPending(Slot<?> slot, Predicate<Object> matches)
+    {
+        for (var packet : pending.values())
+            for (var change : packet.changes)
+                if (change.slot == slot && matches.test(change.value)) return true;
+        return false;
+    }
+
     boolean full() { return pending.size() >= CAPACITY; }
     int size() { return pending.size(); }
 

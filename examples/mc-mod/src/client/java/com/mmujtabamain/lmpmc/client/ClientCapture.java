@@ -63,7 +63,9 @@ public final class ClientCapture
                 new ClientStatusObserver(observations::offer, Thread.currentThread());
         ClientPredictionObserver prediction =
                 new ClientPredictionObserver(observations::offer, Thread.currentThread());
-        filter = new PreviewPacketFilter(prediction::sent);
+        filter = new PreviewPacketFilter(prediction::sent,
+                packet -> movement(Minecraft.getInstance().player, packet),
+                () -> status(Minecraft.getInstance().player), observations::offer);
 
         intake = ownerIntake;
         pump = ownerPump;
@@ -182,7 +184,7 @@ public final class ClientCapture
         if (!client.isSameThread() || client.player == null || client.level == null) return;
         synchronizeLevel(client.level);
         if (snapshot instanceof PacketSnapshot.AcceptTeleportation) movementObserver.reset();
-        filter.accept(snapshot, move -> movement(client.player, move), () -> status(client.player));
+        filter.accept(snapshot);
         observationIntake.drainAll(ClientCapture::acceptOwnerObservation);
     }
 
@@ -196,8 +198,8 @@ public final class ClientCapture
         double z = packet.hasPosition() ? packet.z() : previous == null ? player.getZ() : previous.z();
         float yaw = packet.hasRotation() ? packet.yRot() : previous == null ? player.getYRot() : previous.yRot();
         float pitch = packet.hasRotation() ? packet.xRot() : previous == null ? player.getXRot() : previous.xRot();
-        movementObserver.observe(x, y, z, yaw, pitch, player.getYHeadRot(), packet.onGround(),
-                player.isCrouching(), player.isSprinting(), player.isSwimming(), player.isFallFlying());
+        movementObserver.observe(x, y, z, yaw, pitch, yaw, packet.onGround(),
+                player.isShiftKeyDown(), player.isSprinting(), player.isSwimming(), player.isFallFlying());
     }
 
     private static void status(LocalPlayer player)
@@ -224,6 +226,7 @@ public final class ClientCapture
 
     private static void resetClientObservers()
     {
+        filter.reset();
         try
         {
             if (movementObserver != null) movementObserver.reset();

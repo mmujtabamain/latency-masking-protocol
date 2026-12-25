@@ -2,6 +2,7 @@ package com.mmujtabamain.lmpmc.server;
 
 import com.mmujtabamain.lmpmc.capture.CaptureObservation;
 import com.mmujtabamain.lmpmc.capture.OwnedBytes;
+import com.mmujtabamain.lmpmc.capture.CaptureObservation.Action;
 import com.mmujtabamain.lmpmc.capture.mc.ItemStackSnapshots;
 import com.mmujtabamain.lmpmc.lmp.LmpSeqPayload;
 import com.mmujtabamain.lmpmc.lmp.PacketVerdict;
@@ -28,7 +29,11 @@ final class ServerPreviewValidator
             {
                 case PreviewElements.STREAM_MOVEMENT -> movement(player, PreviewElements.decodeMovement(bytes));
                 case PreviewElements.STREAM_BLOCK -> block(player, PreviewElements.decodeBlock(bytes));
-                case PreviewElements.STREAM_STATUS -> status(player, PreviewElements.decodeStatus(bytes));
+                case PreviewElements.STREAM_STATUS ->
+                {
+                    Action action = Action.decode(bytes);
+                    yield action == null ? status(player, PreviewElements.decodeStatus(bytes)) : action(player, action);
+                }
                 default -> false;
             };
             if (valid) return new PacketVerdict(id, marker.element().digest());
@@ -44,7 +49,7 @@ final class ServerPreviewValidator
     {
         var state = new CaptureObservation.Movement(
                 player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot(),
-                player.getYHeadRot(), player.onGround(), player.isCrouching(), player.isSprinting(),
+                player.getYRot(), player.onGround(), player.isShiftKeyDown(), player.isSprinting(),
                 player.isSwimming(), player.isFallFlying());
         return Math.abs(state.x() - move.x()) < 0.001 && Math.abs(state.y() - move.y()) < 0.001
                 && Math.abs(state.z() - move.z()) < 0.001 && state.flags() == move.flags()
@@ -65,6 +70,14 @@ final class ServerPreviewValidator
                 || !level.hasChunkAt(pos)) return false;
         var state = level.getBlockState(pos);
         return !state.hasBlockEntity() && Block.getId(state) == block.stateId();
+    }
+
+    private static boolean action(ServerPlayer player, Action action)
+    {
+        if (action.pose()) return player.isShiftKeyDown() == (action == Action.SNEAK);
+        var swing = ((SwingOutcome) player.connection).lmp$takeSwing();
+        InteractionHand hand = action == Action.USE_OFF ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+        return swing != null && swing.hand() == hand;
     }
 
     private static boolean status(ServerPlayer player, PreviewElements.StatusElement status)

@@ -1,7 +1,7 @@
 package com.mmujtabamain.lmpmc.preview;
 
 import com.mmujtabamain.lmpmc.capture.OwnedBytes;
-
+import com.mmujtabamain.lmpmc.capture.CaptureObservation.Action;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.BlockElement;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.Hand;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.MovementElement;
@@ -95,6 +95,43 @@ class PreviewPolicyTest
                 true, x, y, z, true, yRot, xRot, true, headYaw, true,
                 onGround, true, flags
         );
+    }
+
+    @Test
+    void sneakAndReleaseSurviveDelayedMetadataAndOlderVerdicts()
+    {
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 4, 1, Action.SNEAK.encodeElement()));
+        assertTrue(environment.sneaking);
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 4, 2, Action.STAND.encodeElement()));
+        policy.onAuthoritativeMovementFlags(ENTITY, MovementElement.FLAG_SNEAKING);
+        environment.sneaking = true;
+        policy.reapplyActiveMovementPose(ENTITY);
+        assertFalse(environment.sneaking);
+        accept(4, 1, Action.SNEAK.encodeElement());
+        assertFalse(environment.sneaking);
+        reject(PUBLISHER, 4, 2);
+        assertTrue(environment.sneaking);
+        assertEquals(0, policy.pendingPackets());
+    }
+
+    @Test
+    void repeatedPunchesAndOffhandUseAreEventsNotStatusChanges()
+    {
+        byte[] punch = Action.PUNCH.encodeElement();
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 4, 1, punch));
+        assertEquals(Outcome.DROPPED_DUPLICATE, policy.onPreview(PUBLISHER, 4, 1, punch));
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 4, 2, punch));
+        assertTrue(policy.hasPendingSwing(ENTITY, action -> action == Action.PUNCH));
+        reject(PUBLISHER, 4, 1);
+        accept(4, 2, punch);
+        assertFalse(policy.hasPendingSwing(ENTITY, action -> true));
+        byte[] off = Action.USE_OFF.encodeElement();
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 4, 3, off));
+        accept(4, 3, off);
+        assertEquals(List.of(Action.PUNCH, Action.PUNCH, Action.USE_OFF), environment.swings);
+        assertEquals(0, policy.pendingPackets());
+        off[2] = 1;
+        assertEquals(Outcome.DROPPED_INVALID, policy.onPreview(PUBLISHER, 4, 4, off));
     }
 
     @Test

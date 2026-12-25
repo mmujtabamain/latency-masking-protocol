@@ -1,6 +1,8 @@
 package com.mmujtabamain.lmpmc.client;
 
 import com.mmujtabamain.lmpmc.lmp.LmpClientSession;
+import com.mmujtabamain.lmpmc.capture.CaptureObservation.Action;
+import net.minecraft.world.InteractionHand;
 import com.mmujtabamain.lmpmc.preview.PreviewElements;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.Hand;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.AuthoritativeMovement;
@@ -22,11 +24,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Client-thread authoritative packet hooks. When a remote player or previewed block has an active preview,
- * authoritative server state replaces it directly (snap/head/pose/flags/hand/block literal) with no interpolation or
- * ghost restoration; every authoritative key raises the policy's stale-preview barrier until COVERAGE.
- */
+/** Client-thread adapters for authoritative updates and vanilla animation echoes. */
 public final class ClientPreviewHooks
 {
     private ClientPreviewHooks() { }
@@ -49,6 +47,20 @@ public final class ClientPreviewHooks
     // ---------------------------------------------------------------------
     // Authoritative movement/rotation/vehicle: direct replacement, no interpolation
     // ---------------------------------------------------------------------
+
+    public static boolean onSwing(ClientPacketListener listener, ClientboundSwingAnimationPacket packet)
+    {
+        PreviewPolicy policy = policy();
+        if (policy == null || listener.getLevel() == null) return false;
+        Entity entity = listener.getLevel().getEntity(packet.entityId());
+        if (!isRemotePlayer(entity)) return false;
+        var stack = ((Player) entity).getItemInHand(packet.hand());
+        return policy.hasPendingSwing(entity.getId(), action ->
+                (action == Action.USE_OFF)
+                        == (packet.hand() == InteractionHand.OFF_HAND)
+                && packet.animation().equals(action == Action.PUNCH
+                        ? stack.getAttackAnimation() : stack.getInteractAnimation()));
+    }
 
     public static boolean onMoveEntity(ClientPacketListener listener, ClientboundMoveEntityPacket packet)
     {

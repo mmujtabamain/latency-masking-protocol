@@ -97,6 +97,39 @@ public sealed interface CaptureObservation
         }
     }
 
+    /** Discrete player events use a tagged status element. Each occurrence gets its own ID. */
+    enum Action implements CaptureObservation
+    {
+        SNEAK(0x80), STAND(0x81), PUNCH(0x82), USE_MAIN(0x83), USE_OFF(0x84);
+
+        private final int tag;
+
+        Action(int tag) { this.tag = tag; }
+
+        public boolean pose() { return this == SNEAK || this == STAND; }
+
+        @Override
+        public int streamId() { return STATUS_STREAM; }
+
+        @Override
+        public byte[] encodeElement()
+        {
+            byte[] bytes = new byte[STATUS_ELEMENT_BYTES];
+            bytes[0] = (byte) tag;
+            return bytes;
+        }
+
+        public static Action decode(byte[] bytes)
+        {
+            if (bytes.length != STATUS_ELEMENT_BYTES || bytes[0] >= 0) return null;
+            for (int i = 1; i < bytes.length; i++)
+                if (bytes[i] != 0) throw new IllegalArgumentException("Nonzero action padding");
+            for (Action action : values())
+                if (action.tag == Byte.toUnsignedInt(bytes[0])) return action;
+            throw new IllegalArgumentException("Unknown action tag");
+        }
+    }
+
     record Status(int livingFlags, OwnedBytes mainHand, OwnedBytes offHand)
             implements CaptureObservation
     {

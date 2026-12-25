@@ -9,6 +9,10 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 @Mixin(LivingEntity.class)
 public interface LivingEntityAccessor
 {
+    @org.spongepowered.asm.mixin.Mutable
+    @Accessor("swingState")
+    void lmp$setSwingState(LivingEntity.SwingState state);
+
     @Accessor("lerpHeadSteps")
     void lmp$setLerpHeadSteps(int steps);
 

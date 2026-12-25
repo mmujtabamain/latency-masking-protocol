@@ -16,6 +16,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(ClientPacketListener.class)
 public abstract class ClientPacketListenerPreviewMixin
 {
+    @Inject(method = "handleSwingAnimation", at = @At("HEAD"), cancellable = true)
+    private void lmp$previewSwing(ClientboundSwingAnimationPacket packet, CallbackInfo ci)
+    {
+        if (ClientPreviewHooks.onSwing((ClientPacketListener) (Object) this, packet)) ci.cancel();
+    }
+
     @Inject(
             method = "handleMoveEntity(Lnet/minecraft/network/protocol/game/ClientboundMoveEntityPacket;)V",
             at = @At("HEAD"), cancellable = true

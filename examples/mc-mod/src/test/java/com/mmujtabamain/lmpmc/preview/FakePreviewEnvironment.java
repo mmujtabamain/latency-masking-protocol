@@ -36,7 +36,6 @@ final class FakePreviewEnvironment implements PreviewEnvironment
     final List<HandCall> restoredHands = new ArrayList<>();
     final List<BlockCall> appliedBlocks = new ArrayList<>();
     final List<BlockCall> restoredBlocks = new ArrayList<>();
-    final List<BlockCall> authoritativeBlocks = new ArrayList<>();
 
     String failOn;
     int interpolationCalls;
@@ -178,6 +177,18 @@ final class FakePreviewEnvironment implements PreviewEnvironment
         return confirmedBlocks.getOrDefault(blockPos, -1);
     }
 
+    boolean sneaking;
+    final List<com.mmujtabamain.lmpmc.capture.CaptureObservation.Action> swings = new ArrayList<>();
+
+    @Override
+    public void applySneaking(int entityId, boolean value) { sneaking = value; }
+
+    @Override
+    public void swing(int entityId, com.mmujtabamain.lmpmc.capture.CaptureObservation.Action action)
+    {
+        swings.add(action);
+    }
+
     @Override
     public void applyMovementDirect(int entityId, MovementState state)
     {
@@ -279,14 +290,6 @@ final class FakePreviewEnvironment implements PreviewEnvironment
         displayBlocks.put(blockPos, confirmedStateId);
     }
 
-    @Override
-    public void applyBlockAuthoritativeDirect(long blockPos, int newStateId)
-    {
-        maybeFail("authoritativeBlock");
-        authoritativeBlocks.add(new BlockCall(blockPos, newStateId));
-        displayBlocks.put(blockPos, newStateId);
-        confirmedBlocks.put(blockPos, newStateId);
-    }
 
     static EncodedStack stack(int... bytes)
     {

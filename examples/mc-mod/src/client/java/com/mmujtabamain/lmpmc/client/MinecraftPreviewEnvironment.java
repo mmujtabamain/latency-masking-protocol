@@ -1,6 +1,7 @@
 package com.mmujtabamain.lmpmc.client;
 
 import com.mmujtabamain.lmpmc.capture.mc.ItemStackSnapshots;
+import com.mmujtabamain.lmpmc.capture.CaptureObservation.Action;
 import com.mmujtabamain.lmpmc.client.mixin.EntityAccessor;
 import com.mmujtabamain.lmpmc.client.mixin.LivingEntityAccessor;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.EncodedStack;
@@ -172,6 +173,36 @@ final class MinecraftPreviewEnvironment implements PreviewEnvironment
     }
 
     @Override
+    public void applySneaking(int entityId, boolean sneaking)
+    {
+        Player player = requireRemotePlayer(entityId);
+        ((EntityAccessor) (Object) player).lmp$setSharedFlag(1, sneaking);
+        if (player.getPose() == Pose.STANDING || player.getPose() == Pose.CROUCHING)
+            player.setPose(sneaking ? Pose.CROUCHING : Pose.STANDING);
+    }
+
+    private final java.util.Map<Player, LivingEntity.SwingDescription> swings = new java.util.WeakHashMap<>();
+
+    @Override
+    public void swing(int entityId, Action action)
+    {
+        Player player = requireRemotePlayer(entityId);
+        if (action == null)
+        {
+            // Don't cancel a later vanilla animation or restart an expired one.
+            var predicted = swings.remove(player);
+            if (predicted != null && player.getCurrentSwing() == predicted)
+                ((LivingEntityAccessor) (Object) player).lmp$setSwingState(new LivingEntity.SwingState());
+            return;
+        }
+        InteractionHand hand = action == Action.USE_OFF ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+        var stack = player.getItemInHand(hand);
+        var animation = action == Action.PUNCH ? stack.getAttackAnimation() : stack.getInteractAnimation();
+        if (player.swing(hand, animation, false)) swings.put(player, player.getCurrentSwing());
+        else swings.remove(player);
+    }
+
+    @Override
     public void applyMovementDirect(int entityId, MovementState state)
     {
         Player player = requireRemotePlayer(entityId);
@@ -340,56 +371,27 @@ final class MinecraftPreviewEnvironment implements PreviewEnvironment
     @Override
     public void applyBlockDirect(long blockPos, int stateId)
     {
-        applyLiteralBlock(blockPos, stateId, true);
+        applyLiteralBlock(blockPos, stateId);
     }
 
     @Override
     public void restoreBlockDirect(long blockPos, int confirmedStateId)
     {
-        applyLiteralBlock(blockPos, confirmedStateId, true);
+        applyLiteralBlock(blockPos, confirmedStateId);
     }
 
-    @Override
-    public void applyBlockAuthoritativeDirect(long blockPos, int newStateId)
-    {
-        // An authoritative block update will be written by vanilla immediately after this hook;
-        // write the same literal state directly when a preview was active, but skip block-entity
-        // states (vanilla owns block-entity creation/data) and active local prediction windows.
-        applyLiteralBlock(blockPos, newStateId, false);
-    }
-
-    private void applyLiteralBlock(long blockPos, int stateId, boolean failOnSkip)
+    private void applyLiteralBlock(long blockPos, int stateId)
     {
         ClientLevel level = minecraft.level;
-        if (level == null)
-        {
-            if (failOnSkip) throw new IllegalStateException("no client level");
-            return;
-        }
-        if (!isBlockLoaded(blockPos))
-        {
-            if (failOnSkip) throw new IllegalStateException("unloaded preview block");
-            return;
-        }
-        if (!isValidBlockStateId(stateId))
-        {
-            if (failOnSkip) throw new IllegalArgumentException("invalid block state id " + stateId);
-            return;
-        }
+        if (level == null) throw new IllegalStateException("no client level");
+        if (!isBlockLoaded(blockPos)) throw new IllegalStateException("unloaded preview block");
+        if (!isValidBlockStateId(stateId)) throw new IllegalArgumentException("invalid block state id " + stateId);
         BlockState state = Block.stateById(stateId);
-        if (state == null || state.hasBlockEntity())
-        {
-            if (failOnSkip) throw new IllegalStateException("block-entity preview excluded");
-            return;
-        }
+        if (state == null || state.hasBlockEntity()) throw new IllegalStateException("block-entity preview excluded");
         BlockPos pos = BlockPos.of(blockPos);
         ClientLevelLiteralSetter setter = (ClientLevelLiteralSetter) (Object) level;
-        if (setter.lmp$isPredicting())
-        {
-            if (failOnSkip) throw new IllegalStateException("vanilla prediction active");
-            return;
-        }
-        if (!failOnSkip && Block.getId(level.getBlockState(pos)) == stateId) return;
+        if (setter.lmp$isPredicting()) throw new IllegalStateException("vanilla prediction active");
+        if (Block.getId(level.getBlockState(pos)) == stateId) return;
         setter.lmp$setLiteralBlock(pos, state);
     }
 }

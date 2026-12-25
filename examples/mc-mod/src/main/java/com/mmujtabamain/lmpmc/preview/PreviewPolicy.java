@@ -7,6 +7,7 @@ import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.MovementState;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.StatusState;
 import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.*;
 
+import com.mmujtabamain.lmpmc.capture.CaptureObservation.Action;
 import com.mmujtabamain.lmpmc.capture.OwnedBytes;
 import com.mmujtabamain.lmpmc.preview.PacketReconciler.Prediction;
 import com.mmujtabamain.lmpmc.preview.PreviewMetrics.Counter;
@@ -21,7 +22,6 @@ public final class PreviewPolicy
     public enum Outcome
     {
         APPLIED,
-        QUEUED,
         DROPPED_INVALID,
         DROPPED_DUPLICATE,
         DROPPED_COVERED,
@@ -33,11 +33,11 @@ public final class PreviewPolicy
         DROPPED_BLOCK_ENTITY,
         DROPPED_INVALID_STACK,
         DROPPED_BOUNDS,
-        DROPPED_BARRIER,
         DROPPED_FAILURE
     }
 
-    public static final long DEFAULT_PREVIEW_TTL_MILLIS = 5_000L;
+    // Allow the full configured send, server processing and receive delays (2s each).
+    public static final long DEFAULT_PREVIEW_TTL_MILLIS = 8_000L;
     private static final int MAX_LOGGED_FAILURES = 16;
     private static final System.Logger LOG =
             System.getLogger("com.mmujtabamain.lmpmc.preview");
@@ -109,7 +109,7 @@ public final class PreviewPolicy
         if (publisherId < 0 || sequence <= 0 || elementBytes == null
             || !PreviewElements.isCoveredStream(stream))
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_INVALID);
+            metrics.increment(Counter.DROPPED_INVALID);
             return Outcome.DROPPED_INVALID;
         }
         Object decoded;
@@ -119,30 +119,34 @@ public final class PreviewPolicy
             {
                 case PreviewElements.STREAM_MOVEMENT -> PreviewElements.decodeMovement(elementBytes);
                 case PreviewElements.STREAM_BLOCK -> PreviewElements.decodeBlock(elementBytes);
-                case PreviewElements.STREAM_STATUS -> PreviewElements.decodeStatus(elementBytes);
+                case PreviewElements.STREAM_STATUS ->
+                {
+                    Action action = Action.decode(elementBytes);
+                    yield action == null ? PreviewElements.decodeStatus(elementBytes) : action;
+                }
                 default -> throw new IllegalArgumentException("unsupported stream " + stream);
             };
         }
         catch (Throwable failure)
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_INVALID);
+            metrics.increment(Counter.DROPPED_INVALID);
             return Outcome.DROPPED_INVALID;
         }
 
         StreamState streamState = overlay.getOrCreateStream(publisherId, stream);
         if (streamState == null)
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_STREAM_BOUNDS);
+            metrics.increment(Counter.DROPPED_STREAM_BOUNDS);
             return Outcome.DROPPED_BOUNDS;
         }
         if (streamState.isCovered(sequence))
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_COVERED);
+            metrics.increment(Counter.DROPPED_COVERED);
             return Outcome.DROPPED_COVERED;
         }
         if (streamState.isDuplicateOrLate(sequence))
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_DUPLICATE);
+            metrics.increment(Counter.DROPPED_DUPLICATE);
             return Outcome.DROPPED_DUPLICATE;
         }
 
@@ -156,7 +160,9 @@ public final class PreviewPolicy
         {
             case PreviewElements.STREAM_MOVEMENT -> applyMovementPreview(id, (MovementElement) decoded, elementBytes);
             case PreviewElements.STREAM_BLOCK -> applyBlockPreview(id, (BlockElement) decoded, elementBytes);
-            case PreviewElements.STREAM_STATUS -> applyStatusPreview(id, (StatusElement) decoded, elementBytes);
+            case PreviewElements.STREAM_STATUS -> decoded instanceof Action action
+                    ? applyAction(id, action, elementBytes)
+                    : applyStatusPreview(id, (StatusElement) decoded, elementBytes);
             default -> Outcome.DROPPED_INVALID;
         };
         if (outcome == Outcome.APPLIED) streamState.recordSeen(sequence);
@@ -181,7 +187,7 @@ public final class PreviewPolicy
         PlayerEntry entry = overlay.getOrCreatePlayer(target.entityId);
         if (entry == null)
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_PLAYER_BOUNDS);
+            metrics.increment(Counter.DROPPED_PLAYER_BOUNDS);
             return Outcome.DROPPED_BOUNDS;
         }
         Slot<MovementState> slot = entry.movement;
@@ -192,7 +198,7 @@ public final class PreviewPolicy
         }
         if (load == Load.MISSING)
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_NO_TARGET);
+            metrics.increment(Counter.DROPPED_NO_TARGET);
             return Outcome.DROPPED_NO_TARGET;
         }
         Prediction packet = new Prediction(id, bytes, nowForPolicy(), entry);
@@ -206,24 +212,24 @@ public final class PreviewPolicy
     {
         if (!publisherInCurrentLevel(id.publisher()))
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_WRONG_LEVEL);
+            metrics.increment(Counter.DROPPED_WRONG_LEVEL);
             return Outcome.DROPPED_WRONG_LEVEL;
         }
         try
         {
             if (!environment.isBlockLoaded(element.blockPos()))
             {
-                metrics.increment(PreviewMetrics.Counter.DROPPED_UNLOADED_CHUNK);
+                metrics.increment(Counter.DROPPED_UNLOADED_CHUNK);
                 return Outcome.DROPPED_UNLOADED_CHUNK;
             }
             if (!environment.isValidBlockStateId(element.stateId()))
             {
-                metrics.increment(PreviewMetrics.Counter.DROPPED_INVALID_STATE);
+                metrics.increment(Counter.DROPPED_INVALID_STATE);
                 return Outcome.DROPPED_INVALID_STATE;
             }
             if (environment.isBlockEntityState(element.stateId()))
             {
-                metrics.increment(PreviewMetrics.Counter.DROPPED_BLOCK_ENTITY);
+                metrics.increment(Counter.DROPPED_BLOCK_ENTITY);
                 return Outcome.DROPPED_BLOCK_ENTITY;
             }
         }
@@ -235,7 +241,7 @@ public final class PreviewPolicy
         Entry entry = blocks.getOrCreate(element.blockPos());
         if (entry == null)
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_BLOCK_BOUNDS);
+            metrics.increment(Counter.DROPPED_BLOCK_BOUNDS);
             return Outcome.DROPPED_BOUNDS;
         }
         Load load = ensureBlockConfirmed(entry, element.blockPos());
@@ -247,13 +253,13 @@ public final class PreviewPolicy
         if (load == Load.MISSING)
         {
             blocks.removeIfCleared(element.blockPos());
-            metrics.increment(PreviewMetrics.Counter.DROPPED_NO_TARGET);
+            metrics.increment(Counter.DROPPED_NO_TARGET);
             return Outcome.DROPPED_NO_TARGET;
         }
         if (load == Load.BLOCK_ENTITY)
         {
             blocks.removeIfCleared(element.blockPos());
-            metrics.increment(PreviewMetrics.Counter.DROPPED_BLOCK_ENTITY);
+            metrics.increment(Counter.DROPPED_BLOCK_ENTITY);
             return Outcome.DROPPED_BLOCK_ENTITY;
         }
         Prediction packet = new Prediction(id, bytes, nowForPolicy(), entry);
@@ -265,6 +271,35 @@ public final class PreviewPolicy
         return outcome;
     }
 
+    private Outcome applyAction(PacketId id, Action action, byte[] bytes)
+    {
+        Target target = resolveTarget(id.publisher());
+        if (target.outcome != null) return target.outcome;
+        PlayerEntry entry = overlay.getOrCreatePlayer(target.entityId);
+        if (entry == null) return Outcome.DROPPED_BOUNDS;
+        Prediction packet = new Prediction(id, bytes, nowForPolicy(), entry);
+        if (action.pose())
+        {
+            if (ensureMovementConfirmed(entry, entry.entityId) != Load.OK) return Outcome.DROPPED_NO_TARGET;
+            entry.sneaking.confirmed = entry.movement.confirmed.toElement().sneaking();
+            packet.add(entry.sneaking, action == Action.SNEAK,
+                    value -> environment.applySneaking(entry.entityId, value),
+                    value -> environment.applySneaking(entry.entityId, value), Counter.RESTORED_STATUS);
+        }
+        else
+        {
+            packet.add(entry.swing, action, value -> environment.swing(entry.entityId, value),
+                    value -> environment.swing(entry.entityId, value), Counter.RESTORED_STATUS);
+        }
+        return apply(packet, Counter.APPLIED_STATUS);
+    }
+
+    public boolean hasPendingSwing(int entityId, java.util.function.Predicate<Action> matches)
+    {
+        PlayerEntry entry = overlay.player(entityId);
+        return entry != null && packets.hasPending(entry.swing, value -> matches.test((Action) value));
+    }
+
     private Outcome applyStatusPreview(PacketId id, StatusElement element, byte[] bytes)
     {
         try
@@ -272,13 +307,13 @@ public final class PreviewPolicy
             if (element.mainHand() != null
                 && !environment.isValidEncodedStack(element.mainHand().bytes()))
             {
-                metrics.increment(PreviewMetrics.Counter.DROPPED_INVALID_STACK);
+                metrics.increment(Counter.DROPPED_INVALID_STACK);
                 return Outcome.DROPPED_INVALID_STACK;
             }
             if (element.offHand() != null
                 && !environment.isValidEncodedStack(element.offHand().bytes()))
             {
-                metrics.increment(PreviewMetrics.Counter.DROPPED_INVALID_STACK);
+                metrics.increment(Counter.DROPPED_INVALID_STACK);
                 return Outcome.DROPPED_INVALID_STACK;
             }
         }
@@ -295,7 +330,7 @@ public final class PreviewPolicy
         PlayerEntry entry = overlay.getOrCreatePlayer(target.entityId);
         if (entry == null)
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_PLAYER_BOUNDS);
+            metrics.increment(Counter.DROPPED_PLAYER_BOUNDS);
             return Outcome.DROPPED_BOUNDS;
         }
         Load load = ensureStatusConfirmed(entry, target.entityId);
@@ -305,7 +340,7 @@ public final class PreviewPolicy
         }
         if (load == Load.MISSING)
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_NO_TARGET);
+            metrics.increment(Counter.DROPPED_NO_TARGET);
             return Outcome.DROPPED_NO_TARGET;
         }
 
@@ -345,6 +380,7 @@ public final class PreviewPolicy
         try
         {
             slot.confirmed = update.applyTo(base);
+            if (update.hasFlags()) entry.sneaking.confirmed = slot.confirmed.toElement().sneaking();
             slot.hasConfirmed = true;
         }
         catch (Throwable failure)
@@ -353,7 +389,7 @@ public final class PreviewPolicy
             return false;
         }
         if (slot.active == null) return false;
-        metrics.increment(PreviewMetrics.Counter.STALE_AUTHORITATIVE_SKIPPED);
+        metrics.increment(Counter.STALE_AUTHORITATIVE_SKIPPED);
         return true;
     }
 
@@ -366,8 +402,8 @@ public final class PreviewPolicy
         try
         {
             environment.applyMovementAuthoritativeDirect(entityId, slot.confirmed);
-            metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_REPLACEMENTS);
-            metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_MOVEMENT);
+            metrics.increment(Counter.AUTHORITATIVE_REPLACEMENTS);
+            metrics.increment(Counter.AUTHORITATIVE_MOVEMENT);
             return true;
         }
         catch (Throwable failure)
@@ -384,10 +420,13 @@ public final class PreviewPolicy
     public void reapplyActiveMovementPose(int entityId)
     {
         PlayerEntry entry = overlay.player(entityId);
-        if (entry == null || entry.movement.active == null) return;
+        if (entry == null) return;
         try
         {
-            environment.applyMovementPoseDirect(entityId, entry.movement.active.value());
+            if (entry.movement.active != null)
+                environment.applyMovementPoseDirect(entityId, entry.movement.active.value());
+            if (entry.sneaking.active != null)
+                environment.applySneaking(entityId, entry.sneaking.active.value());
         }
         catch (Throwable failure)
         {
@@ -409,7 +448,7 @@ public final class PreviewPolicy
         }
         catch (Throwable failure)
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_INVALID);
+            metrics.increment(Counter.DROPPED_INVALID);
             return false;
         }
     }
@@ -419,13 +458,13 @@ public final class PreviewPolicy
         if (entityId < 0 || livingFlags < 0
             || (livingFlags & ~StatusElement.LIVING_FLAG_MASK) != 0)
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_INVALID);
+            metrics.increment(Counter.DROPPED_INVALID);
             return false;
         }
         PlayerEntry entry = overlay.getOrCreatePlayer(entityId);
         if (entry == null)
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_PLAYER_BOUNDS);
+            metrics.increment(Counter.DROPPED_PLAYER_BOUNDS);
             return false;
         }
         return observe(entry.livingFlags, livingFlags);
@@ -435,7 +474,7 @@ public final class PreviewPolicy
     {
         if (entityId < 0 || hand == null || encodedStack == null)
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_INVALID);
+            metrics.increment(Counter.DROPPED_INVALID);
             return false;
         }
         EncodedStack stack;
@@ -445,13 +484,13 @@ public final class PreviewPolicy
         }
         catch (Throwable failure)
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_INVALID);
+            metrics.increment(Counter.DROPPED_INVALID);
             return false;
         }
         PlayerEntry entry = overlay.getOrCreatePlayer(entityId);
         if (entry == null)
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_PLAYER_BOUNDS);
+            metrics.increment(Counter.DROPPED_PLAYER_BOUNDS);
             return false;
         }
         return observe(entry.handSlot(hand), stack);
@@ -576,18 +615,18 @@ public final class PreviewPolicy
         {
             if (!environment.isPublisherInCurrentLevel(publisherId))
             {
-                metrics.increment(PreviewMetrics.Counter.DROPPED_WRONG_LEVEL);
+                metrics.increment(Counter.DROPPED_WRONG_LEVEL);
                 return new Target(-1, Outcome.DROPPED_WRONG_LEVEL);
             }
             int entityId = environment.resolveRemotePlayerEntity(publisherId);
             if (entityId < 0)
             {
-                metrics.increment(PreviewMetrics.Counter.DROPPED_NO_TARGET);
+                metrics.increment(Counter.DROPPED_NO_TARGET);
                 return new Target(-1, Outcome.DROPPED_NO_TARGET);
             }
             if (entityId == environment.localPlayerEntityId())
             {
-                metrics.increment(PreviewMetrics.Counter.DROPPED_LOCAL_PLAYER);
+                metrics.increment(Counter.DROPPED_LOCAL_PLAYER);
                 return new Target(-1, Outcome.DROPPED_LOCAL_PLAYER);
             }
             return new Target(entityId, null);
@@ -734,8 +773,8 @@ public final class PreviewPolicy
 
     private void recordFailure(String context, Throwable failure)
     {
-        metrics.increment(PreviewMetrics.Counter.FAILURES);
-        if (metrics.get(PreviewMetrics.Counter.FAILURES) <= MAX_LOGGED_FAILURES)
+        metrics.increment(Counter.FAILURES);
+        if (metrics.get(Counter.FAILURES) <= MAX_LOGGED_FAILURES)
         {
             String message = failure.getClass().getSimpleName()
                              + (failure.getMessage() == null ? "" : ": " + failure.getMessage());
