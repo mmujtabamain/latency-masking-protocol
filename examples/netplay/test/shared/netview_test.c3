@@ -13,7 +13,7 @@ fn lmp::ServerCore* new_core()
 	lmp::ServerCore* core = mem::new(lmp::ServerCore);
 	core.init(lmp::default_config(), 7, {});
 	ulong[2] groups = { shared::GLOBAL_GROUP, shared::CELL_GROUP_BASE + 12 };
-	assert(core.register_stream(shared::MOVEMENT_STREAM, lmp::Policy.COVERED, groups[..], 16));
+	assert(core.register_stream(shared::MOVEMENT_STREAM, groups[..], 16, 1));
 	return core;
 }
 
@@ -212,8 +212,8 @@ fn void names_read_as_words() @test
 	assert(netview::mode_name(lmp::MODE_PEERS) == "peers");
 	assert(netview::mode_name(lmp::MODE_RELAY | lmp::MODE_PEERS) == "relay + peers");
 	assert(netview::group_name(shared::GLOBAL_GROUP) == "global");
-	assert(netview::group_name(shared::LIST_GROUP) == "list");
 	assert(netview::group_name(shared::CELL_GROUP_BASE + 7) == "cell 7");
+	assert(netview::group_name(37) == "group 37");
 	assert(netview::group_color(shared::CELL_GROUP_BASE + 1) != netview::group_color(shared::CELL_GROUP_BASE + 2));
 }
 

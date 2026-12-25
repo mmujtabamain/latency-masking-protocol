@@ -96,6 +96,28 @@ struct Session
 	long reported_drops;
 	bool spatial;
 	long group_since;     // first sequence published in the current publication group
+	lmp::ClientApp app;   // consumer callback, wrapped by the preview store
+	PreviewStore preview;
+}
+
+// Core events feed the consumer-owned preview store first, then the caller's callback.
+fn void session_on_event(void* context, lmp::Event* e)
+{
+	Session* session = (Session*)context;
+	if (e.stream == shared::MOVEMENT_STREAM)
+	{
+		switch (e.type)
+		{
+			case lmp::EventType.PREVIEW:
+				(void)session.preview.on_preview(e.id.session, e.id.sequence, e.payload, shared::now_us());
+			case lmp::EventType.COVERAGE:
+				session.preview.on_coverage(e.id.session, e.id.sequence);
+			case lmp::EventType.DISCARD:
+				session.preview.discard(e.id.session);
+			default:
+		}
+	}
+	if (session.app.on_event) session.app.on_event(session.app.context, e);
 }
 
 fn bool Session.open(&self, String name, int port, Mode mode, lmp::Config config, lmp::ClientApp app, int peer_port = 0,
@@ -103,10 +125,11 @@ fn bool Session.open(&self, String name, int port, Mode mode, lmp::Config config
 {
 	if (snapshots_only && mode != Mode.SERVER) return false;
 	*self = { .mode = mode, .config = config, .publication_group = shared::GLOBAL_GROUP, .peer_port = peer_port,
-		.spatial = spatial };
+		.spatial = spatial, .app = app };
+	self.preview.init(shared::MOVEMENT_STREAM);
 	self.deadline = clock::now() + time::ms(shared::CLIENT_TIMEOUT_MS);
 	if (!self.upstream.open(name, port, 1, shared::CHANNELS, false, shared::PROTOCOL_VERSION)) return false;
-	// The GUI can emulate a client without LMP. Benchmark bots may still use list streams in server mode.
+	// The GUI can emulate a client without LMP in server mode.
 	if (snapshots_only) return true;
 	if (mode.peers() && !self.peers.listen(PEER_SLOTS, shared::CHANNELS, &self.peer_port))
 	{
@@ -115,7 +138,7 @@ fn bool Session.open(&self, String name, int port, Mode mode, lmp::Config config
 	}
 	char flags = mode == Mode.RELAY ? lmp::MODE_RELAY : mode.peers() ? lmp::MODE_PEERS : 0;
 	self.core = mem::new(lmp::ClientCore);
-	self.core.init(config, flags, (ushort)self.peer_port, app);
+	self.core.init(config, flags, (ushort)self.peer_port, { .context = self, .on_event = &session_on_event });
 	if (mode.peers())
 	{
 		lmp_full::Selection selection = mode == Mode.MESH ? lmp_full::Selection.MESH : mode == Mode.RANDOM ? lmp_full::Selection.RANDOM : lmp_full::Selection.ADAPTIVE;
@@ -144,13 +167,13 @@ fn void Session.close(&self)
 		mem::free(self.core);
 		self.core = null;
 	}
+	self.preview.free();
 }
 
-fn lmp::CoveredRx* Session.movement(&self)
+fn PreviewStore* Session.movement(&self)
 {
 	if (!self.core) return null;
-	lmp::ClientStream* s = self.core.stream(shared::MOVEMENT_STREAM);
-	return s ? s.covered : null;
+	return &self.preview;
 }
 
 fn void Session.on_upstream_connected(&self)
@@ -163,7 +186,6 @@ fn void Session.on_upstream_connected(&self)
 		self.core.subscribe(shared::GLOBAL_GROUP, lmp::ROLE_PUBLISH);
 		self.core.subscribe(shared::GLOBAL_GROUP, lmp::ROLE_SUBSCRIBE);
 	}
-	self.core.subscribe(shared::LIST_GROUP, lmp::ROLE_SUBSCRIBE);
 	self.started = true;
 }
 
@@ -255,6 +277,7 @@ fn PollResult Session.poll(&self, uint timeout_ms)
 			}
 		}
 	}
+	self.preview.service(now);
 	self.core.service(now);
 	self.flush();
 	if (self.core.outbox.dropped > self.reported_drops)
@@ -341,12 +364,11 @@ fn bool Session.send_inputs(&self, long sequence, MoveInput[] inputs)
 }
 
 // Previews freshly sampled inputs to every outgoing route, independently of the (possibly
-// delayed) upstream send cursor. Returns the number of routes that got the batch.
+// delayed) upstream send cursor. Each sampled direction is one element at its input sequence.
+// Returns the number of routes that got the batch.
 fn int Session.preview_inputs(&self, long newest, MoveInput[] inputs)
 {
 	if (!self.mode.peers() || !inputs.len) return 0;
-	char[shared::INPUT_HISTORY] codes;
-	for (int i = 0; i < inputs.len; i++) codes[i] = (char)shared::direction_code(inputs[i]);
 	// Follow the publication group the server assigned. Batches are scoped to one publication
 	// generation: samples from before a cell change are trimmed, the server history covers them.
 	ulong group = self.core.publication_group(shared::MOVEMENT_STREAM);
@@ -363,9 +385,17 @@ fn int Session.preview_inputs(&self, long newest, MoveInput[] inputs)
 		long keep = newest - self.group_since + 1;
 		if (keep < count) count = (int)keep;
 	}
-	int sent = self.core.preview_covered(shared::MOVEMENT_STREAM, group, (ulong)newest, 1, codes[inputs.len - count:count]);
-	if (sent) self.flush();
-	return sent;
+	long now = shared::now_us();
+	int routes;
+	for (int i = 0; i < count; i++)
+	{
+		char[1] code = { (char)shared::direction_code(inputs[inputs.len - count + i]) };
+		long sequence = newest - count + 1 + i;
+		int sent = self.core.preview_element(shared::MOVEMENT_STREAM, group, (ulong)sequence, code[..], now);
+		if (sent > routes) routes = sent;
+	}
+	if (routes) self.flush();
+	return routes;
 }
 
 // Diagnostics for the optional panel. Unavailable measurements stay unknown (negative).
@@ -450,16 +480,16 @@ fn SessionStats stats(Session* session, RemoteView* remote)
 		s.peer_rtt_ms = session.full.best_rtt_ms();
 		s.lead_ms = session.full.mean_lead_ms();
 	}
-	lmp::CoveredRx* rx = session.movement();
+	PreviewStore* rx = session.movement();
 	if (rx)
 	{
 		for (int i = 0; i < rx.publisher_count; i++)
 		{
-			lmp::CoveredPublisher* p = rx.publishers[i];
+			PreviewPublisher* p = rx.publishers[i];
 			if (p.newest > p.coverage) s.pending += (long)(p.newest - p.coverage);
 		}
 		s.expired = rx.metrics.expired;
-		s.previews = rx.metrics.fresh;
+		s.previews = rx.metrics.previews;
 	}
 	s.corrections = remote.metrics.corrections;
 	s.fallbacks = remote.metrics.fallbacks;

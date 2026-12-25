@@ -59,12 +59,11 @@ const int INPUT_HEADER = 8;
 const int SNAPSHOT_HEADER = 12;
 const int BOX_BYTES = 16;
 
-// LMP streams and groups of the demo. Movement is one COVERED stream per player session, published
-// in the global group (and, with spatial interests, in the player's current cell group).
+// LMP streams and groups of the demo. Movement is one element stream per publisher session, one
+// direction-code element per input sequence, published in the global group (and, with spatial
+// interests, in the player's current cell group).
 const ulong MOVEMENT_STREAM = 1;
 const ulong GLOBAL_GROUP = 1;
-const ulong LIST_STREAM = 2;
-const ulong LIST_GROUP = 2;
 const ulong CELL_GROUP_BASE = 100;
 const int CELL_SIZE = 200;
 const int CELLS_PER_SIDE = WORLD_WIDTH / CELL_SIZE;

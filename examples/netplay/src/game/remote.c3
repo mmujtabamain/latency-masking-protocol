@@ -6,7 +6,7 @@ import std::math;
 import std::time;
 
 // Remote rendering for the movement adapter. Every remote player has its latest confirmed
-// position and coverage (the snapshot record, a checkpoint of its COVERED stream). While previews
+// position and coverage (the snapshot record, a checkpoint of its element stream). While previews
 // arrive (from a direct peer route or the server relay) it is drawn from a prediction: the
 // confirmed position plus a replay of the unique contiguous inputs above coverage, with the same
 // movement function as the server and without the two-snapshot interpolation delay. Otherwise it
@@ -58,14 +58,15 @@ fn Remote* RemoteView.find(&self, int id, bool create)
 }
 
 // Replays the contiguous previewed inputs above `coverage` from `base`.
-fn Position replay(Position base, long coverage, CoveredRx* rx, ulong session, long* replayed = null)
+fn Position replay(Position base, long coverage, PreviewStore* rx, ulong session, long* replayed = null)
 {
 	Position at = base;
 	if (!rx || !session) return at;
-	ulong count = rx.contiguous(session);
+	ulong from = coverage < 0 ? 0 : (ulong)coverage;
+	ulong count = rx.contiguous_after(session, from);
 	for (ulong i = 1; i <= count; i++)
 	{
-		char[] op = rx.get(session, (ulong)coverage + i);
+		char[] op = rx.get_after(session, from + i);
 		if (!op.len || op[0] > 8) break;
 		at = shared::simulate(at, shared::direction_of(op[0]));
 	}
@@ -75,7 +76,7 @@ fn Position replay(Position base, long coverage, CoveredRx* rx, ulong session, l
 
 // A new authoritative snapshot: replace every base, and turn the difference the new base makes
 // to the current prediction into a smoothed visible correction.
-fn void RemoteView.on_snapshot(&self, WorldState* world, CoveredRx* rx, lmp::ClientCore* core, long now)
+fn void RemoteView.on_snapshot(&self, WorldState* world, PreviewStore* rx, lmp::ClientCore* core, long now)
 {
 	for (int i = 0; i < world.count; i++)
 	{
@@ -183,7 +184,7 @@ fn void RemoteView.on_preview(&self, lmp::ClientCore* core, ulong session, long 
 }
 
 // The position to draw for a remote player now.
-fn Position RemoteView.display(&self, BoxState* box, SnapshotHistory* history, CoveredRx* rx, Clock clock_now, long now)
+fn Position RemoteView.display(&self, BoxState* box, SnapshotHistory* history, PreviewStore* rx, Clock clock_now, long now)
 {
 	Remote* r = self.find(box.id, false);
 	Position interpolated = self.latest_only ? (Position){ box.x, box.y } : history.sample(box, clock_now);
