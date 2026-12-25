@@ -1,0 +1,459 @@
+1
+00:00:00,500 --> 00:00:01,820
+Imagine you and your friend
+
+2
+00:00:01,820 --> 00:00:03,460
+are in the same room,
+
+3
+00:00:03,460 --> 00:00:04,840
+ready for a game night.
+
+4
+00:00:04,840 --> 00:00:06,820
+You spin up a server online so
+
+5
+00:00:06,820 --> 00:00:08,580
+just the two of you can play,
+
+6
+00:00:08,580 --> 00:00:10,330
+and you both join.
+
+7
+00:00:11,010 --> 00:00:12,700
+But something feels off.
+
+8
+00:00:12,950 --> 00:00:15,090
+Every step, every jump,
+
+9
+00:00:15,090 --> 00:00:17,530
+every hit arrives a moment late.
+
+10
+00:00:17,530 --> 00:00:19,610
+You press forward, and your friend still
+
+11
+00:00:19,610 --> 00:00:21,880
+sees you standing still.
+
+12
+00:00:22,190 --> 00:00:24,370
+They move, and a beat later,
+
+13
+00:00:24,370 --> 00:00:25,580
+you see it happen.
+
+14
+00:00:25,890 --> 00:00:26,870
+It feels like you’re
+
+15
+00:00:26,870 --> 00:00:28,490
+playing through a delay —
+
+16
+00:00:28,490 --> 00:00:29,920
+because you are.
+
+17
+00:00:29,920 --> 00:00:32,240
+But you’re sitting right next to each other,
+
+18
+00:00:32,240 --> 00:00:33,770
+on the same network.
+
+19
+00:00:34,360 --> 00:00:36,980
+Well, the issue is the round trip.
+
+20
+00:00:36,980 --> 00:00:39,100
+Online games are built around a central
+
+21
+00:00:39,100 --> 00:00:41,550
+server that acts as the referee.
+
+22
+00:00:41,920 --> 00:00:44,120
+Every move has to travel from your computer,
+
+23
+00:00:44,120 --> 00:00:45,320
+all the way to that server,
+
+24
+00:00:45,320 --> 00:00:46,980
+and come all the way back
+
+25
+00:00:46,980 --> 00:00:49,060
+before your friend can see it.
+
+26
+00:00:49,060 --> 00:00:49,900
+Even when you’re sitting
+
+27
+00:00:49,900 --> 00:00:51,600
+right next to each other,
+
+28
+00:00:51,600 --> 00:00:54,070
+your actions take the long way round —
+
+29
+00:00:54,070 --> 00:00:55,620
+through the cloud and back —
+
+30
+00:00:55,620 --> 00:00:58,630
+before they reach the person beside you.
+
+31
+00:00:58,630 --> 00:01:00,790
+And when the server is far away,
+
+32
+00:01:00,790 --> 00:01:02,450
+even a simple game night starts
+
+33
+00:01:02,450 --> 00:01:04,900
+to feel slow and disconnected.
+
+34
+00:01:05,610 --> 00:01:07,540
+Now, you might ask —
+
+35
+00:01:07,790 --> 00:01:09,870
+if we’re in the same room,
+
+36
+00:01:09,870 --> 00:01:11,330
+why not just host the game
+
+37
+00:01:11,330 --> 00:01:12,740
+on your own laptop?
+
+38
+00:01:13,090 --> 00:01:15,520
+A local server would be right next to you.
+
+39
+00:01:15,520 --> 00:01:18,100
+But a local server lives on one computer,
+
+40
+00:01:18,100 --> 00:01:19,720
+in one place.
+
+41
+00:01:19,720 --> 00:01:21,340
+If you’re away from your PC,
+
+42
+00:01:21,340 --> 00:01:22,640
+or a friend wants to join
+
+43
+00:01:22,640 --> 00:01:25,080
+from their own house, they can’t reach it.
+
+44
+00:01:25,080 --> 00:01:27,800
+A hosted server is online from anywhere.
+
+45
+00:01:27,800 --> 00:01:29,360
+You can join from your home,
+
+46
+00:01:29,360 --> 00:01:30,780
+from your friend’s place,
+
+47
+00:01:30,780 --> 00:01:33,050
+or from wherever you happen to be.
+
+48
+00:01:33,680 --> 00:01:35,910
+And there’s another reason.
+
+49
+00:01:36,270 --> 00:01:38,440
+Not every friend plays fair.
+
+50
+00:01:39,110 --> 00:01:40,530
+If one player’s computer
+
+51
+00:01:40,530 --> 00:01:42,730
+is running the whole game,
+
+52
+00:01:42,730 --> 00:01:45,150
+that player has the power to cheat —
+
+53
+00:01:45,150 --> 00:01:47,040
+and nobody can really tell.
+
+54
+00:01:47,310 --> 00:01:50,030
+But when a central server is in charge,
+
+55
+00:01:50,030 --> 00:01:51,250
+it’s like having a referee
+
+56
+00:01:51,250 --> 00:01:53,820
+who isn’t playing the game.
+
+57
+00:01:53,820 --> 00:01:56,220
+Everyone is held to the same rules,
+
+58
+00:01:56,220 --> 00:01:58,810
+and every move is checked the same way.
+
+59
+00:01:58,810 --> 00:02:00,690
+That’s why online games use a hosted,
+
+60
+00:02:00,690 --> 00:02:02,150
+neutral server.
+
+61
+00:02:02,150 --> 00:02:03,430
+Anyone can join from anywhere,
+
+62
+00:02:03,430 --> 00:02:05,240
+and the game stays honest.
+
+63
+00:02:05,880 --> 00:02:08,020
+It just leaves you with one problem —
+
+64
+00:02:08,020 --> 00:02:09,070
+the round trip.
+
+65
+00:02:10,310 --> 00:02:12,250
+So what if you could skip that wait —
+
+66
+00:02:12,250 --> 00:02:14,260
+without skipping the server?
+
+67
+00:02:14,910 --> 00:02:16,170
+Here’s the idea.
+
+68
+00:02:16,170 --> 00:02:17,410
+Your game still sends
+
+69
+00:02:17,410 --> 00:02:19,210
+every move to the server,
+
+70
+00:02:19,210 --> 00:02:21,030
+exactly as it should.
+
+71
+00:02:21,030 --> 00:02:23,050
+But it also sends a preview
+
+72
+00:02:23,050 --> 00:02:24,670
+straight to your friend,
+
+73
+00:02:24,670 --> 00:02:26,760
+so the action appears right away.
+
+74
+00:02:26,760 --> 00:02:29,720
+Then, when the server’s real answer arrives,
+
+75
+00:02:29,720 --> 00:02:31,000
+it takes over.
+
+76
+00:02:31,000 --> 00:02:32,860
+If the preview was right,
+
+77
+00:02:32,860 --> 00:02:33,890
+nothing changes.
+
+78
+00:02:34,240 --> 00:02:36,550
+If it was wrong, it gets corrected.
+
+79
+00:02:36,830 --> 00:02:39,040
+The server always has the final say.
+
+80
+00:02:39,670 --> 00:02:40,710
+I built this and named
+
+81
+00:02:40,710 --> 00:02:42,730
+it the Latency Masking Protocol,
+
+82
+00:02:42,730 --> 00:02:45,780
+because that’s exactly what it does.
+
+83
+00:02:45,780 --> 00:02:47,740
+It doesn’t remove the delay —
+
+84
+00:02:47,740 --> 00:02:49,820
+it just masks it by sending
+
+85
+00:02:49,820 --> 00:02:52,530
+a preview along a shorter path.
+
+86
+00:02:52,530 --> 00:02:53,750
+It is designed to operate
+
+87
+00:02:53,750 --> 00:02:55,450
+under any application,
+
+88
+00:02:55,450 --> 00:02:56,750
+so it’s easy to integrate
+
+89
+00:02:56,750 --> 00:02:58,920
+into existing games and apps.
+
+90
+00:02:59,610 --> 00:03:02,440
+I integrated it into Minecraft as a mod.
+
+91
+00:03:02,790 --> 00:03:03,810
+The server was deliberately
+
+92
+00:03:03,810 --> 00:03:06,280
+delayed by an entire second.
+
+93
+00:03:06,930 --> 00:03:09,050
+On the left is Bob’s screen.
+
+94
+00:03:09,050 --> 00:03:10,750
+On the right is Alice’s.
+
+95
+00:03:10,750 --> 00:03:12,310
+The cyan box marks Bob’s
+
+96
+00:03:12,310 --> 00:03:14,160
+last known server position.
+
+97
+00:03:14,960 --> 00:03:16,990
+And Alice already sees him moving.
+
+98
+00:03:17,320 --> 00:03:18,520
+Bob’s computer sends
+
+99
+00:03:18,520 --> 00:03:20,380
+a preview straight to hers,
+
+100
+00:03:20,380 --> 00:03:22,880
+and her game shows it right away.
+
+101
+00:03:22,880 --> 00:03:25,780
+When the server’s real answer arrives,
+
+102
+00:03:25,780 --> 00:03:27,600
+it settles that preview —
+
+103
+00:03:27,600 --> 00:03:29,540
+keeping it if it was right,
+
+104
+00:03:29,540 --> 00:03:30,950
+correcting it if it wasn’t.
+
+105
+00:03:31,480 --> 00:03:34,960
+That one second of delay is still there —
+
+106
+00:03:34,960 --> 00:03:37,530
+but Alice never feels it.
+
+107
+00:03:38,700 --> 00:03:41,220
+All of this, including the Minecraft mod
+
+108
+00:03:41,220 --> 00:03:43,860
+and the sample GPUI application,
+
+109
+00:03:43,860 --> 00:03:46,550
+is available on my GitHub repository.
+
+110
+00:03:46,980 --> 00:03:49,140
+Scan the QR on the screen,
+
+111
+00:03:49,140 --> 00:03:51,810
+or take a screenshot and visit it later.
+
+112
+00:03:52,460 --> 00:03:54,540
+That’s how the LMP,
+
+113
+00:03:54,540 --> 00:03:56,970
+or Latency Masking Protocol, works.
+
+114
+00:03:57,300 --> 00:03:58,440
+Thanks for watching.
+
+115
+00:03:58,440 --> 00:03:59,800
+Catch you later.

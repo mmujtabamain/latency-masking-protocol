@@ -1,6 +1,5 @@
-<!doctype html><meta charset=utf-8><style>
-@font-face{font-family:H;src:url(BricolageGrotesque.ttf);font-weight:200 800}
-@font-face{font-family:B;src:url(InstrumentSans.ttf);font-weight:400 700}
-html,body{margin:0;background:#000;overflow:hidden}svg{display:block}text{white-space:pre}
-</style><svg id=s width=1920 height=1080 viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg"></svg>
-<script src=humaaans.js></script><script src=assets.js></script><script src=film.js></script>
+<!doctype html><meta charset=utf-8><style>@font-face{font-family:H;src:url(BricolageGrotesque.ttf);font-weight:200 800}@font-face{font-family:B;src:url(InstrumentSans.ttf);font-weight:400 700}html,body{margin:0;background:#000;overflow:hidden}svg{display:block}</style>
+<svg id=s width=1920 height=1080 viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg"></svg>
+<script src=art.js></script><script src=voice.js></script><script src=lib.js></script><script src=sets.js></script><script src=shots.js></script>
+<script>const el=document.getElementById('s');async function ready(){await Promise.all(['800 20px H','500 20px B','700 20px B'].map(f=>document.fonts.load(f)));const c=document.createElement('canvas').getContext('2d');c.font='650 46px B';for(const q of CUES)CAPW[q.s]=c.measureText(q.s).width}
+async function seek(t){el.innerHTML=render(t);const im=[...el.querySelectorAll('image')];await Promise.all(im.map(i=>new Promise(r=>{const p=new Image;p.onload=p.onerror=r;p.src=i.getAttribute('href')})))}</script>

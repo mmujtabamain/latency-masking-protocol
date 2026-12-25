@@ -1,9 +1,19 @@
 # LMP demo film
 
-`film.js` draws the 4-minute explainer: `render(t)` returns the picture for second `t`, timed to the voiceover (`subtitles.srt` has each line's time). Open `film.html` and call `seek(42)` in the console to see one moment; `node shot.mjs stills 42,90 out-` saves stills; `render.sh` makes the whole film.
+The 4-minute explainer, drawn in code. `render(t)` in `shots.js` returns the picture for second `t`, so any moment can be redrawn on its own.
 
-- People: [Humaaans](https://www.humaaans.com/) by Pablo Stanley, CC0, recoloured, with a small face added (`humaaans.js`).
-- Props: this repository's own set in `../assets` (`assets.js`).
-- Type: Bricolage Grotesque and Instrument Sans, SIL Open Font License.
-- The Minecraft and netplay recordings and the voiceover are not in the repository.
-- The "221 ms" bar is the fast-path result in `docs/eval`.
+| File | What it holds |
+| --- | --- |
+| `voice.js` | when each word of the script is spoken |
+| `lib.js` | characters, the referee server, the blocky world, captions |
+| `sets.js` | the rooms and places |
+| `shots.js` | the edit: 56 shots, each started by the word it shows |
+| `art.js` | the bundled art, see `NOTICE.md` |
+| `captions.srt` | the on-screen captions as a file |
+
+- **Look at one moment:** `node shot.mjs stills 42,90.5 out-`
+- **Render the film:** `./render.sh <recordings folder> <voiceover.wav> [out.mp4]`
+
+Colours mean the same thing throughout: cyan is the server, green is the preview, coral is the delay. A `W` key is a move.
+
+The Minecraft and netplay recordings and the voiceover are not in the repository. The 221 ms and 7 ms on screen are the server-only and adaptive medians of the fast-path test in `docs/eval/report.md`.

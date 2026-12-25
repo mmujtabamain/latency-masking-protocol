@@ -1,0 +1,2 @@
+const fs=require('fs');const s=['art','voice','lib'].map(f=>fs.readFileSync(f+'.js','utf8')).join('\n');const CUES=new Function(s+';return CUES')();const f=x=>{x=Math.max(0,x);const p=(n,w)=>String(Math.floor(n)).padStart(w,'0');return`${p(x/3600,2)}:${p(x/60%60,2)}:${p(x%60,2)},${p(Math.round(x*1000)%1000,3)}`};
+fs.writeFileSync('captions.srt',CUES.map((c,i)=>`${i+1}\n${f(c.a)} --> ${f(c.b)}\n${c.s}\n`).join('\n'));console.log(CUES.length,'captions');
