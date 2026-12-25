@@ -8,7 +8,7 @@ import com.mmujtabamain.lmpmc.natives.NativeLoader;
 import com.mmujtabamain.lmpmc.peer.PeerEvent;
 import com.mmujtabamain.lmpmc.peer.PeerTransport;
 import com.mmujtabamain.lmpmc.preview.PreviewClock;
-import com.mmujtabamain.lmpmc.preview.PreviewElements;
+import com.mmujtabamain.lmpmc.preview.PacketId;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.EncodedStack;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.Hand;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment;
@@ -208,7 +208,9 @@ class LmpSessionWiringTest
             assertEquals(1, envB.appliedMovement.size());
             assertEquals(1.5, envB.displayMovement.get(501).x());
             server.tick(now + 100_002L);
-            // The server coverage arrives synchronously through the sink; checkpoint restores.
+            // Coverage is independent of the delayed packet verdict.
+            assertEquals(1.5, envB.displayMovement.get(501).x());
+            b.policy().onVerdict(new PacketId(101, 1, 1), OwnedBytes.EMPTY);
             assertEquals(
                     new MovementState(1, 64, 2, 10, 5, 15, 1),
                     envB.displayMovement.get(501)
@@ -223,7 +225,7 @@ class LmpSessionWiringTest
             assertFalse(server.receiveSeq(connA, 1, 1));
             assertFalse(server.receiveSeq(connA, 1, 2));
             int restores = envB.restoredMovement.size();
-            b.policy().onMovementResult(101, 2, PreviewElements.decodeMovement(movement.encodeElement()));
+            b.policy().onVerdict(new PacketId(101, 1, 2), new OwnedBytes(movement.encodeElement()).digest());
             assertFalse(b.policy().overlay().hasActiveMovement(501));
             server.tick(now + 120_002L);
             assertEquals(restores, envB.restoredMovement.size());
@@ -238,6 +240,7 @@ class LmpSessionWiringTest
             b.tick(now + 200_001L);
             assertEquals(20, envB.displayBlocks.get(100L));
             server.tick(now + 200_002L);
+            b.policy().onVerdict(new PacketId(101, 3, 1), OwnedBytes.EMPTY);
             assertEquals(10, envB.displayBlocks.get(100L));
 
             // Stream 4 status: applies, then expires via the policy clock without coverage.

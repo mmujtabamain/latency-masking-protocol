@@ -1,5 +1,7 @@
 package com.mmujtabamain.lmpmc.preview;
 
+import com.mmujtabamain.lmpmc.capture.OwnedBytes;
+
 import com.mmujtabamain.lmpmc.preview.PreviewElements.BlockElement;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.Hand;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.MovementElement;
@@ -45,6 +47,16 @@ class PreviewPolicyTest
     private MutableClock clock;
     private PreviewPolicy policy;
 
+    private void reject(int publisher, int stream, long sequence)
+    {
+        policy.onVerdict(new PacketId(publisher, stream, sequence), OwnedBytes.EMPTY);
+    }
+
+    private void accept(int stream, long sequence, byte[] bytes)
+    {
+        policy.onVerdict(new PacketId(PUBLISHER, stream, sequence), new OwnedBytes(bytes).digest());
+    }
+
     @BeforeEach
     void setUp()
     {
@@ -86,7 +98,7 @@ class PreviewPolicyTest
     }
 
     @Test
-    void movementPreviewAppliesDirectlyAndCoverageRestoresConfirmed()
+    void movementPreviewWaitsForExplicitVerdictEvenAfterCoverage()
     {
         byte[] preview = movementBytes(
                 1.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F,
@@ -106,13 +118,16 @@ class PreviewPolicyTest
         assertEquals(5, policy.overlay().activeMovementSequence(ENTITY));
         assertEquals(1, policy.metrics().get(Counter.APPLIED_MOVEMENT));
 
-        policy.onCoverage(PUBLISHER, PreviewElements.STREAM_MOVEMENT, 5);
+        policy.onCoverage(PUBLISHER, 1, 5);
+        assertEquals(1, policy.pendingPackets());
+        assertTrue(environment.restoredMovement.isEmpty());
+        reject(PUBLISHER, PreviewElements.STREAM_MOVEMENT, 5);
         assertEquals(1, environment.restoredMovement.size());
         assertEquals(CONFIRMED_MOVE, environment.restoredMovement.get(0));
         assertEquals(CONFIRMED_MOVE, environment.displayMovement.get(ENTITY));
         assertFalse(policy.overlay().hasActiveMovement(ENTITY));
         assertEquals(1, policy.metrics().get(Counter.RESTORED_MOVEMENT));
-        assertEquals(1, policy.metrics().get(Counter.RESTORED_BY_COVERAGE));
+        assertEquals(1, policy.metrics().get(Counter.RESTORED_BY_REJECTION));
         assertEquals(0, environment.interpolationCalls);
 
         // A later sequence still works after coverage and restores again from the confirmed base.
@@ -126,7 +141,7 @@ class PreviewPolicyTest
     }
 
     @Test
-    void coverageDoesNotRestoreUncoveredSequenceOrOtherPublisherOrStream()
+    void verdictRequiresExactPublisherStreamAndSequence()
     {
         byte[] preview = movementBytes(3.0, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1);
         byte[] otherPreview = movementBytes(50.0, 71.0, -5.0, 90.0F, -10.0F, 95.0F, 0);
@@ -135,19 +150,19 @@ class PreviewPolicyTest
         assertEquals(Outcome.APPLIED, policy.onPreview(OTHER_PUBLISHER, 1, 5, otherPreview));
         assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 3, 5, blockBytes(100L, 20)));
 
-        policy.onCoverage(PUBLISHER, 1, 4);
+        reject(PUBLISHER, 1, 4);
         assertTrue(policy.overlay().hasActiveMovement(ENTITY));
         assertEquals(3.0, environment.displayMovement.get(ENTITY).x());
 
-        policy.onCoverage(PUBLISHER, 3, 5);
+        reject(PUBLISHER, 3, 5);
         assertEquals(10, environment.displayBlocks.get(100L));
         assertTrue(policy.overlay().hasActiveMovement(ENTITY));
 
-        policy.onCoverage(OTHER_PUBLISHER, 1, 5);
+        reject(OTHER_PUBLISHER, 1, 5);
         assertTrue(policy.overlay().hasActiveMovement(ENTITY));
         assertFalse(policy.overlay().hasActiveMovement(OTHER_ENTITY));
 
-        policy.onCoverage(PUBLISHER, 1, 5);
+        reject(PUBLISHER, 1, 5);
         assertEquals(CONFIRMED_MOVE, environment.displayMovement.get(ENTITY));
         assertFalse(policy.overlay().hasActiveMovement(ENTITY));
         assertEquals(2, policy.metrics().get(Counter.RESTORED_MOVEMENT));
@@ -179,7 +194,7 @@ class PreviewPolicyTest
         assertEquals(0, environment.restoredMovement.size());
 
         // The next coverage only releases the barrier; it must not restore the old preview/confirmed.
-        policy.onCoverage(PUBLISHER, 1, 5);
+        reject(PUBLISHER, 1, 5);
         assertEquals(0, environment.restoredMovement.size());
         assertEquals(expected, environment.displayMovement.get(ENTITY));
         assertEquals(0, environment.interpolationCalls);
@@ -191,7 +206,7 @@ class PreviewPolicyTest
                         movementBytes(9.5, 65.0, 3.0, -20.0F, 15.0F, 25.0F, 1)
                 )
         );
-        policy.onCoverage(PUBLISHER, 1, 6);
+        reject(PUBLISHER, 1, 6);
         assertEquals(expected, environment.displayMovement.get(ENTITY));
     }
 
@@ -205,19 +220,21 @@ class PreviewPolicyTest
         // Vanilla can batch moves, report an unseen pose, or revisit a prior position.
         assertTrue(policy.onAuthoritativeMovement(ENTITY, fullMove(1.8, 64, 2, 0, 0, 0, true, 1)));
         assertEquals(3, environment.displayMovement.get(ENTITY).x());
-        policy.onMovementResult(PUBLISHER, 5, first);
-        policy.onCoverage(PUBLISHER, 1, 5);
+        assertEquals(2, policy.pendingPackets());
+        accept(1, 5, PreviewElements.encodeMovement(first));
+        assertEquals(1, policy.pendingPackets());
         assertEquals(6, policy.overlay().activeMovementSequence(ENTITY));
-        assertEquals(2, policy.confirmedMovementState(ENTITY).x());
+        assertEquals(1.8, policy.confirmedMovementState(ENTITY).x());
         assertEquals(3, environment.displayMovement.get(ENTITY).x());
 
-        // Sequence 6 was rejected, with no new vanilla movement broadcast.
-        policy.onMovementResult(PUBLISHER, 6, first);
-        policy.onMovementResult(PUBLISHER, 5, next);
-        policy.onCoverage(PUBLISHER, 1, 6);
-        assertFalse(policy.overlay().hasActiveMovement(ENTITY));
-        assertEquals(List.of(MovementState.from(first)), environment.restoredMovement);
-        assertEquals(2, environment.displayMovement.get(ENTITY).x());
+        // A delayed failure must use the most recent vanilla update even when the
+        // server checked different bytes under the same ID as the peer.
+        assertTrue(policy.onAuthoritativeMovement(ENTITY, fullMove(2.75, 64, 2, 0, 0, 0, true, 1)));
+        accept(1, 6, PreviewElements.encodeMovement(first));
+        reject(PUBLISHER, 1, 5);
+        assertEquals(0, policy.pendingPackets());
+        assertEquals(1, environment.restoredMovement.size());
+        assertEquals(2.75, environment.displayMovement.get(ENTITY).x());
     }
 
     @Test
@@ -264,7 +281,7 @@ class PreviewPolicyTest
     @Test
     void coveredDuplicateAndLateSequencesAreSuppressed()
     {
-        policy.onCoverage(PUBLISHER, 1, 5);
+        reject(PUBLISHER, 1, 5);
         byte[] covered = movementBytes(5.0, 64.0, 2.0, 0.0F, 0.0F, 0.0F, 1);
         assertEquals(Outcome.DROPPED_COVERED, policy.onPreview(PUBLISHER, 1, 5, covered));
         assertEquals(Outcome.DROPPED_COVERED, policy.onPreview(PUBLISHER, 1, 4, covered));
@@ -295,13 +312,13 @@ class PreviewPolicyTest
         assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 7, bytes));
         assertTrue(policy.onAuthoritativeMovement(ENTITY, new AuthoritativeMovement(
                 false, 0, 0, 0, true, 91, 10, false, 0, false, false, false, 0)));
-        policy.onMovementResult(PUBLISHER, 6, pose);
+        accept(1, 6, bytes);
         assertTrue(policy.overlay().hasActiveMovement(ENTITY));
-        policy.onMovementResult(PUBLISHER, 7, pose);
+        accept(1, 7, bytes);
         assertFalse(policy.overlay().hasActiveMovement(ENTITY));
         assertTrue(environment.restoredMovement.isEmpty());
         assertEquals(1, policy.metrics().get(Counter.AUTHORITATIVE_CONFIRMED));
-        policy.onMovementResult(PUBLISHER, 9, pose);
+        accept(1, 9, bytes);
         assertEquals(Outcome.DROPPED_COVERED, policy.onPreview(PUBLISHER, 1, 9, bytes));
         assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 10, bytes));
     }
@@ -328,7 +345,7 @@ class PreviewPolicyTest
         assertEquals(expectedConfirmed, policy.confirmedMovementState(ENTITY));
         assertEquals(0, environment.authoritativeMovement.size());
 
-        policy.onCoverage(PUBLISHER, 1, 5);
+        reject(PUBLISHER, 1, 5);
         assertEquals(expectedConfirmed, environment.displayMovement.get(ENTITY));
         assertEquals(List.of(expectedConfirmed), environment.restoredMovement);
 
@@ -344,7 +361,7 @@ class PreviewPolicyTest
         ));
         assertEquals(3.0, environment.displayMovement.get(ENTITY).x());
         assertEquals(2, policy.metrics().get(Counter.STALE_AUTHORITATIVE_SKIPPED));
-        policy.onCoverage(PUBLISHER, 1, 6);
+        reject(PUBLISHER, 1, 6);
         MovementState flagsState = new MovementState(
                 1.0, 64.0, 2.0, 10.0F, 5.0F, 22.0F,
                 MovementElement.FLAG_ON_GROUND | MovementElement.FLAG_SPRINTING
@@ -364,11 +381,11 @@ class PreviewPolicyTest
         assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 3, 8, blockBytes(100L, 21)));
         assertEquals(21, environment.displayBlocks.get(100L));
 
-        policy.onCoverage(PUBLISHER, 3, 7);
+        reject(PUBLISHER, 3, 7);
         assertEquals(21, environment.displayBlocks.get(100L));
         assertTrue(policy.blockStore().hasActivePreview(100L));
 
-        policy.onCoverage(PUBLISHER, 3, 8);
+        reject(PUBLISHER, 3, 8);
         assertEquals(10, environment.displayBlocks.get(100L));
         assertEquals(
                 List.of(new FakePreviewEnvironment.BlockCall(100L, 10)),
@@ -379,43 +396,34 @@ class PreviewPolicyTest
     }
 
     @Test
-    void blockAuthoritativeReplacementIsDirectAndNeverRestoresOldPreview()
+    void blockRollbackReadsLatestVanillaStateAndDoesNotReplayReceipt()
     {
         assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 3, 7, blockBytes(100L, 20)));
         assertTrue(policy.onAuthoritativeBlockUpdate(100L, 30));
-        assertEquals(
-                List.of(new FakePreviewEnvironment.BlockCall(100L, 30)),
-                environment.authoritativeBlocks
-        );
-        assertEquals(30, environment.displayBlocks.get(100L));
-        assertFalse(policy.blockStore().hasActivePreview(100L));
-        assertEquals(1, policy.metrics().get(Counter.AUTHORITATIVE_BLOCK));
-
-        policy.onCoverage(PUBLISHER, 3, 7);
-        assertEquals(0, environment.restoredBlocks.size());
-        assertEquals(30, environment.displayBlocks.get(100L));
+        assertTrue(policy.onAuthoritativeBlockUpdate(100L, 31));
+        reject(PUBLISHER, 3, 7);
+        assertEquals(31, environment.displayBlocks.get(100L));
         assertFalse(policy.blockStore().hasEntry(100L));
+        environment.simulateVanillaBlock(100L, 31);
+        byte[] newer = blockBytes(100L, 40);
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 3, 8, newer));
+        accept(3, 8, newer);
+        reject(PUBLISHER, 3, 8);
+        assertEquals(40, environment.displayBlocks.get(100L));
+        assertEquals(1, environment.restoredBlocks.size());
+        assertEquals(0, policy.pendingPackets());
+    }
 
-        // A barrier can defer a newer preview and then either drop or apply it on coverage.
-        assertFalse(policy.onAuthoritativeBlockUpdate(200L, 31));
-        environment.simulateVanillaBlock(200L, 31);
-        assertEquals(Outcome.QUEUED, policy.onPreview(PUBLISHER, 3, 8, blockBytes(200L, 40)));
-        policy.onCoverage(PUBLISHER, 3, 8);
-        assertEquals(31, environment.displayBlocks.get(200L));
-        assertEquals(1, policy.metrics().get(Counter.DROPPED_COVERED));
-
-        assertFalse(policy.onAuthoritativeBlockUpdate(300L, 32));
-        environment.simulateVanillaBlock(300L, 32);
-        assertEquals(Outcome.QUEUED, policy.onPreview(PUBLISHER, 3, 9, blockBytes(300L, 41)));
-        policy.onCoverage(PUBLISHER, 3, 8);
-        assertEquals(41, environment.displayBlocks.get(300L));
-        assertTrue(policy.blockStore().hasActivePreview(300L));
-        policy.onCoverage(PUBLISHER, 3, 9);
-        assertEquals(32, environment.displayBlocks.get(300L));
-        assertEquals(
-                List.of(new FakePreviewEnvironment.BlockCall(300L, 32)),
-                environment.restoredBlocks
-        );
+    @Test
+    void olderRejectionCannotRewindAnotherPublishersBlock()
+    {
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 3, 1, blockBytes(100L, 20)));
+        assertEquals(Outcome.APPLIED, policy.onPreview(OTHER_PUBLISHER, 3, 1, blockBytes(100L, 21)));
+        reject(PUBLISHER, 3, 1);
+        assertEquals(21, environment.displayBlocks.get(100L));
+        policy.onAuthoritativeBlockUpdate(100L, 23);
+        reject(OTHER_PUBLISHER, 3, 1);
+        assertEquals(23, environment.displayBlocks.get(100L));
     }
 
     @Test
@@ -473,7 +481,7 @@ class PreviewPolicyTest
         );
         assertEquals(1, policy.metrics().get(Counter.APPLIED_STATUS));
 
-        policy.onCoverage(PUBLISHER, 4, 3);
+        reject(PUBLISHER, 4, 3);
         assertEquals(0, environment.displayLivingFlags.get(ENTITY));
         assertArrayEquals(new byte[]{0}, environment.displayMainHand.get(ENTITY));
         assertArrayEquals(new byte[]{0}, environment.displayOffHand.get(ENTITY));
@@ -499,68 +507,24 @@ class PreviewPolicyTest
     }
 
     @Test
-    void statusAuthoritativeUpdatesArePerFieldAndBarrierUntilCoverage()
+    void statusReconcilesOnePacketAgainstLatestStateOfEachField()
     {
-        byte[] main = {3, 4};
-        byte[] off = {5, 6};
-        assertEquals(
-                Outcome.APPLIED, policy.onPreview(
-                        PUBLISHER, 4, 3,
-                        statusBytes(1, main, off)
-                )
-        );
-
-        assertTrue(policy.onAuthoritativeHand(ENTITY, Hand.MAIN_HAND, new byte[]{9, 9, 9}));
-        assertArrayEquals(new byte[]{9, 9, 9}, environment.displayMainHand.get(ENTITY));
-        assertArrayEquals(off, environment.displayOffHand.get(ENTITY));
-        assertEquals(1, environment.displayLivingFlags.get(ENTITY));
-        assertEquals(1, policy.metrics().get(Counter.AUTHORITATIVE_STATUS));
-
-        // Main is authoritative now; living/off previews still exist until coverage.
-        assertTrue(policy.overlay().hasActiveStatus(ENTITY));
-        policy.onCoverage(PUBLISHER, 4, 3);
-        assertEquals(0, environment.displayLivingFlags.get(ENTITY));
-        assertArrayEquals(new byte[]{9, 9, 9}, environment.displayMainHand.get(ENTITY));
-        assertArrayEquals(new byte[]{0}, environment.displayOffHand.get(ENTITY));
-        assertEquals(
-                List.of(new FakePreviewEnvironment.HandCall(
-                        Hand.OFF_HAND,
-                        new byte[]{0}
-                )), environment.restoredHands
-        );
-        assertEquals(0, environment.interpolationCalls);
-
-        // New main preview restores to the authoritative stack, not the original preview/confirmed.
-        assertEquals(
-                Outcome.APPLIED, policy.onPreview(
-                        PUBLISHER, 4, 4,
-                        statusBytes(0, new byte[]{4}, null)
-                )
-        );
-        assertArrayEquals(new byte[]{4}, environment.displayMainHand.get(ENTITY));
-        policy.onCoverage(PUBLISHER, 4, 4);
-        assertArrayEquals(new byte[]{9, 9, 9}, environment.displayMainHand.get(ENTITY));
-
-        // Living flags authoritative replacement also clears only its overlay and records new base.
-        assertEquals(
-                Outcome.APPLIED, policy.onPreview(
-                        PUBLISHER, 4, 5,
-                        statusBytes(2, null, null)
-                )
-        );
-        assertEquals(2, environment.displayLivingFlags.get(ENTITY));
+        byte[] status = statusBytes(1, new byte[]{3}, new byte[]{5});
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 4, 3, status));
+        assertTrue(policy.onAuthoritativeHand(ENTITY, Hand.MAIN_HAND, new byte[]{7}));
+        assertTrue(policy.onAuthoritativeHand(ENTITY, Hand.MAIN_HAND, new byte[]{9}));
         assertTrue(policy.onAuthoritativeLivingFlags(ENTITY, 3));
+        assertEquals(1, policy.pendingPackets());
+        reject(PUBLISHER, 4, 3);
         assertEquals(3, environment.displayLivingFlags.get(ENTITY));
-        assertEquals(2, policy.metrics().get(Counter.AUTHORITATIVE_STATUS));
-        policy.onCoverage(PUBLISHER, 4, 5);
-        assertEquals(
-                Outcome.APPLIED, policy.onPreview(
-                        PUBLISHER, 4, 6,
-                        statusBytes(1, null, null)
-                )
-        );
-        policy.onCoverage(PUBLISHER, 4, 6);
-        assertEquals(3, environment.displayLivingFlags.get(ENTITY));
+        assertArrayEquals(new byte[]{9}, environment.displayMainHand.get(ENTITY));
+        assertArrayEquals(new byte[]{0}, environment.displayOffHand.get(ENTITY));
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 4, 4, status));
+        int writes = environment.appliedHands.size() + environment.restoredHands.size();
+        accept(4, 4, status);
+        assertEquals(writes, environment.appliedHands.size() + environment.restoredHands.size());
+        assertEquals(0, policy.pendingPackets());
+        assertFalse(policy.overlay().hasActiveStatus(ENTITY));
     }
 
     @Test
@@ -623,10 +587,10 @@ class PreviewPolicyTest
         // Pending previews expire too and are dropped without being applied.
         assertFalse(policy.onAuthoritativeBlockUpdate(200L, 31));
         environment.simulateVanillaBlock(200L, 31);
-        assertEquals(Outcome.QUEUED, policy.onPreview(PUBLISHER, 3, 11, blockBytes(200L, 40)));
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 3, 11, blockBytes(200L, 40)));
         policy.onExpire(PUBLISHER, 3, 11);
         assertEquals(31, environment.displayBlocks.get(200L));
-        assertEquals(1, policy.metrics().get(Counter.DROPPED_EXPIRED));
+        assertEquals(0, policy.pendingPackets());
         policy.onDiscard(PUBLISHER, 3);
 
         // Clock-driven expiry restores every active overlay directly.
@@ -945,7 +909,7 @@ class PreviewPolicyTest
         assertEquals(1, policy.metrics().get(Counter.DROPPED_BLOCK_BOUNDS));
         assertEquals(7, environment.displayBlocks.get(9999L));
 
-        policy.onCoverage(PUBLISHER, 3, 1000);
+        policy.onDiscard(PUBLISHER, 3);
         assertEquals(
                 BlockPreviewStore.MAX_BLOCK_ENTRIES,
                 environment.restoredBlocks.size()
@@ -999,7 +963,7 @@ class PreviewPolicyTest
                 policy.overlay().playerCount()
         );
 
-        policy.onCoverage(PUBLISHER, 1, RemotePreviewOverlay.MAX_PLAYER_ENTRIES + 1);
+        policy.onDiscard(PUBLISHER, 1);
         assertEquals(
                 RemotePreviewOverlay.MAX_PLAYER_ENTRIES,
                 environment.restoredMovement.size()
@@ -1100,7 +1064,7 @@ class PreviewPolicyTest
         // A failing restore drops the overlay and increments the counter without throwing.
         int failuresBefore = (int) policy.metrics().get(Counter.FAILURES);
         environment.failOn = "restoreMovement";
-        policy.onCoverage(PUBLISHER, 1, 1);
+        reject(PUBLISHER, 1, 1);
         assertFalse(policy.overlay().hasActiveMovement(ENTITY));
         assertTrue(policy.metrics().get(Counter.FAILURES) > failuresBefore);
         environment.failOn = null;
@@ -1120,7 +1084,7 @@ class PreviewPolicyTest
         ));
         assertFalse(policy.overlay().hasActiveMovement(ENTITY));
         environment.failOn = null;
-        policy.onCoverage(PUBLISHER, 1, 2);
+        reject(PUBLISHER, 1, 2);
         assertEquals(0, environment.restoredMovement.size());
     }
 

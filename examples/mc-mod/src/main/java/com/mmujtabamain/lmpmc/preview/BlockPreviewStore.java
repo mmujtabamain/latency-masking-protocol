@@ -33,7 +33,7 @@ public final class BlockPreviewStore
     public int activeStateId(long blockPos)
     {
         Entry entry = entries.get(blockPos);
-        return entry == null || entry.active == null ? -1 : entry.active.value;
+        return entry == null || entry.active == null ? -1 : entry.active.value();
     }
 
     Entry entry(long blockPos)
@@ -70,7 +70,7 @@ public final class BlockPreviewStore
     void removeIfCleared(long blockPos)
     {
         Entry entry = entries.get(blockPos);
-        if (entry != null && entry.active == null && entry.pending == null && entry.barrier == null)
+        if (entry != null && entry.active == null)
         {
             entries.remove(blockPos);
         }
@@ -81,32 +81,18 @@ public final class BlockPreviewStore
         entries.clear();
     }
 
-    static final class Entry
+    void prune()
+    {
+        entries.values().removeIf(entry -> entry.active == null);
+    }
+
+    static final class Entry extends RemotePreviewOverlay.Slot<Integer>
     {
         final long blockPos;
-        Integer confirmedStateId;
-        boolean hasConfirmed;
-        RemotePreviewOverlay.Active<Integer> active;
-        RemotePreviewOverlay.Pending<Integer> pending;
-        RemotePreviewOverlay.Barrier barrier;
 
         Entry(long blockPos)
         {
             this.blockPos = blockPos;
-        }
-
-        boolean hasOverlayOrBarrier()
-        {
-            return active != null || pending != null || barrier != null;
-        }
-
-        void clearConfirmedCacheIfNoOverlay()
-        {
-            if (!hasOverlayOrBarrier())
-            {
-                confirmedStateId = null;
-                hasConfirmed = false;
-            }
         }
     }
 }

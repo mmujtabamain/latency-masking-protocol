@@ -53,7 +53,7 @@ public final class RemotePreviewOverlay
     {
         PlayerEntry entry = players.get(entityId);
         return entry == null || entry.movement.active == null
-               ? -1L : entry.movement.active.sequence;
+               ? -1L : entry.movement.active.id().sequence();
     }
 
     PlayerEntry player(int entityId)
@@ -139,83 +139,11 @@ public final class RemotePreviewOverlay
         }
     }
 
-    static final class Slot<T>
+    static class Slot<T>
     {
         T confirmed;
         boolean hasConfirmed;
-        Active<T> active;
-        Pending<T> pending;
-        Barrier barrier;
-
-        void clearAll()
-        {
-            confirmed = null;
-            hasConfirmed = false;
-            active = null;
-            pending = null;
-            barrier = null;
-        }
-
-        void clearConfirmedCacheIfNoOverlay()
-        {
-            if (active == null && pending == null && barrier == null)
-            {
-                confirmed = null;
-                hasConfirmed = false;
-            }
-        }
-    }
-
-    static final class Active<T>
-    {
-        final long sequence;
-        final int publisherId;
-        final T value;
-        final long appliedAtMillis;
-
-        Active(long sequence, int publisherId, T value, long appliedAtMillis)
-        {
-            this.sequence = sequence;
-            this.publisherId = publisherId;
-            this.value = value;
-            this.appliedAtMillis = appliedAtMillis;
-        }
-    }
-
-    static final class Pending<T>
-    {
-        final long sequence;
-        final int publisherId;
-        final T value;
-        final long queuedAtMillis;
-
-        Pending(long sequence, int publisherId, T value, long queuedAtMillis)
-        {
-            this.sequence = sequence;
-            this.publisherId = publisherId;
-            this.value = value;
-            this.queuedAtMillis = queuedAtMillis;
-        }
-    }
-
-    static final class Barrier
-    {
-        final int stream;
-        Integer publisherId;
-        long startedAtMillis;
-
-        Barrier(int stream, Integer publisherId, long startedAtMillis)
-        {
-            this.stream = stream;
-            this.publisherId = publisherId;
-            this.startedAtMillis = startedAtMillis;
-        }
-
-        boolean matches(int expectedStream, int publisherId)
-        {
-            return stream == expectedStream
-                   && (this.publisherId == null || this.publisherId == publisherId);
-        }
+        PacketReconciler.Change<T> active;
     }
 
     static final class StreamState
@@ -254,28 +182,5 @@ public final class RemotePreviewOverlay
         }
     }
 
-    private static final class StreamKey
-    {
-        final int publisherId;
-        final int stream;
-
-        StreamKey(int publisherId, int stream)
-        {
-            this.publisherId = publisherId;
-            this.stream = stream;
-        }
-
-        @Override
-        public boolean equals(Object other)
-        {
-            return other instanceof StreamKey key
-                   && key.publisherId == publisherId && key.stream == stream;
-        }
-
-        @Override
-        public int hashCode()
-        {
-            return 31 * publisherId + stream;
-        }
-    }
+    private record StreamKey(int publisherId, int stream) { }
 }

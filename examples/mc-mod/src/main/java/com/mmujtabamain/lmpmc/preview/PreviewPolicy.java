@@ -7,18 +7,15 @@ import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.MovementState;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment.StatusState;
 import com.mmujtabamain.lmpmc.preview.RemotePreviewOverlay.*;
 
+import com.mmujtabamain.lmpmc.capture.OwnedBytes;
+import com.mmujtabamain.lmpmc.preview.PacketReconciler.Prediction;
+import com.mmujtabamain.lmpmc.preview.PreviewMetrics.Counter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 
-/**
- * Pure owner-thread preview policy state machine: validation, bounded overlays, direct application, authoritative
- * replacement barriers, coverage/expiry/revocation restoration and failure isolation.
- *
- * <p>No Minecraft types are referenced here. All world/entity effects go through
- * {@link PreviewEnvironment}; later Minecraft codecs/mixins supply small adapters.
- */
+/** Minecraft adapters validate and describe field changes. PacketReconciler owns their lifetime. */
 public final class PreviewPolicy
 {
     public enum Outcome
@@ -52,6 +49,8 @@ public final class PreviewPolicy
     private final BlockPreviewStore blocks = new BlockPreviewStore();
     private final PreviewMetrics metrics = new PreviewMetrics();
 
+    private final PacketReconciler packets = new PacketReconciler(metrics, this::recordFailure);
+
     public PreviewPolicy(PreviewEnvironment environment)
     {
         this(environment, PreviewClock.SYSTEM, DEFAULT_PREVIEW_TTL_MILLIS);
@@ -83,7 +82,7 @@ public final class PreviewPolicy
         return metrics;
     }
 
-    /** Snapshot of all block positions currently tracked by the overlay (active/pending/barrier). */
+    /** Snapshot of all block positions currently tracked by the overlay. */
     public List<Long> previewedBlockPositions()
     {
         List<Long> positions = new ArrayList<>();
@@ -107,7 +106,7 @@ public final class PreviewPolicy
 
     public Outcome onPreview(int publisherId, int stream, long sequence, byte[] elementBytes)
     {
-        if (publisherId < 0 || sequence < 0 || elementBytes == null
+        if (publisherId < 0 || sequence <= 0 || elementBytes == null
             || !PreviewElements.isCoveredStream(stream))
         {
             metrics.increment(PreviewMetrics.Counter.DROPPED_INVALID);
@@ -147,28 +146,34 @@ public final class PreviewPolicy
             return Outcome.DROPPED_DUPLICATE;
         }
 
-        return switch (stream)
+        if (packets.full())
         {
-            case PreviewElements.STREAM_MOVEMENT -> applyMovementPreview(
-                    publisherId, sequence,
-                    (MovementElement) decoded, streamState
-            );
-            case PreviewElements.STREAM_BLOCK -> applyBlockPreview(
-                    publisherId, sequence,
-                    (BlockElement) decoded, streamState
-            );
-            case PreviewElements.STREAM_STATUS -> applyStatusPreview(
-                    publisherId, sequence,
-                    (StatusElement) decoded, streamState
-            );
+            metrics.increment(Counter.DROPPED_QUEUE_BOUNDS);
+            return Outcome.DROPPED_BOUNDS;
+        }
+        PacketId id = new PacketId(publisherId, stream, sequence);
+        Outcome outcome = switch (stream)
+        {
+            case PreviewElements.STREAM_MOVEMENT -> applyMovementPreview(id, (MovementElement) decoded, elementBytes);
+            case PreviewElements.STREAM_BLOCK -> applyBlockPreview(id, (BlockElement) decoded, elementBytes);
+            case PreviewElements.STREAM_STATUS -> applyStatusPreview(id, (StatusElement) decoded, elementBytes);
             default -> Outcome.DROPPED_INVALID;
         };
+        if (outcome == Outcome.APPLIED) streamState.recordSeen(sequence);
+        return outcome;
     }
 
-    private Outcome applyMovementPreview(int publisherId, long sequence, MovementElement element,
-                                         StreamState streamState)
+    private Outcome apply(Prediction prediction, Counter counter)
     {
-        Target target = resolveTarget(publisherId);
+        if (!packets.apply(prediction)) return Outcome.DROPPED_FAILURE;
+        metrics.increment(Counter.APPLIED);
+        metrics.increment(counter);
+        return Outcome.APPLIED;
+    }
+
+    private Outcome applyMovementPreview(PacketId id, MovementElement element, byte[] bytes)
+    {
+        Target target = resolveTarget(id.publisher());
         if (target.outcome != null)
         {
             return target.outcome;
@@ -190,28 +195,16 @@ public final class PreviewPolicy
             metrics.increment(PreviewMetrics.Counter.DROPPED_NO_TARGET);
             return Outcome.DROPPED_NO_TARGET;
         }
-        MovementState state = MovementState.from(element);
-        long now = nowForPolicy();
-        try
-        {
-            environment.applyMovementDirect(target.entityId, state);
-        }
-        catch (Throwable failure)
-        {
-            recordFailure("apply movement", failure);
-            return Outcome.DROPPED_FAILURE;
-        }
-        slot.active = new Active<>(sequence, publisherId, state, now);
-        streamState.recordSeen(sequence);
-        metrics.increment(PreviewMetrics.Counter.APPLIED);
-        metrics.increment(PreviewMetrics.Counter.APPLIED_MOVEMENT);
-        return Outcome.APPLIED;
+        Prediction packet = new Prediction(id, bytes, nowForPolicy(), entry);
+        packet.add(slot, MovementState.from(element),
+                value -> environment.applyMovementDirect(entry.entityId, value),
+                value -> environment.restoreMovementDirect(entry.entityId, value), Counter.RESTORED_MOVEMENT);
+        return apply(packet, Counter.APPLIED_MOVEMENT);
     }
 
-    private Outcome applyBlockPreview(int publisherId, long sequence, BlockElement element,
-                                      StreamState streamState)
+    private Outcome applyBlockPreview(PacketId id, BlockElement element, byte[] bytes)
     {
-        if (!publisherInCurrentLevel(publisherId))
+        if (!publisherInCurrentLevel(id.publisher()))
         {
             metrics.increment(PreviewMetrics.Counter.DROPPED_WRONG_LEVEL);
             return Outcome.DROPPED_WRONG_LEVEL;
@@ -263,41 +256,16 @@ public final class PreviewPolicy
             metrics.increment(PreviewMetrics.Counter.DROPPED_BLOCK_ENTITY);
             return Outcome.DROPPED_BLOCK_ENTITY;
         }
-        long now = nowForPolicy();
-        if (entry.barrier != null)
-        {
-            if (!canQueueBlockPending(entry, publisherId, sequence))
-            {
-                metrics.increment(PreviewMetrics.Counter.DROPPED_BARRIER);
-                return Outcome.DROPPED_BARRIER;
-            }
-            queueBlockPendingUnchecked(
-                    entry,
-                    new Pending<>(sequence, publisherId, element.stateId(), now)
-            );
-            streamState.recordSeen(sequence);
-            metrics.increment(PreviewMetrics.Counter.QUEUED);
-            return Outcome.QUEUED;
-        }
-        try
-        {
-            environment.applyBlockDirect(element.blockPos(), element.stateId());
-        }
-        catch (Throwable failure)
-        {
-            recordFailure("apply block", failure);
-            blocks.removeIfCleared(element.blockPos());
-            return Outcome.DROPPED_FAILURE;
-        }
-        entry.active = new Active<>(sequence, publisherId, element.stateId(), now);
-        streamState.recordSeen(sequence);
-        metrics.increment(PreviewMetrics.Counter.APPLIED);
-        metrics.increment(PreviewMetrics.Counter.APPLIED_BLOCK);
-        return Outcome.APPLIED;
+        Prediction packet = new Prediction(id, bytes, nowForPolicy(), entry);
+        packet.add(entry, element.stateId(),
+                value -> environment.applyBlockDirect(entry.blockPos, value),
+                value -> environment.restoreBlockDirect(entry.blockPos, value), Counter.RESTORED_BLOCK);
+        Outcome outcome = apply(packet, Counter.APPLIED_BLOCK);
+        blocks.removeIfCleared(entry.blockPos);
+        return outcome;
     }
 
-    private Outcome applyStatusPreview(int publisherId, long sequence, StatusElement element,
-                                       StreamState streamState)
+    private Outcome applyStatusPreview(PacketId id, StatusElement element, byte[] bytes)
     {
         try
         {
@@ -319,7 +287,7 @@ public final class PreviewPolicy
             recordFailure("validate status stack", failure);
             return Outcome.DROPPED_FAILURE;
         }
-        Target target = resolveTarget(publisherId);
+        Target target = resolveTarget(id.publisher());
         if (target.outcome != null)
         {
             return target.outcome;
@@ -341,187 +309,19 @@ public final class PreviewPolicy
             return Outcome.DROPPED_NO_TARGET;
         }
 
-        Slot<Integer> living = entry.livingFlags;
-        Slot<EncodedStack> main = entry.mainHand;
-        Slot<EncodedStack> off = entry.offHand;
-        boolean hasMain = element.mainHand() != null;
-        boolean hasOff = element.offHand() != null;
-
-        boolean queueLiving = living.barrier != null;
-        boolean queueMain = hasMain && main.barrier != null;
-        boolean queueOff = hasOff && off.barrier != null;
-        if ((queueLiving && !canQueuePending(living, publisherId, sequence))
-            || (queueMain && !canQueuePending(main, publisherId, sequence))
-            || (queueOff && !canQueuePending(off, publisherId, sequence)))
+        Prediction packet = new Prediction(id, bytes, nowForPolicy(), entry);
+        packet.add(entry.livingFlags, element.livingFlags(),
+                value -> environment.applyLivingFlagsDirect(entry.entityId, value),
+                value -> environment.restoreLivingFlagsDirect(entry.entityId, value), Counter.RESTORED_STATUS);
+        for (Hand hand : Hand.values())
         {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_BARRIER);
-            return Outcome.DROPPED_BARRIER;
+            EncodedStack stack = element.hand(hand);
+            if (stack == null) continue;
+            packet.add(entry.handSlot(hand), stack,
+                    value -> environment.applyHandDirect(entry.entityId, hand, value.bytes()),
+                    value -> environment.restoreHandDirect(entry.entityId, hand, value.bytes()), Counter.RESTORED_STATUS);
         }
-        boolean applyLiving = !queueLiving;
-        boolean applyMain = hasMain && !queueMain;
-        boolean applyOff = hasOff && !queueOff;
-
-        final int previousLiving = living.active != null ? living.active.value : living.confirmed;
-        final boolean livingHadActive = living.active != null;
-        final EncodedStack previousMain = main.active != null ? main.active.value : main.confirmed;
-        final boolean mainHadActive = main.active != null;
-        final EncodedStack previousOff = off.active != null ? off.active.value : off.confirmed;
-        final boolean offHadActive = off.active != null;
-
-        List<Runnable> rollbacks = new ArrayList<>(3);
-        try
-        {
-            if (applyLiving)
-            {
-                environment.applyLivingFlagsDirect(target.entityId, element.livingFlags());
-                final int prior = previousLiving;
-                final boolean hadActive = livingHadActive;
-                rollbacks.add(() ->
-                              {
-                                  if (hadActive)
-                                  {
-                                      environment.applyLivingFlagsDirect(target.entityId, prior);
-                                  }
-                                  else
-                                  {
-                                      environment.restoreLivingFlagsDirect(target.entityId, prior);
-                                  }
-                              });
-            }
-            if (applyMain)
-            {
-                environment.applyHandDirect(
-                        target.entityId, Hand.MAIN_HAND,
-                        element.mainHand().bytes()
-                );
-                final byte[] prior = previousMain.bytes();
-                final boolean hadActive = mainHadActive;
-                rollbacks.add(() ->
-                              {
-                                  if (hadActive)
-                                  {
-                                      environment.applyHandDirect(target.entityId, Hand.MAIN_HAND, prior);
-                                  }
-                                  else
-                                  {
-                                      environment.restoreHandDirect(target.entityId, Hand.MAIN_HAND, prior);
-                                  }
-                              });
-            }
-            if (applyOff)
-            {
-                environment.applyHandDirect(
-                        target.entityId, Hand.OFF_HAND,
-                        element.offHand().bytes()
-                );
-                final byte[] prior = previousOff.bytes();
-                final boolean hadActive = offHadActive;
-                rollbacks.add(() ->
-                              {
-                                  if (hadActive)
-                                  {
-                                      environment.applyHandDirect(target.entityId, Hand.OFF_HAND, prior);
-                                  }
-                                  else
-                                  {
-                                      environment.restoreHandDirect(target.entityId, Hand.OFF_HAND, prior);
-                                  }
-                              });
-            }
-        }
-        catch (Throwable failure)
-        {
-            recordFailure("apply status", failure);
-            runRollbacks(rollbacks);
-            return Outcome.DROPPED_FAILURE;
-        }
-
-        long now = nowForPolicy();
-        if (applyLiving)
-        {
-            living.active = new Active<>(sequence, publisherId, element.livingFlags(), now);
-        }
-        if (applyMain)
-        {
-            main.active = new Active<>(sequence, publisherId, element.mainHand(), now);
-        }
-        if (applyOff)
-        {
-            off.active = new Active<>(sequence, publisherId, element.offHand(), now);
-        }
-        if (queueLiving)
-        {
-            queuePendingUnchecked(
-                    living,
-                    new Pending<>(sequence, publisherId, element.livingFlags(), now)
-            );
-        }
-        if (queueMain)
-        {
-            queuePendingUnchecked(
-                    main,
-                    new Pending<>(sequence, publisherId, element.mainHand(), now)
-            );
-        }
-        if (queueOff)
-        {
-            queuePendingUnchecked(
-                    off,
-                    new Pending<>(sequence, publisherId, element.offHand(), now)
-            );
-        }
-        streamState.recordSeen(sequence);
-        boolean appliedAny = applyLiving || applyMain || applyOff;
-        boolean queuedAny = queueLiving || queueMain || queueOff;
-        if (appliedAny)
-        {
-            metrics.increment(PreviewMetrics.Counter.APPLIED);
-            metrics.increment(PreviewMetrics.Counter.APPLIED_STATUS);
-        }
-        if (queuedAny)
-        {
-            metrics.increment(PreviewMetrics.Counter.QUEUED);
-        }
-        return appliedAny ? Outcome.APPLIED : Outcome.QUEUED;
-    }
-
-    // ---------------------------------------------------------------------
-    // Authoritative replacements (direct, no interpolation/smoothing)
-    // ---------------------------------------------------------------------
-
-    private static final double MOVEMENT_POSITION_EPSILON = 0.02;
-    private static final float MOVEMENT_ROTATION_EPSILON = 2.0F;
-
-    /**
-     * Content check for one predicted movement state. Server movement deltas/rotations are quantized, so compare
-     * position/rotation within small tolerances; flags and head yaw are carried separately and are not part of the
-     * movement-packet identity.
-     */
-    static boolean sameMovementData(MovementState a, MovementState b)
-    {
-        if (a == null || b == null) return false;
-        return samePosition(a, b) && sameRotation(a, b);
-    }
-
-    static boolean samePosition(MovementState a, MovementState b)
-    {
-        if (a == null || b == null) return false;
-        return Math.abs(a.x() - b.x()) <= MOVEMENT_POSITION_EPSILON
-               && Math.abs(a.y() - b.y()) <= MOVEMENT_POSITION_EPSILON
-               && Math.abs(a.z() - b.z()) <= MOVEMENT_POSITION_EPSILON;
-    }
-
-    static boolean sameRotation(MovementState a, MovementState b)
-    {
-        if (a == null || b == null) return false;
-        return angleClose(a.yRot(), b.yRot()) && angleClose(a.xRot(), b.xRot());
-    }
-
-    private static boolean angleClose(float a, float b)
-    {
-        double diff = Math.abs(a - b) % 360.0;
-        if (diff > 180.0) diff = 360.0 - diff;
-        return diff <= MOVEMENT_ROTATION_EPSILON;
+        return apply(packet, Counter.APPLIED_STATUS);
     }
 
     /** Vanilla deltas update the rollback base. Only a sequence result can settle a preview. */
@@ -577,46 +377,6 @@ public final class PreviewPolicy
         }
     }
 
-    public void onMovementResult(int publisher, long sequence, MovementElement pose)
-    {
-        if (sequence <= 0 || pose == null) return;
-        Target target = resolveTarget(publisher);
-        if (target.outcome != null) return;
-        StreamState stream = overlay.getOrCreateStream(publisher, PreviewElements.STREAM_MOVEMENT);
-        if (stream == null || stream.isCovered(sequence)) return;
-        stream.recordCoverage(sequence);
-        PlayerEntry entry = overlay.player(target.entityId);
-        if (entry != null && entry.movement.active != null
-            && entry.movement.active.publisherId == publisher)
-        {
-            entry.movement.confirmed = MovementState.from(pose);
-            entry.movement.hasConfirmed = true;
-            settleMovement(entry, publisher, sequence);
-        }
-    }
-
-    private void settleMovement(PlayerEntry entry, int publisher, long coverage)
-    {
-        Slot<MovementState> slot = entry.movement;
-        Active<MovementState> active = slot.active;
-        if (active == null || active.publisherId != publisher || active.sequence > coverage) return;
-        if (!sameMovementData(active.value, slot.confirmed))
-        {
-            restoreMovementActive(entry, PreviewMetrics.Counter.RESTORED_BY_COVERAGE);
-            return;
-        }
-        slot.active = null;
-        try
-        {
-            environment.applyMovementPoseDirect(entry.entityId, slot.confirmed);
-            metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_CONFIRMED);
-        }
-        catch (Throwable failure)
-        {
-            recordFailure("confirm movement pose", failure);
-        }
-    }
-
     /**
      * Re-applies the active preview's movement pose/flags to the entity after vanilla applied a delayed
      * shared-flags/pose entity-data update. Position interpolation is left untouched.
@@ -627,7 +387,7 @@ public final class PreviewPolicy
         if (entry == null || entry.movement.active == null) return;
         try
         {
-            environment.applyMovementPoseDirect(entityId, entry.movement.active.value);
+            environment.applyMovementPoseDirect(entityId, entry.movement.active.value());
         }
         catch (Throwable failure)
         {
@@ -668,36 +428,7 @@ public final class PreviewPolicy
             metrics.increment(PreviewMetrics.Counter.DROPPED_PLAYER_BOUNDS);
             return false;
         }
-        Slot<Integer> slot = entry.livingFlags;
-        long now = nowForPolicy();
-        Active<Integer> activeBefore = slot.active;
-        Pending<Integer> pendingBefore = slot.pending;
-        Integer droppedPublisher = droppedPublisherOf(activeBefore, pendingBefore);
-        slot.confirmed = livingFlags;
-        slot.hasConfirmed = true;
-        slot.active = null;
-        slot.pending = null;
-        raiseBarrier(slot, PreviewElements.STREAM_STATUS, droppedPublisher, now);
-        if (activeBefore == null && pendingBefore == null)
-        {
-            return false;
-        }
-        boolean applied = false;
-        if (activeBefore != null)
-        {
-            try
-            {
-                environment.applyLivingFlagsDirect(entityId, livingFlags);
-                applied = true;
-            }
-            catch (Throwable failure)
-            {
-                recordFailure("authoritative living flags", failure);
-            }
-        }
-        metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_REPLACEMENTS);
-        metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_STATUS);
-        return applied;
+        return observe(entry.livingFlags, livingFlags);
     }
 
     public boolean onAuthoritativeHand(int entityId, Hand hand, byte[] encodedStack)
@@ -723,611 +454,65 @@ public final class PreviewPolicy
             metrics.increment(PreviewMetrics.Counter.DROPPED_PLAYER_BOUNDS);
             return false;
         }
-        Slot<EncodedStack> slot = entry.handSlot(hand);
-        long now = nowForPolicy();
-        Active<EncodedStack> activeBefore = slot.active;
-        Pending<EncodedStack> pendingBefore = slot.pending;
-        Integer droppedPublisher = droppedPublisherOf(activeBefore, pendingBefore);
-        slot.confirmed = stack;
-        slot.hasConfirmed = true;
-        slot.active = null;
-        slot.pending = null;
-        raiseBarrier(slot, PreviewElements.STREAM_STATUS, droppedPublisher, now);
-        if (activeBefore == null && pendingBefore == null)
-        {
-            return false;
-        }
-        boolean applied = false;
-        if (activeBefore != null)
-        {
-            try
-            {
-                environment.applyHandDirect(entityId, hand, stack.bytes());
-                applied = true;
-            }
-            catch (Throwable failure)
-            {
-                recordFailure("authoritative hand", failure);
-            }
-        }
-        metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_REPLACEMENTS);
-        metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_STATUS);
-        return applied;
+        return observe(entry.handSlot(hand), stack);
     }
 
     public boolean onAuthoritativeBlockUpdate(long blockPos, int newStateId)
     {
-        if (newStateId < 0)
-        {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_INVALID);
-            return false;
-        }
-        Entry entry = blocks.getOrCreate(blockPos);
-        if (entry == null)
-        {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_BLOCK_BOUNDS);
-            return false;
-        }
-        long now = nowForPolicy();
-        Active<Integer> activeBefore = entry.active;
-        Pending<Integer> pendingBefore = entry.pending;
-        Integer droppedPublisher = droppedPublisherOf(activeBefore, pendingBefore);
-        entry.confirmedStateId = newStateId;
-        entry.hasConfirmed = true;
-        entry.active = null;
-        entry.pending = null;
-        raiseBlockBarrier(entry, PreviewElements.STREAM_BLOCK, droppedPublisher, now);
-        if (activeBefore == null && pendingBefore == null)
-        {
-            return false;
-        }
-        boolean applied = false;
-        try
-        {
-            environment.applyBlockAuthoritativeDirect(blockPos, newStateId);
-            applied = true;
-        }
-        catch (Throwable failure)
-        {
-            recordFailure("authoritative block", failure);
-        }
-        metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_REPLACEMENTS);
-        metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_BLOCK);
-        return applied;
+        Entry entry = blocks.entry(blockPos);
+        return entry != null && newStateId >= 0 && observe(entry, newStateId);
     }
 
-    // ---------------------------------------------------------------------
-    // Coverage settlement
-    // ---------------------------------------------------------------------
-
-    public void onCoverage(int publisherId, int stream, long coverageSequence)
+    // These vanilla handlers still perform their own writes. Record the latest state
+    // independently of any receipt, without replaying the server packet ourselves.
+    private static <T> boolean observe(Slot<T> slot, T value)
     {
-        if (publisherId < 0 || coverageSequence < 0
-            || !PreviewElements.isCoveredStream(stream))
-        {
-            return;
-        }
-        long threshold = coverageSequence;
-        StreamState streamState = overlay.stream(publisherId, stream);
-        if (streamState == null)
-        {
-            streamState = overlay.getOrCreateStream(publisherId, stream);
-        }
-        if (streamState != null)
-        {
-            streamState.recordCoverage(coverageSequence);
-            threshold = Math.max(threshold, streamState.coverage);
-        }
-        long now = nowForPolicy();
-        if (stream == PreviewElements.STREAM_MOVEMENT)
-        {
-            for (PlayerEntry entry : overlay.players())
-            {
-                settleMovement(entry, publisherId, threshold);
-            }
-        }
-        else if (stream == PreviewElements.STREAM_STATUS)
-        {
-            for (PlayerEntry entry : overlay.players())
-            {
-                handleFieldCoverage(
-                        entry.entityId, entry.livingFlags,
-                        PreviewElements.STREAM_STATUS, publisherId, threshold, now,
-                        (id, value) -> environment.restoreLivingFlagsDirect(id, value),
-                        (id, value) -> environment.applyLivingFlagsDirect(id, value)
-                );
-                handleFieldCoverage(
-                        entry.entityId, entry.mainHand,
-                        PreviewElements.STREAM_STATUS, publisherId, threshold, now,
-                        (id, value) -> environment.restoreHandDirect(
-                                id, Hand.MAIN_HAND,
-                                value.bytes()
-                        ),
-                        (id, value) -> environment.applyHandDirect(
-                                id, Hand.MAIN_HAND,
-                                value.bytes()
-                        )
-                );
-                handleFieldCoverage(
-                        entry.entityId, entry.offHand,
-                        PreviewElements.STREAM_STATUS, publisherId, threshold, now,
-                        (id, value) -> environment.restoreHandDirect(
-                                id, Hand.OFF_HAND,
-                                value.bytes()
-                        ),
-                        (id, value) -> environment.applyHandDirect(
-                                id, Hand.OFF_HAND,
-                                value.bytes()
-                        )
-                );
-            }
-        }
-        else if (stream == PreviewElements.STREAM_BLOCK)
-        {
-            for (Entry entry : blocks.entries())
-            {
-                handleBlockCoverage(entry, publisherId, threshold, now);
-            }
-        }
+        slot.confirmed = value;
+        slot.hasConfirmed = true;
+        return slot.active != null;
     }
 
-    private <T> void handleFieldCoverage(int entityId, Slot<T> slot, int stream,
-                                         int publisherId, long coverage, long now, StreamAction<T> restoreAction,
-                                         StreamAction<T> applyAction)
+    public int pendingPackets() { return packets.size(); }
+
+    public void onVerdict(PacketId id, OwnedBytes accepted)
     {
-        Active<T> active = slot.active;
-        if (active != null && active.publisherId == publisherId && active.sequence <= coverage)
-        {
-            if (slot.hasConfirmed)
-            {
-                boolean restored = false;
-                try
-                {
-                    restoreAction.call(entityId, slot.confirmed);
-                    restored = true;
-                }
-                catch (Throwable failure)
-                {
-                    recordFailure("restore status field", failure);
-                }
-                if (restored)
-                {
-                    metrics.increment(PreviewMetrics.Counter.RESTORED);
-                    metrics.increment(PreviewMetrics.Counter.RESTORED_STATUS);
-                    metrics.increment(PreviewMetrics.Counter.RESTORED_BY_COVERAGE);
-                }
-            }
-            slot.active = null;
-        }
-        Barrier barrier = slot.barrier;
-        if (barrier == null || barrier.stream != stream
-            || (barrier.publisherId != null && barrier.publisherId != publisherId))
-        {
-            return;
-        }
-        Pending<T> pending = slot.pending;
-        if (pending != null && pending.publisherId != publisherId)
-        {
-            return;
-        }
-        if (pending == null)
-        {
-            slot.barrier = null;
-            return;
-        }
-        if (pending.sequence <= coverage)
-        {
-            slot.pending = null;
-            slot.barrier = null;
-            metrics.increment(PreviewMetrics.Counter.DROPPED_COVERED);
-            return;
-        }
-        slot.pending = null;
-        slot.barrier = null;
-        if (!slot.hasConfirmed)
-        {
-            return;
-        }
-        boolean applied = false;
-        try
-        {
-            applyAction.call(entityId, pending.value);
-            applied = true;
-        }
-        catch (Throwable failure)
-        {
-            recordFailure("apply pending field", failure);
-        }
-        if (applied)
-        {
-            slot.active = new Active<>(pending.sequence, pending.publisherId, pending.value, now);
-            metrics.increment(PreviewMetrics.Counter.APPLIED);
-            metrics.increment(PreviewMetrics.Counter.APPLIED_STATUS);
-        }
+        onCoverage(id.publisher(), id.stream(), id.sequence());
+        packets.verdict(id, accepted);
+        blocks.prune();
     }
 
-    private void handleBlockCoverage(Entry entry, int publisherId, long coverage, long now)
+    /** Coverage suppresses late previews. It says nothing about an individual action's validity. */
+    public void onCoverage(int publisherId, int stream, long sequence)
     {
-        Active<Integer> active = entry.active;
-        if (active != null && active.publisherId == publisherId && active.sequence <= coverage)
-        {
-            if (entry.hasConfirmed)
-            {
-                boolean restored = false;
-                try
-                {
-                    environment.restoreBlockDirect(entry.blockPos, entry.confirmedStateId);
-                    restored = true;
-                }
-                catch (Throwable failure)
-                {
-                    recordFailure("restore block", failure);
-                }
-                if (restored)
-                {
-                    metrics.increment(PreviewMetrics.Counter.RESTORED);
-                    metrics.increment(PreviewMetrics.Counter.RESTORED_BLOCK);
-                    metrics.increment(PreviewMetrics.Counter.RESTORED_BY_COVERAGE);
-                }
-            }
-            entry.active = null;
-        }
-        Barrier barrier = entry.barrier;
-        if (barrier != null && barrier.stream == PreviewElements.STREAM_BLOCK
-            && (barrier.publisherId == null || barrier.publisherId == publisherId))
-        {
-            Pending<Integer> pending = entry.pending;
-            if (pending != null && pending.publisherId != publisherId)
-            {
-                blocks.removeIfCleared(entry.blockPos);
-                return;
-            }
-            if (pending == null)
-            {
-                entry.barrier = null;
-            }
-            else if (pending.sequence <= coverage)
-            {
-                entry.pending = null;
-                entry.barrier = null;
-                metrics.increment(PreviewMetrics.Counter.DROPPED_COVERED);
-            }
-            else
-            {
-                entry.pending = null;
-                entry.barrier = null;
-                if (entry.hasConfirmed)
-                {
-                    boolean applied = false;
-                    try
-                    {
-                        environment.applyBlockDirect(entry.blockPos, pending.value);
-                        applied = true;
-                    }
-                    catch (Throwable failure)
-                    {
-                        recordFailure("apply pending block", failure);
-                    }
-                    if (applied)
-                    {
-                        entry.active = new Active<>(
-                                pending.sequence, pending.publisherId,
-                                pending.value, now
-                        );
-                        metrics.increment(PreviewMetrics.Counter.APPLIED);
-                        metrics.increment(PreviewMetrics.Counter.APPLIED_BLOCK);
-                    }
-                }
-            }
-        }
-        blocks.removeIfCleared(entry.blockPos);
+        if (publisherId < 0 || sequence < 0 || !PreviewElements.isCoveredStream(stream)) return;
+        StreamState state = overlay.getOrCreateStream(publisherId, stream);
+        if (state != null) state.recordCoverage(sequence);
     }
 
-    // ---------------------------------------------------------------------
-    // Expiry, discard, revocation and session/lifecycle resets
-    // ---------------------------------------------------------------------
+    public void tick() { expireStale(nowForPolicy()); }
 
-    public void tick()
+    public void expireStale(long now)
     {
-        expireStale(nowForPolicy());
-    }
-
-    public void expireStale(long nowMillis)
-    {
-        for (PlayerEntry entry : overlay.players())
-        {
-            expireStaleMovement(entry, nowMillis);
-            expireStaleField(
-                    entry.entityId, entry.livingFlags, nowMillis,
-                    (id, value) -> environment.restoreLivingFlagsDirect(id, value)
-            );
-            expireStaleHand(entry, Hand.MAIN_HAND, nowMillis);
-            expireStaleHand(entry, Hand.OFF_HAND, nowMillis);
-        }
-        for (Entry entry : blocks.entries())
-        {
-            expireStaleBlock(entry, nowMillis);
-        }
-    }
-
-    private void expireStaleMovement(PlayerEntry entry, long nowMillis)
-    {
-        Slot<MovementState> slot = entry.movement;
-        if (slot.active != null && nowMillis - slot.active.appliedAtMillis >= previewTtlMillis)
-        {
-            restoreMovementActive(entry, PreviewMetrics.Counter.RESTORED_BY_EXPIRY);
-        }
-    }
-
-    private <T> void expireStaleField(int entityId, Slot<T> slot, long nowMillis,
-                                      StreamAction<T> restoreAction)
-    {
-        if (slot.active != null && nowMillis - slot.active.appliedAtMillis >= previewTtlMillis)
-        {
-            restoreFieldActive(
-                    entityId, slot, restoreAction,
-                    PreviewMetrics.Counter.RESTORED_BY_EXPIRY
-            );
-        }
-        if (slot.pending != null && nowMillis - slot.pending.queuedAtMillis >= previewTtlMillis)
-        {
-            slot.pending = null;
-            metrics.increment(PreviewMetrics.Counter.DROPPED_EXPIRED);
-            slot.barrier = null;
-        }
-        if (slot.barrier != null && slot.pending == null
-            && nowMillis - slot.barrier.startedAtMillis >= previewTtlMillis)
-        {
-            slot.barrier = null;
-        }
-    }
-
-    private void expireStaleHand(PlayerEntry entry, Hand hand, long nowMillis)
-    {
-        expireStaleField(
-                entry.entityId, entry.handSlot(hand), nowMillis,
-                (id, value) -> environment.restoreHandDirect(id, hand, value.bytes())
-        );
-    }
-
-    private void expireStaleBlock(Entry entry, long nowMillis)
-    {
-        if (entry.active != null
-            && nowMillis - entry.active.appliedAtMillis >= previewTtlMillis)
-        {
-            restoreBlockActive(entry, PreviewMetrics.Counter.RESTORED_BY_EXPIRY);
-        }
-        if (entry.pending != null
-            && nowMillis - entry.pending.queuedAtMillis >= previewTtlMillis)
-        {
-            entry.pending = null;
-            metrics.increment(PreviewMetrics.Counter.DROPPED_EXPIRED);
-            entry.barrier = null;
-        }
-        if (entry.barrier != null && entry.pending == null
-            && nowMillis - entry.barrier.startedAtMillis >= previewTtlMillis)
-        {
-            entry.barrier = null;
-        }
-        blocks.removeIfCleared(entry.blockPos);
+        packets.discard(packet -> now - packet.time() >= previewTtlMillis, Counter.RESTORED_BY_EXPIRY);
+        blocks.prune();
     }
 
     public void onExpire(int publisherId, int stream, long upToSequence)
     {
-        if (publisherId < 0 || upToSequence < 0 || !PreviewElements.isCoveredStream(stream))
-        {
-            return;
-        }
-        expireByFilter(publisherId, stream, upToSequence);
+        packets.discard(packet -> packet.id().publisher() == publisherId && packet.id().stream() == stream
+                && packet.id().sequence() <= upToSequence, Counter.RESTORED_BY_EXPIRY);
+        blocks.prune();
     }
 
     public void onDiscard(int publisherId, int stream)
     {
-        if (publisherId < 0 || !PreviewElements.isCoveredStream(stream))
-        {
-            return;
-        }
-        expireByFilter(publisherId, stream, Long.MAX_VALUE);
-        clearBoundBarriers(publisherId, stream);
-    }
-
-    private void expireByFilter(int publisherId, int stream, long upToSequence)
-    {
-        if (stream == PreviewElements.STREAM_MOVEMENT)
-        {
-            for (PlayerEntry entry : overlay.players())
-            {
-                Slot<MovementState> slot = entry.movement;
-                if (slot.active != null && slot.active.publisherId == publisherId
-                    && slot.active.sequence <= upToSequence)
-                {
-                    restoreMovementActive(entry, PreviewMetrics.Counter.RESTORED_BY_EXPIRY);
-                }
-            }
-        }
-        else if (stream == PreviewElements.STREAM_STATUS)
-        {
-            for (PlayerEntry entry : overlay.players())
-            {
-                Slot<Integer> living = entry.livingFlags;
-                if (living.active != null && living.active.publisherId == publisherId
-                    && living.active.sequence <= upToSequence)
-                {
-                    restoreFieldActive(
-                            entry.entityId, living,
-                            (id, value) -> environment.restoreLivingFlagsDirect(id, value),
-                            PreviewMetrics.Counter.RESTORED_BY_EXPIRY
-                    );
-                }
-                expireFilteredPending(living, publisherId, upToSequence);
-                expireFilteredHand(entry, Hand.MAIN_HAND, publisherId, upToSequence);
-                expireFilteredHand(entry, Hand.OFF_HAND, publisherId, upToSequence);
-            }
-        }
-        else if (stream == PreviewElements.STREAM_BLOCK)
-        {
-            for (Entry entry : blocks.entries())
-            {
-                expireFilteredBlock(entry, publisherId, upToSequence);
-            }
-        }
-    }
-
-    private void expireFilteredHand(PlayerEntry entry, Hand hand, int publisherId,
-                                    long upToSequence)
-    {
-        Slot<EncodedStack> slot = entry.handSlot(hand);
-        if (slot.active != null && slot.active.publisherId == publisherId
-            && slot.active.sequence <= upToSequence)
-        {
-            restoreFieldActive(
-                    entry.entityId, slot,
-                    (id, value) -> environment.restoreHandDirect(id, hand, value.bytes()),
-                    PreviewMetrics.Counter.RESTORED_BY_EXPIRY
-            );
-        }
-        expireFilteredPending(slot, publisherId, upToSequence);
-    }
-
-    private void expireFilteredPending(Slot<?> slot, int publisherId, long upToSequence)
-    {
-        if (slot.pending != null && slot.pending.publisherId == publisherId
-            && slot.pending.sequence <= upToSequence)
-        {
-            slot.pending = null;
-            metrics.increment(PreviewMetrics.Counter.DROPPED_EXPIRED);
-        }
-    }
-
-    private void expireFilteredBlock(Entry entry, int publisherId, long upToSequence)
-    {
-        Active<Integer> active = entry.active;
-        if (active != null && active.publisherId == publisherId
-            && active.sequence <= upToSequence)
-        {
-            restoreBlockActive(entry, PreviewMetrics.Counter.RESTORED_BY_EXPIRY);
-        }
-        if (entry.pending != null && entry.pending.publisherId == publisherId
-            && entry.pending.sequence <= upToSequence)
-        {
-            entry.pending = null;
-            metrics.increment(PreviewMetrics.Counter.DROPPED_EXPIRED);
-        }
-        blocks.removeIfCleared(entry.blockPos);
-    }
-
-    private void clearBoundBarriers(int publisherId, int stream)
-    {
-        for (PlayerEntry entry : overlay.players())
-        {
-            clearBoundBarrier(entry.livingFlags, publisherId, stream);
-            clearBoundBarrier(entry.mainHand, publisherId, stream);
-            clearBoundBarrier(entry.offHand, publisherId, stream);
-        }
-        for (Entry entry : blocks.entries())
-        {
-            if (entry.barrier != null && entry.barrier.stream == stream
-                && entry.barrier.publisherId != null
-                && entry.barrier.publisherId == publisherId)
-            {
-                entry.barrier = null;
-            }
-            blocks.removeIfCleared(entry.blockPos);
-        }
-    }
-
-    private void clearBoundBarrier(Slot<?> slot, int publisherId, int stream)
-    {
-        if (slot.barrier != null && slot.barrier.stream == stream
-            && slot.barrier.publisherId != null && slot.barrier.publisherId == publisherId)
-        {
-            slot.barrier = null;
-        }
+        onExpire(publisherId, stream, Long.MAX_VALUE);
     }
 
     public void onRouteLoss(int publisherId)
     {
-        if (publisherId < 0)
-        {
-            return;
-        }
-        for (PlayerEntry entry : overlay.players())
-        {
-            restoreMovementActiveForPublisher(entry, publisherId);
-            restoreStatusForPublisher(entry, publisherId);
-        }
-        for (Entry entry : blocks.entries())
-        {
-            Active<Integer> active = entry.active;
-            if (active != null && active.publisherId == publisherId)
-            {
-                restoreBlockActive(entry, PreviewMetrics.Counter.RESTORED_BY_REVOKE);
-            }
-            if (entry.pending != null && entry.pending.publisherId == publisherId)
-            {
-                entry.pending = null;
-                metrics.increment(PreviewMetrics.Counter.DROPPED_REVOKED);
-            }
-            if (entry.barrier != null && entry.barrier.publisherId != null
-                && entry.barrier.publisherId == publisherId)
-            {
-                entry.barrier = null;
-            }
-            blocks.removeIfCleared(entry.blockPos);
-        }
-    }
-
-    private void restoreMovementActiveForPublisher(PlayerEntry entry, int publisherId)
-    {
-        Slot<MovementState> slot = entry.movement;
-        if (slot.active != null && slot.active.publisherId == publisherId)
-        {
-            restoreMovementActive(entry, PreviewMetrics.Counter.RESTORED_BY_REVOKE);
-        }
-    }
-
-    private void restoreStatusForPublisher(PlayerEntry entry, int publisherId)
-    {
-        Slot<Integer> living = entry.livingFlags;
-        if (living.active != null && living.active.publisherId == publisherId)
-        {
-            restoreFieldActive(
-                    entry.entityId, living,
-                    (id, value) -> environment.restoreLivingFlagsDirect(id, value),
-                    PreviewMetrics.Counter.RESTORED_BY_REVOKE
-            );
-        }
-        dropPublisherPendingAndBarrier(living, publisherId);
-        restoreHandForPublisher(entry, Hand.MAIN_HAND, publisherId);
-        restoreHandForPublisher(entry, Hand.OFF_HAND, publisherId);
-    }
-
-    private void restoreHandForPublisher(PlayerEntry entry, Hand hand, int publisherId)
-    {
-        Slot<EncodedStack> slot = entry.handSlot(hand);
-        if (slot.active != null && slot.active.publisherId == publisherId)
-        {
-            restoreFieldActive(
-                    entry.entityId, slot,
-                    (id, value) -> environment.restoreHandDirect(id, hand, value.bytes()),
-                    PreviewMetrics.Counter.RESTORED_BY_REVOKE
-            );
-        }
-        dropPublisherPendingAndBarrier(slot, publisherId);
-    }
-
-    private void dropPublisherPendingAndBarrier(Slot<?> slot, int publisherId)
-    {
-        if (slot.pending != null && slot.pending.publisherId == publisherId)
-        {
-            slot.pending = null;
-            metrics.increment(PreviewMetrics.Counter.DROPPED_REVOKED);
-        }
-        if (slot.barrier != null && slot.barrier.publisherId != null
-            && slot.barrier.publisherId == publisherId)
-        {
-            slot.barrier = null;
-        }
+        packets.discard(packet -> packet.id().publisher() == publisherId, Counter.RESTORED_BY_REVOKE);
+        blocks.prune();
     }
 
     public void onRevoke(int publisherId)
@@ -1347,140 +532,43 @@ public final class PreviewPolicy
 
     public void onModeChange()
     {
-        restoreAll(PreviewMetrics.Counter.RESTORED_BY_RESET);
+        packets.discard(packet -> true, Counter.RESTORED_BY_RESET);
         overlay.clearPlayers();
         blocks.clear();
     }
 
-    public void onServerPause()
-    {
-        restoreAll(PreviewMetrics.Counter.RESTORED_BY_RESET);
-        overlay.clearPlayers();
-        blocks.clear();
-    }
-
-    public void onRespawn()
-    {
-        resetSession();
-    }
-
-    public void onDimensionChange()
-    {
-        resetSession();
-    }
-
-    public void onLevelUnload()
-    {
-        resetSession();
-    }
-
-    public void onDisconnect()
-    {
-        resetSession();
-    }
+    public void onServerPause() { onModeChange(); }
+    public void onRespawn() { onSessionReset(); }
+    public void onDimensionChange() { onSessionReset(); }
+    public void onLevelUnload() { onSessionReset(); }
+    public void onDisconnect() { onSessionReset(); }
 
     public void onSessionReset()
     {
-        resetSession();
-    }
-
-    private void resetSession()
-    {
-        restoreAll(PreviewMetrics.Counter.RESTORED_BY_RESET);
+        onModeChange();
         overlay.clear();
-        blocks.clear();
     }
 
     public void onEntityRemoved(int entityId)
     {
         PlayerEntry entry = overlay.player(entityId);
-        if (entry == null)
-        {
-            return;
-        }
-        restoreMovementActive(entry, PreviewMetrics.Counter.RESTORED_BY_RESET);
-        restoreFieldActive(
-                entityId, entry.livingFlags,
-                (id, value) -> environment.restoreLivingFlagsDirect(id, value),
-                PreviewMetrics.Counter.RESTORED_BY_RESET
-        );
-        restoreFieldActive(
-                entityId, entry.mainHand,
-                (id, value) -> environment.restoreHandDirect(id, Hand.MAIN_HAND, value.bytes()),
-                PreviewMetrics.Counter.RESTORED_BY_RESET
-        );
-        restoreFieldActive(
-                entityId, entry.offHand,
-                (id, value) -> environment.restoreHandDirect(id, Hand.OFF_HAND, value.bytes()),
-                PreviewMetrics.Counter.RESTORED_BY_RESET
-        );
+        if (entry == null) return;
+        packets.discard(packet -> packet.target() == entry, Counter.RESTORED_BY_RESET);
         overlay.removePlayer(entityId);
     }
 
     public void onBlockUnload(long blockPos)
     {
         Entry entry = blocks.entry(blockPos);
-        if (entry == null)
-        {
-            return;
-        }
-        restoreBlockActive(entry, PreviewMetrics.Counter.RESTORED_BY_RESET);
-        entry.pending = null;
-        entry.barrier = null;
+        if (entry == null) return;
+        packets.discard(packet -> packet.target() == entry, Counter.RESTORED_BY_RESET);
         blocks.remove(blockPos);
     }
 
-    public void onBlocksUnloaded(Collection<Long> blockPositions)
+    public void onBlocksUnloaded(Collection<Long> positions)
     {
-        if (blockPositions == null)
-        {
-            return;
-        }
-        for (Long blockPos : blockPositions)
-        {
-            if (blockPos != null)
-            {
-                onBlockUnload(blockPos);
-            }
-        }
+        if (positions != null) positions.forEach(this::onBlockUnload);
     }
-
-    private void restoreAll(PreviewMetrics.Counter reason)
-    {
-        for (PlayerEntry entry : overlay.players())
-        {
-            restoreMovementActive(entry, reason);
-            restoreFieldActive(
-                    entry.entityId, entry.livingFlags,
-                    (id, value) -> environment.restoreLivingFlagsDirect(id, value), reason
-            );
-            restoreFieldActive(
-                    entry.entityId, entry.mainHand,
-                    (id, value) -> environment.restoreHandDirect(id, Hand.MAIN_HAND, value.bytes()),
-                    reason
-            );
-            restoreFieldActive(
-                    entry.entityId, entry.offHand,
-                    (id, value) -> environment.restoreHandDirect(id, Hand.OFF_HAND, value.bytes()),
-                    reason
-            );
-            entry.movement.clearAll();
-            entry.livingFlags.clearAll();
-            entry.mainHand.clearAll();
-            entry.offHand.clearAll();
-        }
-        for (Entry entry : blocks.entries())
-        {
-            restoreBlockActive(entry, reason);
-            entry.pending = null;
-            entry.barrier = null;
-            entry.clearConfirmedCacheIfNoOverlay();
-        }
-    }
-
-    // ---------------------------------------------------------------------
-    // Pending/barrier and confirmed-state helpers
-    // ---------------------------------------------------------------------
 
     private Target resolveTarget(int publisherId)
     {
@@ -1566,7 +654,7 @@ public final class PreviewPolicy
             {
                 return Load.BLOCK_ENTITY;
             }
-            entry.confirmedStateId = confirmed;
+            entry.confirmed = confirmed;
             entry.hasConfirmed = true;
             return Load.OK;
         }
@@ -1625,184 +713,6 @@ public final class PreviewPolicy
         }
     }
 
-    private <T> boolean canQueuePending(Slot<T> slot, int publisherId, long sequence)
-    {
-        Barrier barrier = slot.barrier;
-        if (barrier == null)
-        {
-            return false;
-        }
-        if (barrier.publisherId != null && barrier.publisherId != publisherId)
-        {
-            return false;
-        }
-        return slot.pending == null || slot.pending.sequence < sequence;
-    }
-
-    private <T> void queuePendingUnchecked(Slot<T> slot, Pending<T> pending)
-    {
-        Barrier barrier = slot.barrier;
-        if (barrier.publisherId == null)
-        {
-            barrier.publisherId = pending.publisherId;
-        }
-        slot.pending = pending;
-    }
-
-    private boolean canQueueBlockPending(Entry entry, int publisherId, long sequence)
-    {
-        Barrier barrier = entry.barrier;
-        if (barrier == null)
-        {
-            return false;
-        }
-        if (barrier.publisherId != null && barrier.publisherId != publisherId)
-        {
-            return false;
-        }
-        return entry.pending == null || entry.pending.sequence < sequence;
-    }
-
-    private void queueBlockPendingUnchecked(Entry entry, Pending<Integer> pending)
-    {
-        if (entry.barrier.publisherId == null)
-        {
-            entry.barrier.publisherId = pending.publisherId;
-        }
-        entry.pending = pending;
-    }
-
-    private static Integer droppedPublisherOf(Active<?> active, Pending<?> pending)
-    {
-        if (active != null)
-        {
-            return active.publisherId;
-        }
-        if (pending != null)
-        {
-            return pending.publisherId;
-        }
-        return null;
-    }
-
-    private void raiseBarrier(Slot<?> slot, int stream, Integer droppedPublisher, long now)
-    {
-        Integer publisher = droppedPublisher != null ? droppedPublisher
-                                                     : (slot.barrier != null ? slot.barrier.publisherId : null);
-        slot.barrier = new Barrier(stream, publisher, now);
-    }
-
-    private void raiseBlockBarrier(Entry entry, int stream, Integer droppedPublisher, long now)
-    {
-        Integer publisher = droppedPublisher != null ? droppedPublisher
-                                                     : (entry.barrier != null ? entry.barrier.publisherId : null);
-        entry.barrier = new Barrier(stream, publisher, now);
-    }
-
-    private void restoreMovementActive(PlayerEntry entry, PreviewMetrics.Counter reason)
-    {
-        Slot<MovementState> slot = entry.movement;
-        Active<MovementState> active = slot.active;
-        if (active == null)
-        {
-            return;
-        }
-        if (slot.hasConfirmed)
-        {
-            boolean restored = false;
-            try
-            {
-                environment.restoreMovementDirect(entry.entityId, slot.confirmed);
-                restored = true;
-            }
-            catch (Throwable failure)
-            {
-                recordFailure("restore movement", failure);
-            }
-            if (restored)
-            {
-                metrics.increment(PreviewMetrics.Counter.RESTORED);
-                metrics.increment(PreviewMetrics.Counter.RESTORED_MOVEMENT);
-                metrics.increment(reason);
-            }
-        }
-        slot.active = null;
-    }
-
-    private <T> void restoreFieldActive(int entityId, Slot<T> slot, StreamAction<T> restoreAction,
-                                        PreviewMetrics.Counter reason)
-    {
-        Active<T> active = slot.active;
-        if (active == null)
-        {
-            return;
-        }
-        if (slot.hasConfirmed)
-        {
-            boolean restored = false;
-            try
-            {
-                restoreAction.call(entityId, slot.confirmed);
-                restored = true;
-            }
-            catch (Throwable failure)
-            {
-                recordFailure("restore status field", failure);
-            }
-            if (restored)
-            {
-                metrics.increment(PreviewMetrics.Counter.RESTORED);
-                metrics.increment(PreviewMetrics.Counter.RESTORED_STATUS);
-                metrics.increment(reason);
-            }
-        }
-        slot.active = null;
-    }
-
-    private void restoreBlockActive(Entry entry, PreviewMetrics.Counter reason)
-    {
-        Active<Integer> active = entry.active;
-        if (active == null)
-        {
-            return;
-        }
-        if (entry.hasConfirmed)
-        {
-            boolean restored = false;
-            try
-            {
-                environment.restoreBlockDirect(entry.blockPos, entry.confirmedStateId);
-                restored = true;
-            }
-            catch (Throwable failure)
-            {
-                recordFailure("restore block", failure);
-            }
-            if (restored)
-            {
-                metrics.increment(PreviewMetrics.Counter.RESTORED);
-                metrics.increment(PreviewMetrics.Counter.RESTORED_BLOCK);
-                metrics.increment(reason);
-            }
-        }
-        entry.active = null;
-    }
-
-    private void runRollbacks(List<Runnable> rollbacks)
-    {
-        for (int i = rollbacks.size() - 1; i >= 0; i--)
-        {
-            try
-            {
-                rollbacks.get(i).run();
-            }
-            catch (Throwable failure)
-            {
-                recordFailure("rollback status", failure);
-            }
-        }
-    }
-
     private boolean isCompleteMovement(AuthoritativeMovement update)
     {
         return update.hasPosition() && update.hasRotation() && update.hasHeadYaw()
@@ -1847,11 +757,5 @@ public final class PreviewPolicy
 
     private record Target(int entityId, Outcome outcome)
     {
-    }
-
-    @FunctionalInterface
-    private interface StreamAction<T>
-    {
-        void call(int entityId, T value) throws Throwable;
     }
 }

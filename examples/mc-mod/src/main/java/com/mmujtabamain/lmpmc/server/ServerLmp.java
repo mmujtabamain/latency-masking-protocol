@@ -11,8 +11,6 @@ import com.mmujtabamain.lmpmc.mixin.ServerCommonPacketListenerImplAccessor;
 import com.mmujtabamain.lmpmc.natives.LmpConfig;
 import com.mmujtabamain.lmpmc.natives.NativeLoader;
 import com.mmujtabamain.lmpmc.net.DelayHandler;
-import com.mmujtabamain.lmpmc.capture.CaptureObservation;
-import com.mmujtabamain.lmpmc.preview.PreviewElements;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import io.netty.channel.Channel;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -59,7 +57,6 @@ public final class ServerLmp
     private static final Map<Integer, PlayerHandle> byEntityId = new HashMap<>();
     private static final Map<Integer, PlayerHandle> byConnId = new HashMap<>();
     private static final Map<Connection, PlayerHandle> byConnection = new HashMap<>();
-    private static final Map<ServerPlayer, Long> movementResults = new HashMap<>();
     private static final Set<Long> tracking = new HashSet<>();
 
     private ServerLmp() { }
@@ -92,9 +89,8 @@ public final class ServerLmp
                     PlayerHandle handle = byEntityId.get(context.player().getId());
                     if (current == null || handle == null) return;
                     inboundSeq.incrementAndGet();
-                    if (current.receiveSeq(handle.connId, payload.streamId(), payload.sequence())
-                        && payload.streamId() == PreviewElements.STREAM_MOVEMENT)
-                        movementResults.put(context.player(), payload.sequence());
+                    if (current.receiveSeq(handle.connId, payload.streamId(), payload.sequence()))
+                        sendVerdict(context.player(), payload);
                 }
         );
         // Simulated processing delay is installed for every player independently of native
@@ -396,7 +392,6 @@ public final class ServerLmp
                     applyTiming(current, configured, true);
                     broadcastServerDelay();
                 }
-                flushMovementResults();
                 current.tick(LmpTime.monotonicMicros());
             }
             catch (Throwable failure)
@@ -435,34 +430,21 @@ public final class ServerLmp
         }
     }
 
-    // Coalesce absolute poses once per tick. Vanilla may skip a broadcast, even for a
-    // processed action. Send the actual server state before the native coverage record.
-    private static void flushMovementResults()
+    private static void sendVerdict(ServerPlayer player, LmpSeqPayload marker)
     {
-        for (var entry : movementResults.entrySet())
+        PacketVerdict result = ServerPreviewValidator.check(player, marker);
+        for (ServerPlayer viewer : PlayerLookup.tracking(player))
         {
-            ServerPlayer player = entry.getKey();
-            var pose = new CaptureObservation.Movement(
-                    player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot(),
-                    player.getYHeadRot(), player.onGround(), player.isCrouching(), player.isSprinting(),
-                    player.isSwimming(), player.isFallFlying());
-            var result = new MovementResult(player.getId(), entry.getValue(),
-                    new PreviewElements.MovementElement(pose.x(), pose.y(), pose.z(), pose.yRot(),
-                            pose.xRot(), pose.headYaw(), pose.flags()));
-            for (ServerPlayer viewer : PlayerLookup.tracking(player))
+            try
             {
-                try
-                {
-                    if (ServerPlayNetworking.canSend(viewer, MovementResult.TYPE))
-                        ServerPlayNetworking.send(viewer, result);
-                }
-                catch (RuntimeException failure)
-                {
-                    outboundSendFailures.incrementAndGet();
-                }
+                if (ServerPlayNetworking.canSend(viewer, PacketVerdict.TYPE))
+                    ServerPlayNetworking.send(viewer, result);
+            }
+            catch (RuntimeException failure)
+            {
+                outboundSendFailures.incrementAndGet();
             }
         }
-        movementResults.clear();
     }
 
     private static boolean sendOutbound(int connId, int channel, byte[] record)
@@ -484,7 +466,6 @@ public final class ServerLmp
 
     private static void removeHandle(PlayerHandle handle)
     {
-        movementResults.keySet().removeIf(player -> player.getId() == handle.entityId);
         byEntityId.remove(handle.entityId);
         byConnId.remove(handle.connId);
         if (handle.connection != null) byConnection.remove(handle.connection);
@@ -494,7 +475,6 @@ public final class ServerLmp
     {
         LmpServerSession current = session;
         session = null;
-        movementResults.clear();
         byEntityId.clear();
         byConnId.clear();
         byConnection.clear();

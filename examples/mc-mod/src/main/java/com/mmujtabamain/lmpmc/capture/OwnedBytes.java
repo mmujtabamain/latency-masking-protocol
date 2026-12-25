@@ -16,6 +16,18 @@ public final class OwnedBytes
         this.bytes = source.clone();
     }
 
+    public OwnedBytes digest()
+    {
+        try
+        {
+            return new OwnedBytes(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        }
+        catch (java.security.NoSuchAlgorithmException impossible)
+        {
+            throw new AssertionError(impossible);
+        }
+    }
+
     public int length()
     {
         return bytes.length;

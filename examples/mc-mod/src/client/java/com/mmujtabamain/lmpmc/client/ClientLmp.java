@@ -114,11 +114,11 @@ public final class ClientLmp
                                                  })
         );
         ClientPlayNetworking.registerGlobalReceiver(
-                MovementResult.TYPE, (result, context) ->
+                PacketVerdict.TYPE, (result, context) ->
                 {
                     LmpClientSession current = session;
                     if (current != null && current.policy() != null)
-                        current.policy().onMovementResult(result.publisher(), result.sequence(), result.pose());
+                        current.policy().onVerdict(result.id(), result.digest());
                 }
         );
         ClientPlayNetworking.registerGlobalReceiver(
