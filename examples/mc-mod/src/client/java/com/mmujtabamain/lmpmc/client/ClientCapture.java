@@ -33,7 +33,7 @@ public final class ClientCapture
     private static ClientStatusObserver statusObserver;
     private static ClientPredictionObserver predictionObserver;
     private static ClientLevel observedLevel;
-    private static boolean movementBaselinePending;
+    private static PreviewPacketFilter filter;
     private static volatile ClientCaptureSink sink;
     private static long sinkFailures;
 
@@ -61,8 +61,9 @@ public final class ClientCapture
                 new ClientMovementObserver(observations::offer, Thread.currentThread());
         ClientStatusObserver status =
                 new ClientStatusObserver(observations::offer, Thread.currentThread());
+        filter = new PreviewPacketFilter(observations::offer);
         ClientPredictionObserver prediction =
-                new ClientPredictionObserver(observations::offer, Thread.currentThread());
+                new ClientPredictionObserver(filter::predicted, Thread.currentThread());
 
         intake = ownerIntake;
         pump = ownerPump;
@@ -71,7 +72,6 @@ public final class ClientCapture
         statusObserver = status;
         predictionObserver = prediction;
         observedLevel = null;
-        movementBaselinePending = false;
         middleware = capture;
         ConnectionCaptureHooks.install(capture);
 
@@ -82,13 +82,14 @@ public final class ClientCapture
                                                          ));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             ConnectionCaptureHooks.detach(handler.getConnection());
-            resetClientObservers(true);
+            resetClientObservers();
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             try
             {
+                synchronizeLevel(client.level);
                 ownerPump.drain(DRAIN_BUDGET_PER_TICK);
-                tickObservers(client);
+                prediction.tick();
                 observations.drain(DRAIN_BUDGET_PER_TICK, ClientCapture::acceptOwnerObservation);
                 ClientCaptureSink currentSink = sink;
                 if (currentSink != null)
@@ -171,40 +172,22 @@ public final class ClientCapture
         }
     }
 
-    private static void tickObservers(Minecraft client)
+    private static void movement(LocalPlayer player, PacketSnapshot.MovePlayer packet)
     {
-        ClientPredictionObserver prediction = predictionObserver;
-        ClientLevel level = client.level;
-        if (level != observedLevel) synchronizeLevel(level);
-        if (prediction != null) prediction.tick();
+        // Rotation-only and ground-only sends omit position. Use the previous send as
+        // their base, since the live player may already have moved another tick.
+        var previous = movementObserver.lastPublished();
+        double x = packet.hasPosition() ? packet.x() : previous == null ? player.getX() : previous.x();
+        double y = packet.hasPosition() ? packet.y() : previous == null ? player.getY() : previous.y();
+        double z = packet.hasPosition() ? packet.z() : previous == null ? player.getZ() : previous.z();
+        float yaw = packet.hasRotation() ? packet.yRot() : previous == null ? player.getYRot() : previous.yRot();
+        float pitch = packet.hasRotation() ? packet.xRot() : previous == null ? player.getXRot() : previous.xRot();
+        movementObserver.observe(x, y, z, yaw, pitch, player.getYHeadRot(), packet.onGround(),
+                player.isCrouching(), player.isSprinting(), player.isSwimming(), player.isFallFlying());
+    }
 
-        LocalPlayer player = client.player;
-        if (player == null || level == null) return;
-
-        ClientMovementObserver movement = movementObserver;
-        if (movement != null)
-        {
-            if (movementBaselinePending)
-            {
-                movement.syncBaseline(
-                        player.getX(), player.getY(), player.getZ(),
-                        player.getYRot(), player.getXRot(), player.getYHeadRot(), player.onGround(),
-                        player.isCrouching(), player.isSprinting(), player.isSwimming(),
-                        player.isFallFlying()
-                );
-                movementBaselinePending = false;
-            }
-            else
-            {
-                movement.observe(
-                        player.getX(), player.getY(), player.getZ(), player.getYRot(),
-                        player.getXRot(), player.getYHeadRot(), player.onGround(),
-                        player.isCrouching(), player.isSprinting(), player.isSwimming(),
-                        player.isFallFlying()
-                );
-            }
-        }
-
+    private static void status(LocalPlayer player)
+    {
         ClientStatusObserver status = statusObserver;
         if (status != null)
         {
@@ -222,12 +205,12 @@ public final class ClientCapture
     {
         if (level == observedLevel) return;
         observedLevel = level;
-        resetClientObservers(true);
+        resetClientObservers();
     }
 
-    private static void resetClientObservers(boolean suppressMovementBaseline)
+    private static void resetClientObservers()
     {
-        movementBaselinePending = suppressMovementBaseline;
+        filter.reset();
         try
         {
             if (movementObserver != null) movementObserver.reset();
@@ -263,7 +246,7 @@ public final class ClientCapture
     }
 
     /**
-     * Owner-thread packet sink placeholder. Local correction/respawn snapshots reset local observer baselines so a
+     * Owner-thread packet filter. Local correction/respawn snapshots reset local observer baselines so a
      * subsequent sample is authored only after new local movement.
      */
     private static void acceptOwnerSnapshot(PacketSnapshot snapshot)
@@ -272,12 +255,15 @@ public final class ClientCapture
             || snapshot instanceof PacketSnapshot.PlayerRotation
             || snapshot instanceof PacketSnapshot.AcceptTeleportation)
         {
-            movementBaselinePending = true;
+            movementObserver.reset();
         }
         else if (snapshot instanceof PacketSnapshot.Respawn)
         {
-            resetClientObservers(true);
+            resetClientObservers();
         }
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player != null && observedLevel != null)
+            filter.accept(snapshot, move -> movement(player, move), () -> status(player));
         ClientCaptureSink currentSink = sink;
         if (currentSink != null)
         {
