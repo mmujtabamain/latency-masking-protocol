@@ -11,6 +11,7 @@ import com.mmujtabamain.lmpmc.natives.NativeLoader;
 import com.mmujtabamain.lmpmc.net.DelayHandler;
 import com.mmujtabamain.lmpmc.peer.PeerLinkManagerTransport;
 import com.mmujtabamain.lmpmc.preview.PreviewClock;
+import com.mmujtabamain.lmpmc.preview.PreviewMetrics.Counter;
 import io.netty.channel.Channel;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -100,7 +101,14 @@ public final class ClientLmp
                                                      installDelay(handler.getConnection());
                                                      startSession(client);
                                                  });
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> stopSession("disconnect"));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) ->
+        {
+            LmpClientSession departing = session;
+            client.execute(() ->
+            {
+                if (session == departing) stopSession("disconnect");
+            });
+        });
 
         ClientPlayNetworking.registerGlobalReceiver(
                 LmpPayload.TYPE, (payload, context) ->
@@ -117,8 +125,11 @@ public final class ClientLmp
                 PacketVerdict.TYPE, (result, context) ->
                 {
                     LmpClientSession current = session;
-                    if (current != null && current.policy() != null)
-                        current.policy().onVerdict(result.id(), result.digest());
+                    context.client().execute(() ->
+                    {
+                        if (current != null && session == current && current.policy() != null)
+                            current.policy().onVerdict(result.id(), result.digest());
+                    });
                 }
         );
         ClientPlayNetworking.registerGlobalReceiver(
@@ -230,6 +241,13 @@ public final class ClientLmp
         {
             try
             {
+                if (current.policy() != null)
+                {
+                    var metrics = current.policy().metrics();
+                    LmpMc.LOGGER.info("LMP verdicts accepted={} rejected={} pending={}",
+                            metrics.get(Counter.AUTHORITATIVE_CONFIRMED), metrics.get(Counter.REJECTED),
+                            current.policy().pendingPackets());
+                }
                 current.close();
             }
             catch (Throwable failure)

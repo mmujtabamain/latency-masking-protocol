@@ -93,7 +93,7 @@ final class PacketReconciler
         Prediction prediction = pending.remove(id);
         if (prediction == null) return;
         boolean valid = accepted != null && !accepted.isEmpty() && prediction.bytes.digest().equals(accepted);
-        if (valid) metrics.increment(Counter.AUTHORITATIVE_CONFIRMED);
+        metrics.increment(valid ? Counter.AUTHORITATIVE_CONFIRMED : Counter.REJECTED);
         finish(prediction, valid ? null : Counter.RESTORED_BY_REJECTION);
     }
 

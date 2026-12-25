@@ -83,7 +83,11 @@ public final class ClientCapture
                                                          ));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             ConnectionCaptureHooks.detach(handler.getConnection());
-            resetClientObservers();
+            client.execute(() ->
+            {
+                if (client.getConnection() == null || client.getConnection() == handler)
+                    resetClientObservers();
+            });
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             try

@@ -19,6 +19,7 @@ public final class PreviewMetrics
         AUTHORITATIVE_BLOCK,
         AUTHORITATIVE_STATUS,
         AUTHORITATIVE_CONFIRMED,
+        REJECTED,
         STALE_AUTHORITATIVE_SKIPPED,
         RESTORED,
         RESTORED_MOVEMENT,
