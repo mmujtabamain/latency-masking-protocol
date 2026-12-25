@@ -166,7 +166,7 @@ class PreviewPolicyTest
         AuthoritativeMovement authoritative =
                 fullMove(9.0, 65.0, 3.0, -20.0F, 15.0F, 25.0F, false, MovementElement.FLAG_SPRINTING);
 
-        assertTrue(policy.onAuthoritativeMovement(ENTITY, authoritative));
+        assertTrue(policy.onTeleport(ENTITY, authoritative));
         MovementState expected = new MovementState(
                 9.0, 65.0, 3.0, -20.0F, 15.0F, 25.0F,
                 MovementElement.FLAG_SPRINTING
@@ -196,61 +196,28 @@ class PreviewPolicyTest
     }
 
     @Test
-    void authoritativeMovementBarrierQueuesNewerPreviewAndDropsStalePending()
+    void delayedResultForOlderSequenceCannotRewindNewerMovement()
     {
-        AuthoritativeMovement authoritative =
-                fullMove(9.0, 65.0, 3.0, -20.0F, 15.0F, 25.0F, true, 1);
-        assertFalse(policy.onAuthoritativeMovement(ENTITY, authoritative));
-        MovementState authoritativeState = new MovementState(
-                9.0, 65.0, 3.0, -20.0F, 15.0F,
-                25.0F, 1
-        );
-        environment.simulateVanillaMovement(ENTITY, authoritativeState);
-        assertEquals(authoritativeState, environment.displayMovement.get(ENTITY));
-
-        // Preview arrives during the barrier: it must not overwrite the authoritative state yet.
-        assertEquals(
-                Outcome.QUEUED, policy.onPreview(
-                        PUBLISHER, 1, 6,
-                        movementBytes(9.5, 65.5, 3.0, -20.0F, 15.0F, 25.0F, 1)
-                )
-        );
-        assertEquals(0, environment.appliedMovement.size());
-        assertEquals(authoritativeState, environment.displayMovement.get(ENTITY));
-        assertEquals(1, policy.metrics().get(Counter.QUEUED));
-
-        // Coverage 5 is older than pending 6, so the barrier releases and the newer preview applies.
+        var first = new MovementElement(2, 64, 2, 10, 5, 15, 1);
+        var next = new MovementElement(3, 64, 2, 10, 5, 15, 1);
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 5, PreviewElements.encodeMovement(first)));
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 6, PreviewElements.encodeMovement(next)));
+        // Vanilla can batch moves, report an unseen pose, or revisit a prior position.
+        assertTrue(policy.onAuthoritativeMovement(ENTITY, fullMove(1.8, 64, 2, 0, 0, 0, true, 1)));
+        assertEquals(3, environment.displayMovement.get(ENTITY).x());
+        policy.onMovementResult(PUBLISHER, 5, first);
         policy.onCoverage(PUBLISHER, 1, 5);
-        assertEquals(1, environment.appliedMovement.size());
-        assertEquals(9.5, environment.displayMovement.get(ENTITY).x());
-        assertTrue(policy.overlay().hasActiveMovement(ENTITY));
+        assertEquals(6, policy.overlay().activeMovementSequence(ENTITY));
+        assertEquals(2, policy.confirmedMovementState(ENTITY).x());
+        assertEquals(3, environment.displayMovement.get(ENTITY).x());
 
-        // Authoritative update while active replaces directly and starts a new barrier.
-        AuthoritativeMovement nextAuthoritative =
-                fullMove(10.0, 65.0, 3.0, -20.0F, 15.0F, 25.0F, true, 1);
-        assertTrue(policy.onAuthoritativeMovement(ENTITY, nextAuthoritative));
-        assertEquals(10.0, environment.displayMovement.get(ENTITY).x());
-
-        // Pending sequence covered by the next coverage is dropped without overwriting authority.
-        assertEquals(
-                Outcome.QUEUED, policy.onPreview(
-                        PUBLISHER, 1, 7,
-                        movementBytes(99.0, 65.0, 3.0, 0.0F, 0.0F, 0.0F, 1)
-                )
-        );
-        policy.onCoverage(PUBLISHER, 1, 7);
-        assertEquals(10.0, environment.displayMovement.get(ENTITY).x());
-        assertEquals(1, environment.appliedMovement.size());
-        assertEquals(1, policy.metrics().get(Counter.DROPPED_COVERED));
-
-        // Barrier released; next sequence applies directly.
-        assertEquals(
-                Outcome.APPLIED, policy.onPreview(
-                        PUBLISHER, 1, 8,
-                        movementBytes(11.0, 65.0, 3.0, 0.0F, 0.0F, 0.0F, 1)
-                )
-        );
-        assertEquals(11.0, environment.displayMovement.get(ENTITY).x());
+        // Sequence 6 was rejected, with no new vanilla movement broadcast.
+        policy.onMovementResult(PUBLISHER, 6, first);
+        policy.onMovementResult(PUBLISHER, 5, next);
+        policy.onCoverage(PUBLISHER, 1, 6);
+        assertFalse(policy.overlay().hasActiveMovement(ENTITY));
+        assertEquals(List.of(MovementState.from(first)), environment.restoredMovement);
+        assertEquals(2, environment.displayMovement.get(ENTITY).x());
     }
 
     @Test
@@ -321,144 +288,22 @@ class PreviewPolicyTest
     }
 
     @Test
-    void staleServerPositionsAdvanceConfirmedBaseButKeepNewerPreviewDisplayed()
+    void matchingPoseDoesNotConfirmUntilSequenceIsCovered()
     {
-        byte[] first = movementBytes(1.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, 3);
-        byte[] second = movementBytes(2.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, 3);
-        byte[] third = movementBytes(3.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, 3);
-        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 5, first));
-        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 6, second));
-        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 7, third));
-
-        assertEquals(
-                PreviewPolicy.AuthoritativeMovementDecision.STALE_KEPT_PREVIEW,
-                policy.onAuthoritativeMovementChecked(
-                        ENTITY,
-                        fullMove(1.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, false, 3)
-                )
-        );
-        assertEquals(3.5, environment.displayMovement.get(ENTITY).x());
-        assertEquals(1.5, policy.confirmedMovementState(ENTITY).x());
+        var pose = new MovementElement(1, 64, 2, 90, 10, 95, 1);
+        byte[] bytes = PreviewElements.encodeMovement(pose);
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 7, bytes));
+        assertTrue(policy.onAuthoritativeMovement(ENTITY, new AuthoritativeMovement(
+                false, 0, 0, 0, true, 91, 10, false, 0, false, false, false, 0)));
+        policy.onMovementResult(PUBLISHER, 6, pose);
         assertTrue(policy.overlay().hasActiveMovement(ENTITY));
-
-        assertEquals(
-                PreviewPolicy.AuthoritativeMovementDecision.STALE_KEPT_PREVIEW,
-                policy.onAuthoritativeMovementChecked(
-                        ENTITY,
-                        fullMove(2.5, 64.5, 2.5, 20.0F, 6.0F, 25.0F, false, 3)
-                )
-        );
-        assertEquals(3.5, environment.displayMovement.get(ENTITY).x());
-        assertEquals(2.5, policy.confirmedMovementState(ENTITY).x());
-        assertTrue(policy.overlay().hasActiveMovement(ENTITY));
-        assertEquals(0, environment.authoritativeMovement.size());
-        assertEquals(2, policy.metrics().get(Counter.STALE_AUTHORITATIVE_SKIPPED));
-
-        // Quantized server rotation within tolerance matches active preview content -> confirm, no jump.
-        assertEquals(
-                PreviewPolicy.AuthoritativeMovementDecision.CONFIRMED_PREVIEW,
-                policy.onAuthoritativeMovementChecked(
-                        ENTITY,
-                        fullMove(3.5, 64.5, 2.5, 21.0F, 6.0F, 25.0F, false, 3)
-                )
-        );
-        assertEquals(3.5, environment.displayMovement.get(ENTITY).x());
+        policy.onMovementResult(PUBLISHER, 7, pose);
         assertFalse(policy.overlay().hasActiveMovement(ENTITY));
-        assertEquals(3.5, policy.confirmedMovementState(ENTITY).x());
+        assertTrue(environment.restoredMovement.isEmpty());
         assertEquals(1, policy.metrics().get(Counter.AUTHORITATIVE_CONFIRMED));
-        assertEquals(0, policy.metrics().get(Counter.AUTHORITATIVE_REPLACEMENTS));
-
-        // Even when no preview is active, a changed authoritative position raises a barrier
-        // until coverage so late stale previews cannot rewind it.
-        AuthoritativeMovement moved = fullMove(12.0, 64.0, 2.0, 10.0F, 5.0F, 15.0F, true, 1);
-        assertEquals(
-                PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH,
-                policy.onAuthoritativeMovementChecked(ENTITY, moved)
-        );
-        environment.simulateVanillaMovement(
-                ENTITY,
-                new MovementState(12.0, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1)
-        );
-        assertEquals(
-                Outcome.QUEUED, policy.onPreview(
-                        PUBLISHER, 1, 20,
-                        movementBytes(12.5, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1)
-                )
-        );
-        policy.onCoverage(PUBLISHER, 1, 19);
-        assertEquals(12.5, environment.displayMovement.get(ENTITY).x());
-        policy.onCoverage(PUBLISHER, 1, 20);
-        assertFalse(policy.overlay().hasActiveMovement(ENTITY));
-        assertEquals(12.0, environment.displayMovement.get(ENTITY).x());
-
-        // A stationary periodic sync with no overlay does not block the next preview after idle.
-        assertEquals(
-                PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH,
-                policy.onAuthoritativeMovementChecked(
-                        ENTITY,
-                        fullMove(12.0, 64.0, 2.0, 10.0F, 5.0F, 15.0F, true, 1)
-                )
-        );
-        assertEquals(
-                Outcome.APPLIED, policy.onPreview(
-                        PUBLISHER, 1, 21,
-                        movementBytes(13.0, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1)
-                )
-        );
-        assertTrue(policy.overlay().hasActiveMovement(ENTITY));
-    }
-
-    @Test
-    void rotationOnlyAuthoritativeMatchConfirmsInPlacePreviewWithoutSnap()
-    {
-        assertEquals(
-                Outcome.APPLIED, policy.onPreview(
-                        PUBLISHER, 1, 5,
-                        movementBytes(1.0, 64.0, 2.0, 90.0F, 10.0F, 95.0F, 1)
-                )
-        );
-        AuthoritativeMovement rotation = new AuthoritativeMovement(
-                false, 0, 0, 0, true,
-                91.0F, 10.0F, false, 0.0F, false, false, false, 0
-        );
-        assertEquals(
-                PreviewPolicy.AuthoritativeMovementDecision.CONFIRMED_PREVIEW,
-                policy.onAuthoritativeMovementChecked(ENTITY, rotation)
-        );
-        assertFalse(policy.overlay().hasActiveMovement(ENTITY));
-        assertEquals(90.0F, environment.displayMovement.get(ENTITY).yRot());
-        assertEquals(0, environment.authoritativeMovement.size());
-        assertEquals(1, policy.metrics().get(Counter.AUTHORITATIVE_CONFIRMED));
-    }
-
-    @Test
-    void correctionBackToPreviouslyConsumedPoseIsNotMistakenForStale()
-    {
-        byte[] first = movementBytes(1.5, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1);
-        byte[] second = movementBytes(2.5, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1);
-        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 5, first));
-        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 6, second));
-        assertEquals(
-                PreviewPolicy.AuthoritativeMovementDecision.STALE_KEPT_PREVIEW,
-                policy.onAuthoritativeMovementChecked(
-                        ENTITY,
-                        fullMove(1.5, 64.0, 2.0, 10.0F, 5.0F, 15.0F, true, 1)
-                )
-        );
-        assertEquals(2.5, environment.displayMovement.get(ENTITY).x());
-        // Returning to the already-consumed pose is a real correction, not a new prediction.
-        assertEquals(
-                PreviewPolicy.AuthoritativeMovementDecision.REPLACED,
-                policy.onAuthoritativeMovementChecked(
-                        ENTITY,
-                        fullMove(1.5, 64.0, 2.0, 10.0F, 5.0F, 15.0F, true, 1)
-                )
-        );
-        assertEquals(1.5, environment.displayMovement.get(ENTITY).x());
-        assertEquals(
-                List.of(new MovementState(1.5, 64.0, 2.0, 10.0F, 5.0F, 15.0F, 1)),
-                environment.authoritativeMovement
-        );
+        policy.onMovementResult(PUBLISHER, 9, pose);
+        assertEquals(Outcome.DROPPED_COVERED, policy.onPreview(PUBLISHER, 1, 9, bytes));
+        assertEquals(Outcome.APPLIED, policy.onPreview(PUBLISHER, 1, 10, bytes));
     }
 
     @Test
@@ -1269,7 +1114,7 @@ class PreviewPolicyTest
                 )
         );
         environment.failOn = "authoritativeMovement";
-        assertFalse(policy.onAuthoritativeMovement(
+        assertFalse(policy.onTeleport(
                 ENTITY,
                 fullMove(12.0, 65.0, 3.0, -20.0F, 15.0F, 25.0F, true, 1)
         ));

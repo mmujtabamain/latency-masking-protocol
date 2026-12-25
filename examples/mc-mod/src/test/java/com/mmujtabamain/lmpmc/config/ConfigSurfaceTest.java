@@ -74,8 +74,8 @@ class ConfigSurfaceTest
                 "src/client/java/com/mmujtabamain/lmpmc/client/ClientConfigCommand.java");
         String serverCommand = source(
                 "src/main/java/com/mmujtabamain/lmpmc/server/ConfigCommand.java");
-        assertTrue(clientCommand.contains("ClientCommands.literal(\"lmp-config\")"));
-        assertTrue(serverCommand.contains("Commands.literal(\"lmp-config\")"));
+        assertTrue(clientCommand.replaceAll("\\s+", "").contains("ClientCommands.literal(\"lmp-config\")"));
+        assertTrue(serverCommand.replaceAll("\\s+", "").contains("Commands.literal(\"lmp-config\")"));
         assertFalse(clientCommand.contains("\"/config\""));
         assertFalse(serverCommand.contains("\"/config\""));
 

@@ -40,27 +40,6 @@ public final class PreviewPolicy
         DROPPED_FAILURE
     }
 
-    /**
-     * Result of an authoritative movement update after content-verification against the recent predicted movement
-     * history. The packet hook cancels vanilla handling for every non-pass result and only advances the position-codec
-     * base when {@link #handled()} is true.
-     */
-    public enum AuthoritativeMovementDecision
-    {
-        PASS_THROUGH,
-        /** Content matched an older predicted state; keep showing the newer preview, advance confirmed. */
-        STALE_KEPT_PREVIEW,
-        /** Content matched the active/pending preview; preview is now confirmed, no visual jump. */
-        CONFIRMED_PREVIEW,
-        /** Content matched no prediction; authoritative correction replaces the display directly. */
-        REPLACED;
-
-        public boolean handled()
-        {
-            return this != PASS_THROUGH;
-        }
-    }
-
     public static final long DEFAULT_PREVIEW_TTL_MILLIS = 5_000L;
     private static final int MAX_LOGGED_FAILURES = 16;
     private static final System.Logger LOG =
@@ -213,19 +192,6 @@ public final class PreviewPolicy
         }
         MovementState state = MovementState.from(element);
         long now = nowForPolicy();
-        if (slot.barrier != null)
-        {
-            if (!canQueuePending(slot, publisherId, sequence))
-            {
-                metrics.increment(PreviewMetrics.Counter.DROPPED_BARRIER);
-                return Outcome.DROPPED_BARRIER;
-            }
-            queuePendingUnchecked(slot, new Pending<>(sequence, publisherId, state, now));
-            entry.recordMovement(sequence, state);
-            streamState.recordSeen(sequence);
-            metrics.increment(PreviewMetrics.Counter.QUEUED);
-            return Outcome.QUEUED;
-        }
         try
         {
             environment.applyMovementDirect(target.entityId, state);
@@ -236,7 +202,6 @@ public final class PreviewPolicy
             return Outcome.DROPPED_FAILURE;
         }
         slot.active = new Active<>(sequence, publisherId, state, now);
-        entry.recordMovement(sequence, state);
         streamState.recordSeen(sequence);
         metrics.increment(PreviewMetrics.Counter.APPLIED);
         metrics.increment(PreviewMetrics.Counter.APPLIED_MOVEMENT);
@@ -559,193 +524,97 @@ public final class PreviewPolicy
         return diff <= MOVEMENT_ROTATION_EPSILON;
     }
 
+    /** Vanilla deltas update the rollback base. Only a sequence result can settle a preview. */
     public boolean onAuthoritativeMovement(int entityId, AuthoritativeMovement update)
     {
-        return onAuthoritativeMovementChecked(entityId, update).handled();
-    }
-
-    /**
-     * Authoritative movement with content verification. Recent preview states are kept with their stream sequence ids:
-     * incoming server data is matched by its contents (position/rotation), not merely assumed correct from coverage or
-     * arrival order. A match for an older prediction advances the server-confirmed base/box but keeps the newer preview
-     * displayed; a match for the active preview confirms it without a visual jump; only unrecognised data performs a
-     * direct authoritative correction.
-     */
-    public AuthoritativeMovementDecision onAuthoritativeMovementChecked(int entityId,
-                                                                        AuthoritativeMovement update)
-    {
-        if (entityId < 0 || update == null)
-        {
-            return AuthoritativeMovementDecision.PASS_THROUGH;
-        }
+        if (entityId < 0 || update == null) return false;
         PlayerEntry entry = overlay.getOrCreatePlayer(entityId);
-        if (entry == null)
-        {
-            metrics.increment(PreviewMetrics.Counter.DROPPED_PLAYER_BOUNDS);
-            return AuthoritativeMovementDecision.PASS_THROUGH;
-        }
+        if (entry == null) return false;
         Slot<MovementState> slot = entry.movement;
         Load load = ensureMovementConfirmed(entry, entityId);
         if (load == Load.FAILED)
         {
-            return AuthoritativeMovementDecision.PASS_THROUGH;
+            return false;
         }
         MovementState base = load == Load.OK ? slot.confirmed : null;
         if (base == null && isCompleteMovement(update))
         {
             base = new MovementState(0.0, 0.0, 0.0, 0.0f, 0.0f, 0.0f, 0);
         }
-        long now = nowForPolicy();
-        Active<MovementState> activeBefore = slot.active;
-        Pending<MovementState> pendingBefore = slot.pending;
-        boolean hadOverlay = activeBefore != null || pendingBefore != null;
-        Integer droppedPublisher = droppedPublisherOf(activeBefore, pendingBefore);
-        if (base == null)
-        {
-            raiseBarrier(slot, PreviewElements.STREAM_MOVEMENT, droppedPublisher, now);
-            return AuthoritativeMovementDecision.PASS_THROUGH;
-        }
-        MovementState merged;
+        if (base == null) return false;
         try
         {
-            merged = update.applyTo(base);
+            slot.confirmed = update.applyTo(base);
+            slot.hasConfirmed = true;
         }
         catch (Throwable failure)
         {
             recordFailure("merge authoritative movement", failure);
-            return AuthoritativeMovementDecision.PASS_THROUGH;
+            return false;
         }
-
-        if (!hadOverlay)
-        {
-            boolean positionChanged = update.hasPosition() && !samePosition(base, merged);
-            slot.confirmed = merged;
-            slot.hasConfirmed = true;
-            entry.movementHistory.clear();
-            // Stationary periodic syncs and flags/rotation-only vanilla updates do not conflict
-            // with a fresh preview arriving after idle; only a real position authority update
-            // raises a barrier until coverage settles it. Existing barriers are left untouched.
-            if (positionChanged)
-            {
-                raiseBarrier(slot, PreviewElements.STREAM_MOVEMENT, droppedPublisher, now);
-            }
-            return AuthoritativeMovementDecision.PASS_THROUGH;
-        }
-
-        // Rotation/head/flags-only updates carry no new position identity: advance the
-        // server-confirmed fields during an active preview, but never rewind the previewed pose.
-        if (!update.hasPosition())
-        {
-            slot.confirmed = merged;
-            slot.hasConfirmed = true;
-            // A rotation-only packet can confirm an in-place preview once the server matches it.
-            if (update.hasRotation() && activeBefore != null
-                && samePosition(activeBefore.value, merged)
-                && sameRotation(activeBefore.value, merged))
-            {
-                slot.active = null;
-                slot.pending = null;
-                entry.movementHistory.clear();
-                metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_CONFIRMED);
-                return AuthoritativeMovementDecision.CONFIRMED_PREVIEW;
-            }
-            metrics.increment(PreviewMetrics.Counter.STALE_AUTHORITATIVE_SKIPPED);
-            return AuthoritativeMovementDecision.STALE_KEPT_PREVIEW;
-        }
-
-        if (activeBefore != null && sameMovementData(activeBefore.value, merged))
-        {
-            // The server confirmed the active preview. Keep the already displayed/interpolated
-            // pose (no snap or animation reset); later authoritative packets handle vanilla.
-            slot.confirmed = merged;
-            slot.hasConfirmed = true;
-            slot.active = null;
-            slot.pending = null;
-            entry.movementHistory.clear();
-            metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_CONFIRMED);
-            return AuthoritativeMovementDecision.CONFIRMED_PREVIEW;
-        }
-
-        if (pendingBefore != null && sameMovementData(pendingBefore.value, merged))
-        {
-            slot.confirmed = merged;
-            slot.hasConfirmed = true;
-            slot.active = null;
-            slot.pending = null;
-            entry.movementHistory.clear();
-            boolean applied = applyAuthoritativeMovement(entityId, merged);
-            metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_CONFIRMED);
-            return applied ? AuthoritativeMovementDecision.CONFIRMED_PREVIEW
-                           : AuthoritativeMovementDecision.STALE_KEPT_PREVIEW;
-        }
-
-        long referenceSequence = activeBefore != null ? activeBefore.sequence
-                                                      : pendingBefore != null ? pendingBefore.sequence : Long.MAX_VALUE;
-        if (consumeOlderPrediction(entry, merged, referenceSequence))
-        {
-            // The server is still catching up through positions we already predicted and
-            // displayed ahead of it. Advance only the confirmed base/box, keep the preview pose.
-            slot.confirmed = merged;
-            slot.hasConfirmed = true;
-            metrics.increment(PreviewMetrics.Counter.STALE_AUTHORITATIVE_SKIPPED);
-            return AuthoritativeMovementDecision.STALE_KEPT_PREVIEW;
-        }
-
-        // Content differs from every unconsumed recent predicted state: a real authoritative
-        // correction. Replace directly and suppress stale previews behind the barrier.
-        slot.confirmed = merged;
-        slot.hasConfirmed = true;
-        slot.active = null;
-        slot.pending = null;
-        entry.movementHistory.clear();
-        boolean applied = false;
-        try
-        {
-            environment.applyMovementAuthoritativeDirect(entityId, merged);
-            applied = true;
-        }
-        catch (Throwable failure)
-        {
-            recordFailure("authoritative movement", failure);
-        }
-        raiseBarrier(slot, PreviewElements.STREAM_MOVEMENT, droppedPublisher, now);
-        metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_REPLACEMENTS);
-        metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_MOVEMENT);
-        return applied ? AuthoritativeMovementDecision.REPLACED
-                       : AuthoritativeMovementDecision.PASS_THROUGH;
+        if (slot.active == null) return false;
+        metrics.increment(PreviewMetrics.Counter.STALE_AUTHORITATIVE_SKIPPED);
+        return true;
     }
 
-    private boolean applyAuthoritativeMovement(int entityId, MovementState merged)
+    /** Explicit teleports supersede any in-flight movement immediately. */
+    public boolean onTeleport(int entityId, AuthoritativeMovement update)
     {
+        if (!onAuthoritativeMovement(entityId, update)) return false;
+        Slot<MovementState> slot = overlay.player(entityId).movement;
+        slot.active = null;
         try
         {
-            environment.applyMovementAuthoritativeDirect(entityId, merged);
+            environment.applyMovementAuthoritativeDirect(entityId, slot.confirmed);
+            metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_REPLACEMENTS);
+            metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_MOVEMENT);
             return true;
         }
         catch (Throwable failure)
         {
-            recordFailure("confirm authoritative movement", failure);
+            recordFailure("teleport", failure);
             return false;
         }
     }
 
-    /**
-     * Consumes the oldest unconsumed predictions (in publisher sequence order) up to and including the first one whose
-     * content matches the server state. Ordered consumption keeps a correction that returns to an already-consumed pose
-     * from being mistaken for a stale duplicate, while still tolerating server broadcasts that skip intermediate
-     * predictions.
-     */
-    private static boolean consumeOlderPrediction(PlayerEntry entry, MovementState merged,
-                                                  long referenceSequence)
+    public void onMovementResult(int publisher, long sequence, MovementElement pose)
     {
-        while (!entry.movementHistory.isEmpty())
+        if (sequence <= 0 || pose == null) return;
+        Target target = resolveTarget(publisher);
+        if (target.outcome != null) return;
+        StreamState stream = overlay.getOrCreateStream(publisher, PreviewElements.STREAM_MOVEMENT);
+        if (stream == null || stream.isCovered(sequence)) return;
+        stream.recordCoverage(sequence);
+        PlayerEntry entry = overlay.player(target.entityId);
+        if (entry != null && entry.movement.active != null
+            && entry.movement.active.publisherId == publisher)
         {
-            MovementRecord head = entry.movementHistory.peekFirst();
-            if (head.sequence() >= referenceSequence) break;
-            entry.movementHistory.removeFirst();
-            if (sameMovementData(head.state(), merged)) return true;
+            entry.movement.confirmed = MovementState.from(pose);
+            entry.movement.hasConfirmed = true;
+            settleMovement(entry, publisher, sequence);
         }
-        return false;
+    }
+
+    private void settleMovement(PlayerEntry entry, int publisher, long coverage)
+    {
+        Slot<MovementState> slot = entry.movement;
+        Active<MovementState> active = slot.active;
+        if (active == null || active.publisherId != publisher || active.sequence > coverage) return;
+        if (!sameMovementData(active.value, slot.confirmed))
+        {
+            restoreMovementActive(entry, PreviewMetrics.Counter.RESTORED_BY_COVERAGE);
+            return;
+        }
+        slot.active = null;
+        try
+        {
+            environment.applyMovementPoseDirect(entry.entityId, slot.confirmed);
+            metrics.increment(PreviewMetrics.Counter.AUTHORITATIVE_CONFIRMED);
+        }
+        catch (Throwable failure)
+        {
+            recordFailure("confirm movement pose", failure);
+        }
     }
 
     /**
@@ -954,16 +823,7 @@ public final class PreviewPolicy
         {
             for (PlayerEntry entry : overlay.players())
             {
-                handleFieldCoverage(
-                        entry.entityId, entry.movement, PreviewElements.STREAM_MOVEMENT,
-                        publisherId, threshold, now,
-                        (id, value) -> environment.restoreMovementDirect(id, value),
-                        (id, value) -> environment.applyMovementDirect(id, value), false
-                );
-                if (entry.movement.active == null && entry.movement.pending == null)
-                {
-                    entry.movementHistory.clear();
-                }
+                settleMovement(entry, publisherId, threshold);
             }
         }
         else if (stream == PreviewElements.STREAM_STATUS)
@@ -974,7 +834,7 @@ public final class PreviewPolicy
                         entry.entityId, entry.livingFlags,
                         PreviewElements.STREAM_STATUS, publisherId, threshold, now,
                         (id, value) -> environment.restoreLivingFlagsDirect(id, value),
-                        (id, value) -> environment.applyLivingFlagsDirect(id, value), true
+                        (id, value) -> environment.applyLivingFlagsDirect(id, value)
                 );
                 handleFieldCoverage(
                         entry.entityId, entry.mainHand,
@@ -986,7 +846,7 @@ public final class PreviewPolicy
                         (id, value) -> environment.applyHandDirect(
                                 id, Hand.MAIN_HAND,
                                 value.bytes()
-                        ), true
+                        )
                 );
                 handleFieldCoverage(
                         entry.entityId, entry.offHand,
@@ -998,7 +858,7 @@ public final class PreviewPolicy
                         (id, value) -> environment.applyHandDirect(
                                 id, Hand.OFF_HAND,
                                 value.bytes()
-                        ), true
+                        )
                 );
             }
         }
@@ -1013,7 +873,7 @@ public final class PreviewPolicy
 
     private <T> void handleFieldCoverage(int entityId, Slot<T> slot, int stream,
                                          int publisherId, long coverage, long now, StreamAction<T> restoreAction,
-                                         StreamAction<T> applyAction, boolean status)
+                                         StreamAction<T> applyAction)
     {
         Active<T> active = slot.active;
         if (active != null && active.publisherId == publisherId && active.sequence <= coverage)
@@ -1028,13 +888,12 @@ public final class PreviewPolicy
                 }
                 catch (Throwable failure)
                 {
-                    recordFailure(status ? "restore status field" : "restore movement", failure);
+                    recordFailure("restore status field", failure);
                 }
                 if (restored)
                 {
                     metrics.increment(PreviewMetrics.Counter.RESTORED);
-                    metrics.increment(status ? PreviewMetrics.Counter.RESTORED_STATUS
-                                             : PreviewMetrics.Counter.RESTORED_MOVEMENT);
+                    metrics.increment(PreviewMetrics.Counter.RESTORED_STATUS);
                     metrics.increment(PreviewMetrics.Counter.RESTORED_BY_COVERAGE);
                 }
             }
@@ -1083,8 +942,7 @@ public final class PreviewPolicy
         {
             slot.active = new Active<>(pending.sequence, pending.publisherId, pending.value, now);
             metrics.increment(PreviewMetrics.Counter.APPLIED);
-            metrics.increment(status ? PreviewMetrics.Counter.APPLIED_STATUS
-                                     : PreviewMetrics.Counter.APPLIED_MOVEMENT);
+            metrics.increment(PreviewMetrics.Counter.APPLIED_STATUS);
         }
     }
 
@@ -1199,17 +1057,6 @@ public final class PreviewPolicy
         {
             restoreMovementActive(entry, PreviewMetrics.Counter.RESTORED_BY_EXPIRY);
         }
-        if (slot.pending != null && nowMillis - slot.pending.queuedAtMillis >= previewTtlMillis)
-        {
-            slot.pending = null;
-            metrics.increment(PreviewMetrics.Counter.DROPPED_EXPIRED);
-            slot.barrier = null;
-        }
-        if (slot.barrier != null && slot.pending == null
-            && nowMillis - slot.barrier.startedAtMillis >= previewTtlMillis)
-        {
-            slot.barrier = null;
-        }
     }
 
     private <T> void expireStaleField(int entityId, Slot<T> slot, long nowMillis,
@@ -1296,7 +1143,6 @@ public final class PreviewPolicy
                 {
                     restoreMovementActive(entry, PreviewMetrics.Counter.RESTORED_BY_EXPIRY);
                 }
-                expireFilteredPending(slot, publisherId, upToSequence);
             }
         }
         else if (stream == PreviewElements.STREAM_STATUS)
@@ -1374,7 +1220,6 @@ public final class PreviewPolicy
     {
         for (PlayerEntry entry : overlay.players())
         {
-            clearBoundBarrier(entry.movement, publisherId, stream);
             clearBoundBarrier(entry.livingFlags, publisherId, stream);
             clearBoundBarrier(entry.mainHand, publisherId, stream);
             clearBoundBarrier(entry.offHand, publisherId, stream);
@@ -1439,17 +1284,6 @@ public final class PreviewPolicy
         {
             restoreMovementActive(entry, PreviewMetrics.Counter.RESTORED_BY_REVOKE);
         }
-        if (slot.pending != null && slot.pending.publisherId == publisherId)
-        {
-            slot.pending = null;
-            metrics.increment(PreviewMetrics.Counter.DROPPED_REVOKED);
-        }
-        if (slot.barrier != null && slot.barrier.publisherId != null
-            && slot.barrier.publisherId == publisherId)
-        {
-            slot.barrier = null;
-        }
-        entry.movementHistory.clear();
     }
 
     private void restoreStatusForPublisher(PlayerEntry entry, int publisherId)
@@ -1631,7 +1465,6 @@ public final class PreviewPolicy
                     reason
             );
             entry.movement.clearAll();
-            entry.movementHistory.clear();
             entry.livingFlags.clearAll();
             entry.mainHand.clearAll();
             entry.offHand.clearAll();
@@ -1894,7 +1727,6 @@ public final class PreviewPolicy
             }
         }
         slot.active = null;
-        entry.movementHistory.clear();
     }
 
     private <T> void restoreFieldActive(int entityId, Slot<T> slot, StreamAction<T> restoreAction,

@@ -256,7 +256,7 @@ public final class LmpServerSession implements AutoCloseable
         flushOutbound();
     }
 
-    public void receiveSeq(int conn, int stream, long sequence)
+    public boolean receiveSeq(int conn, int stream, long sequence)
     {
         requireOwner();
         LinkState link = byConn.get(conn);
@@ -264,10 +264,12 @@ public final class LmpServerSession implements AutoCloseable
             || stream >= MAX_STREAMS_INDEX)
         {
             invalidRecords++;
-            return;
+            return false;
         }
         seqRecords++;
-        if (sequence > link.highWater[stream]) link.highWater[stream] = sequence;
+        if (sequence <= link.highWater[stream]) return false;
+        link.highWater[stream] = sequence;
+        return true;
     }
 
     public void onAddEntity(int subscriberEntityId, int targetEntityId, long now)

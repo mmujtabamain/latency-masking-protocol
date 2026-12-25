@@ -114,6 +114,14 @@ public final class ClientLmp
                                                  })
         );
         ClientPlayNetworking.registerGlobalReceiver(
+                MovementResult.TYPE, (result, context) ->
+                {
+                    LmpClientSession current = session;
+                    if (current != null && current.policy() != null)
+                        current.policy().onMovementResult(result.publisher(), result.sequence(), result.pose());
+                }
+        );
+        ClientPlayNetworking.registerGlobalReceiver(
                 ServerDelayPayload.TYPE, (payload, context) ->
                         context.client().execute(() ->
                                                          ClientHud.setServerProcessingDelay(payload.processingDelayMs()))

@@ -79,9 +79,7 @@ public final class ClientPreviewHooks
                     hasPosition, x, y, z,
                     hasRotation, yRot, xRot, false, 0.0F, true, packet.isOnGround(), false, 0
             );
-            PreviewPolicy.AuthoritativeMovementDecision decision =
-                    policy.onAuthoritativeMovementChecked(entityId, update);
-            if (decision == PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH) return false;
+            if (!policy.onAuthoritativeMovement(entityId, update)) return false;
             if (path != null)
             {
                 entity.getPositionCodec().setBase(path.path().endPosition());
@@ -111,9 +109,7 @@ public final class ClientPreviewHooks
                     true, packet.yRot(), packet.xRot(), true, packet.yHeadRot(), true,
                     packet.onGround(), false, 0
             );
-            PreviewPolicy.AuthoritativeMovementDecision decision =
-                    policy.onAuthoritativeMovementChecked(entity.getId(), update);
-            if (decision == PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH) return false;
+            if (!policy.onAuthoritativeMovement(entity.getId(), update)) return false;
             entity.getPositionCodec().setBase(end);
             return true;
         }
@@ -143,9 +139,7 @@ public final class ClientPreviewHooks
                     true, absolute.yRot(), absolute.xRot(), false, 0.0F, true, packet.onGround(),
                     false, 0
             );
-            PreviewPolicy.AuthoritativeMovementDecision decision =
-                    policy.onAuthoritativeMovementChecked(entity.getId(), update);
-            if (decision == PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH) return false;
+            if (!policy.onTeleport(entity.getId(), update)) return false;
             entity.setDeltaMovement(absolute.deltaMovement());
             entity.getPositionCodec().setBase(pos);
             return true;
@@ -168,7 +162,7 @@ public final class ClientPreviewHooks
                     false, 0.0, 0.0, 0.0, false,
                     0.0F, 0.0F, true, packet.getYHeadRot(), false, false, false, 0
             );
-            return policy.onAuthoritativeMovementChecked(entity.getId(), update).handled();
+            return policy.onAuthoritativeMovement(entity.getId(), update);
         }
         catch (Throwable failure)
         {
@@ -192,9 +186,7 @@ public final class ClientPreviewHooks
                     true, pos.x, pos.y, pos.z,
                     true, movingTo.yRot(), movingTo.xRot(), false, 0.0F, false, false, false, 0
             );
-            PreviewPolicy.AuthoritativeMovementDecision decision =
-                    policy.onAuthoritativeMovementChecked(vehicle.getId(), update);
-            if (decision == PreviewPolicy.AuthoritativeMovementDecision.PASS_THROUGH) return false;
+            if (!policy.onAuthoritativeMovement(vehicle.getId(), update)) return false;
             vehicle.getPositionCodec().setBase(pos);
             return true;
         }

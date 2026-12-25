@@ -30,19 +30,16 @@ Fabric mod integration for the reduced LMP client-preview surface.
   authoritative replacement barriers/coverage/expiry/restore are direct. Local player state is
   never written. A tail hook re-applies the active preview's pose/shared flags after delayed
   entity-data updates so pose doesn't flicker back.
-- **Stale-server-movement verification:** recent movement previews are retained with their
-  stream sequence id and predicted pose. Incoming authoritative movement is matched by its
-  **content** (position/rotation within quantization tolerance) in publisher sequence order, not
-  by arrival order or id alone: matching the active preview confirms it without a jump or snap;
-  matching an older unconsumed predicted state advances the server-confirmed base/cyan box while
-  keeping the newer preview displayed; only content matching no unconsumed recent prediction is a
-  real correction and replaces directly. Consumed predictions are retired so a correction that
-  returns to an old pose cannot be mistaken for a stale update. This prevents delayed server
-  updates from rubber-banding the previewed player. Direct-preview receivers also never suspend or
-  discard previews because checkpoints are sparse across idle periods or delayed by the simulated
-  server processing delay; the policy owns preview TTLs.
+- **Movement reconciliation** uses the publisher's stream 1 sequence. Fabric handles the
+  marker after preceding vanilla actions on the ordered game connection. At tick end the
+  server sends tracking clients its resulting pose and latest processed sequence in
+  `lmp-mc:movement-result` before native coverage. Multiple movements in one tick share
+  that cumulative result. Vanilla deltas still advance the position codec and rollback base.
+  A result through X leaves a newer preview visible. Once covered, a matching pose keeps
+  its interpolation and a mismatch restores the server pose, even if vanilla skipped its
+  movement broadcast. Explicit teleports take effect immediately.
 - **Server:** `ServerLmp` / `LmpServerSession` run one `CoreServer` per server run, connect and
-  disconnect players, feed upstream LMP records from captured snapshots on the server thread,
+  disconnect players, feed upstream records from typed play receivers on the server thread,
   derive player tracking interest from Fabric's `EntityTrackingEvents` (clientbound player spawn
   packets may be bundled, so packet capture is only a fallback), apply adaptive saving-based
   direct-preview admission (plus mesh/random mode support and caps), emit per-stream coverage at
@@ -260,8 +257,8 @@ in-game pass:
 3. Top-bar HUD: `showHud` toggle, centered bar/readability, synced `srv <ms>ms` update after
    `/lmp-config server processingDelayMs`, and live delay/link/route/preview counters.
 4. A two-client LAN/loopback playtest against a modded Fabric server with `buildNative` staged:
-   movement stream 1 preview before the server packet, direct replacement on authoritative
-   movement with no interpolation, and direct restoration on coverage/expiry/revocation.
+   movement stream 1 preview before the server packet, no rewind on delayed older results,
+   and direct correction on rejection, expiry or revocation.
 5. Literal block-state stream 3 preview with no neighbor/redstone/sound/particle/block-entity
    effects, and direct reversion on a rejected or overridden placement.
 6. Status stream 4 living flags/hand stacks (over-60-byte stacks omitted) and no health/inventory

@@ -390,17 +390,6 @@ public final class LmpClientSession implements AutoCloseable
         flushOutbound();
     }
 
-    public void onInboundSeq()
-    {
-        // The server never sends lmp-netplay:seq to clients; ignored by the client adapter.
-        if (!enabled)
-        {
-            upstreamIgnored++;
-            return;
-        }
-        upstreamInvalid++;
-    }
-
     public boolean onObservation(CaptureObservation observation, long now)
     {
         requireOwner();

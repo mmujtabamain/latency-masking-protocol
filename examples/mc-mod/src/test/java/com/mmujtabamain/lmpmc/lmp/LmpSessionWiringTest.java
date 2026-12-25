@@ -8,6 +8,7 @@ import com.mmujtabamain.lmpmc.natives.NativeLoader;
 import com.mmujtabamain.lmpmc.peer.PeerEvent;
 import com.mmujtabamain.lmpmc.peer.PeerTransport;
 import com.mmujtabamain.lmpmc.preview.PreviewClock;
+import com.mmujtabamain.lmpmc.preview.PreviewElements;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.EncodedStack;
 import com.mmujtabamain.lmpmc.preview.PreviewElements.Hand;
 import com.mmujtabamain.lmpmc.preview.PreviewEnvironment;
@@ -213,6 +214,20 @@ class LmpSessionWiringTest
                     envB.displayMovement.get(501)
             );
             assertTrue(envB.restoredMovement.size() >= 1);
+
+            // A server pose precedes native coverage on the game connection. Duplicate
+            // markers and the subsequent native checkpoint must leave the accepted pose intact.
+            assertTrue(a.onObservation(movement, now + 120_000L));
+            b.tick(now + 120_001L);
+            assertEquals(2, b.policy().overlay().activeMovementSequence(501));
+            assertFalse(server.receiveSeq(connA, 1, 1));
+            assertFalse(server.receiveSeq(connA, 1, 2));
+            int restores = envB.restoredMovement.size();
+            b.policy().onMovementResult(101, 2, PreviewElements.decodeMovement(movement.encodeElement()));
+            assertFalse(b.policy().overlay().hasActiveMovement(501));
+            server.tick(now + 120_002L);
+            assertEquals(restores, envB.restoredMovement.size());
+            assertEquals(1.5, envB.displayMovement.get(501).x());
 
             // Stream 3 block: literal preview applies, authoritative coverage restores confirmed.
             CaptureObservation.PredictedBlock block = new CaptureObservation.PredictedBlock(

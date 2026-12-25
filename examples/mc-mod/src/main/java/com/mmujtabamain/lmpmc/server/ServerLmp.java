@@ -2,6 +2,7 @@ package com.mmujtabamain.lmpmc.server;
 
 import com.mmujtabamain.lmpmc.LmpMc;
 import com.mmujtabamain.lmpmc.capture.PacketSnapshot;
+import com.mmujtabamain.lmpmc.capture.WireFlow;
 import com.mmujtabamain.lmpmc.capture.mc.ServerCapture;
 import com.mmujtabamain.lmpmc.capture.mc.ServerCaptureObserver;
 import com.mmujtabamain.lmpmc.lmp.*;
@@ -10,6 +11,9 @@ import com.mmujtabamain.lmpmc.mixin.ServerCommonPacketListenerImplAccessor;
 import com.mmujtabamain.lmpmc.natives.LmpConfig;
 import com.mmujtabamain.lmpmc.natives.NativeLoader;
 import com.mmujtabamain.lmpmc.net.DelayHandler;
+import com.mmujtabamain.lmpmc.capture.CaptureObservation;
+import com.mmujtabamain.lmpmc.preview.PreviewElements;
+import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import io.netty.channel.Channel;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.EntityTrackingEvents;
@@ -32,9 +36,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Common server entrypoint glue for the reduced LMP direct-preview coordination surface.
  *
  * <p>One {@link LmpServerSession} exists per server run and is driven only on the server thread
- * from the server capture owner pump and tick hook. Inbound {@code lmp-netplay:lmp} / {@code lmp-netplay:seq} records
- * are consumed from the captured immutable snapshots; outbound records are drained to the connected player's typed
- * {@link LmpPayload}.</p>
+ * from Fabric play handlers and the end-of-tick hook. Capture observes entity lifecycle only.
  */
 public final class ServerLmp
 {
@@ -45,7 +47,6 @@ public final class ServerLmp
     private static final AtomicLong snapshots = new AtomicLong();
     private static final AtomicLong inboundLmp = new AtomicLong();
     private static final AtomicLong inboundSeq = new AtomicLong();
-    private static final AtomicLong inboundInvalid = new AtomicLong();
     private static final AtomicLong outboundSendFailures = new AtomicLong();
     private static final AtomicLong tickFailures = new AtomicLong();
     private static final AtomicLong observerFailures = new AtomicLong();
@@ -58,6 +59,7 @@ public final class ServerLmp
     private static final Map<Integer, PlayerHandle> byEntityId = new HashMap<>();
     private static final Map<Integer, PlayerHandle> byConnId = new HashMap<>();
     private static final Map<Connection, PlayerHandle> byConnection = new HashMap<>();
+    private static final Map<ServerPlayer, Long> movementResults = new HashMap<>();
     private static final Set<Long> tracking = new HashSet<>();
 
     private ServerLmp() { }
@@ -73,18 +75,26 @@ public final class ServerLmp
         if (registered) return;
         registered = true;
         ServerCapture.setObserver(new Observer());
-        // Registration consumes the typed play payloads in both directions; the actual record
-        // intake/ordering runs on the server thread from immutable capture snapshots.
-        ServerPlayNetworking.registerGlobalReceiver(
-                LmpPayload.TYPE, (payload, context) ->
-                {
-                    // Intentionally empty: captured owner-thread snapshot path feeds the core in order.
-                }
-        );
+        // Fabric handles both channels on the server thread, in vanilla play order.
+        ServerPlayNetworking.registerGlobalReceiver(LmpPayload.TYPE, (payload, context) ->
+        {
+            LmpServerSession current = session;
+            PlayerHandle handle = byEntityId.get(context.player().getId());
+            if (current == null || handle == null) return;
+            inboundLmp.incrementAndGet();
+            current.receiveLmp(handle.connId, payload.channel(), payload.recordBytes(), LmpTime.monotonicMicros());
+        });
         ServerPlayNetworking.registerGlobalReceiver(
                 LmpSeqPayload.TYPE, (payload, context) ->
                 {
-                    // Intentionally empty: captured owner-thread snapshot path tracks upstream sequences.
+                    // Fabric dispatches on the server thread after preceding vanilla actions.
+                    LmpServerSession current = session;
+                    PlayerHandle handle = byEntityId.get(context.player().getId());
+                    if (current == null || handle == null) return;
+                    inboundSeq.incrementAndGet();
+                    if (current.receiveSeq(handle.connId, payload.streamId(), payload.sequence())
+                        && payload.streamId() == PreviewElements.STREAM_MOVEMENT)
+                        movementResults.put(context.player(), payload.sequence());
                 }
         );
         // Simulated processing delay is installed for every player independently of native
@@ -349,15 +359,7 @@ public final class ServerLmp
                 if (handle == null) return;
                 long now = LmpTime.monotonicMicros();
 
-                if (snapshot instanceof PacketSnapshot.CustomPayload payload)
-                {
-                    if (payload.flow() == WireFlowCompat.SERVERBOUND)
-                    {
-                        handleInboundPayload(current, handle, payload, now);
-                    }
-                    return;
-                }
-                if (snapshot.flow() != WireFlowCompat.CLIENTBOUND) return;
+                if (snapshot.flow() != WireFlow.CLIENTBOUND) return;
                 if (snapshot instanceof PacketSnapshot.AddEntity add)
                 {
                     if (add.player() && add.entityId() != selfEntityId)
@@ -394,6 +396,7 @@ public final class ServerLmp
                     applyTiming(current, configured, true);
                     broadcastServerDelay();
                 }
+                flushMovementResults();
                 current.tick(LmpTime.monotonicMicros());
             }
             catch (Throwable failure)
@@ -432,91 +435,34 @@ public final class ServerLmp
         }
     }
 
-    private static final class WireFlowCompat
+    // Coalesce absolute poses once per tick. Vanilla may skip a broadcast, even for a
+    // processed action. Send the actual server state before the native coverage record.
+    private static void flushMovementResults()
     {
-        static final com.mmujtabamain.lmpmc.capture.WireFlow SERVERBOUND =
-                com.mmujtabamain.lmpmc.capture.WireFlow.SERVERBOUND;
-        static final com.mmujtabamain.lmpmc.capture.WireFlow CLIENTBOUND =
-                com.mmujtabamain.lmpmc.capture.WireFlow.CLIENTBOUND;
-    }
-
-    private static void handleInboundPayload(LmpServerSession current, PlayerHandle handle,
-                                             PacketSnapshot.CustomPayload payload, long now)
-    {
-        if (payload.payloadTruncated()) return;
-        String typeId = payload.payloadTypeId();
-        byte[] body = payload.payloadBytes().copy();
-        if (LmpPayload.ID.toString().equals(typeId))
+        for (var entry : movementResults.entrySet())
         {
-            if (body.length < 1 + LmpPayload.MIN_RECORD_BYTES
-                || body.length > LmpPayload.MAX_BODY_BYTES)
+            ServerPlayer player = entry.getKey();
+            var pose = new CaptureObservation.Movement(
+                    player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot(),
+                    player.getYHeadRot(), player.onGround(), player.isCrouching(), player.isSprinting(),
+                    player.isSwimming(), player.isFallFlying());
+            var result = new MovementResult(player.getId(), entry.getValue(),
+                    new PreviewElements.MovementElement(pose.x(), pose.y(), pose.z(), pose.yRot(),
+                            pose.xRot(), pose.headYaw(), pose.flags()));
+            for (ServerPlayer viewer : PlayerLookup.tracking(player))
             {
-                inboundInvalid.incrementAndGet();
-                return;
+                try
+                {
+                    if (ServerPlayNetworking.canSend(viewer, MovementResult.TYPE))
+                        ServerPlayNetworking.send(viewer, result);
+                }
+                catch (RuntimeException failure)
+                {
+                    outboundSendFailures.incrementAndGet();
+                }
             }
-            int channel = Byte.toUnsignedInt(body[0]);
-            if (channel < LmpPayload.MIN_CHANNEL || channel > LmpPayload.MAX_CHANNEL)
-            {
-                inboundInvalid.incrementAndGet();
-                return;
-            }
-            byte[] record = new byte[body.length - 1];
-            System.arraycopy(body, 1, record, 0, record.length);
-            inboundLmp.incrementAndGet();
-            current.receiveLmp(handle.connId, channel, record, now);
-            return;
         }
-        if (LmpSeqPayload.ID.toString().equals(typeId))
-        {
-            SeqRecord seq = parseSeq(body);
-            if (seq == null)
-            {
-                inboundInvalid.incrementAndGet();
-                return;
-            }
-            inboundSeq.incrementAndGet();
-            current.receiveSeq(handle.connId, seq.streamId(), seq.sequence());
-        }
-    }
-
-    private record SeqRecord(int streamId, long sequence) { }
-
-    /** Body layout: stream u8 | sequence varlong | element length varint | element bytes. */
-    private static SeqRecord parseSeq(byte[] body)
-    {
-        if (body == null || body.length < 3 || body.length > LmpSeqPayload.MAX_BODY_BYTES)
-            return null;
-        int offset = 0;
-        int stream = Byte.toUnsignedInt(body[offset++]);
-        long sequence = 0;
-        int shift = 0;
-        int count = 0;
-        while (true)
-        {
-            if (offset >= body.length || count >= 10) return null;
-            int value = Byte.toUnsignedInt(body[offset++]);
-            sequence |= (long) (value & 0x7F) << shift;
-            count++;
-            if ((value & 0x80) == 0) break;
-            shift += 7;
-        }
-        if (sequence <= 0) return null;
-        int length = 0;
-        shift = 0;
-        count = 0;
-        while (true)
-        {
-            if (offset >= body.length || count >= 5) return null;
-            int value = Byte.toUnsignedInt(body[offset++]);
-            length |= (value & 0x7F) << shift;
-            count++;
-            if ((value & 0x80) == 0) break;
-            shift += 7;
-        }
-        if (length < LmpSeqPayload.MIN_ELEMENT_BYTES || length > LmpSeqPayload.MAX_ELEMENT_BYTES)
-            return null;
-        if (body.length - offset != length) return null;
-        return new SeqRecord(stream, sequence);
+        movementResults.clear();
     }
 
     private static boolean sendOutbound(int connId, int channel, byte[] record)
@@ -538,6 +484,7 @@ public final class ServerLmp
 
     private static void removeHandle(PlayerHandle handle)
     {
+        movementResults.keySet().removeIf(player -> player.getId() == handle.entityId);
         byEntityId.remove(handle.entityId);
         byConnId.remove(handle.connId);
         if (handle.connection != null) byConnection.remove(handle.connection);
@@ -547,6 +494,7 @@ public final class ServerLmp
     {
         LmpServerSession current = session;
         session = null;
+        movementResults.clear();
         byEntityId.clear();
         byConnId.clear();
         byConnection.clear();
@@ -593,8 +541,6 @@ public final class ServerLmp
     public static long inboundLmpCount() { return inboundLmp.get(); }
 
     public static long inboundSeqCount() { return inboundSeq.get(); }
-
-    public static long inboundInvalidCount() { return inboundInvalid.get(); }
 
     public static long outboundSendFailureCount() { return outboundSendFailures.get(); }
 
