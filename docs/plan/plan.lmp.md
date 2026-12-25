@@ -1,5 +1,7 @@
 # Latency Masking Protocol — implementation and evaluation plan
 
+> **Historical design record.** This is the original plan for the four-delivery-policy design. The current protocol is specified in [../spec/lmp.md](../spec/lmp.md) (wire version 4): element streams with server-verified `VERDICT` digests and monotonic `COVERAGE` watermarks replace the four policies, baselines, recovery and decided operations. Keep this document for the original rationale and evaluation plan; where it differs from the specification or current code, the specification and code win.
+
 **Status** Proposed v1 specification for EE-353, following the Stage 2 milestone. This document describes future work. Numerical settings are experiment defaults, not measured results. Revision 2 incorporates the plan audit: a fourth delivery policy for movement, streams decoupled from groups, a separate peer ENet host, a server-relayed preview baseline, a peer handshake record, the headless client and the remaining corrections. The full scope is retained.
 
 ## 1. Objective and success criteria
