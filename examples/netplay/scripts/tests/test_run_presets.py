@@ -16,8 +16,9 @@ import sys
 import time
 from typing import Dict, List, Optional, Tuple
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / ".dev" / "scripts"))
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS))
 import run_preset as presets  # noqa: E402
 
 WINDOWS = sys.platform == "win32"

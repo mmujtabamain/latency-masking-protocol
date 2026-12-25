@@ -1313,7 +1313,7 @@ def print_desktop(preset: Optional[Preset]) -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("preset", nargs="?", help="Preset name, for example 2x2 or server-2x2")
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--build-preset", choices=("debug", "release"), default="debug")
     parser.add_argument("--mode", choices=LMP_MODES, default=DEFAULT_MODE,
                         help="LMP mode of every client (default: adaptive; server turns LMP off)")

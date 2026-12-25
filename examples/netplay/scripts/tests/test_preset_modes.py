@@ -5,8 +5,9 @@ from pathlib import Path
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / ".dev" / "scripts"))
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS))
 import run_preset as presets  # noqa: E402
 
 
@@ -29,19 +30,19 @@ def test_lmp_is_on_by_default_and_unknown_modes_are_refused():
 
 
 def test_command_line_accepts_a_mode():
-    ok = subprocess.run([sys.executable, str(ROOT / ".dev/scripts/run_preset.py"), "server-1x2", "--mode", "adaptive",
+    ok = subprocess.run([sys.executable, str(SCRIPTS / "run_preset.py"), "server-1x2", "--mode", "adaptive",
                          "--check"], capture_output=True, text=True)
     assert ok.returncode == 0, ok.stderr
-    bad = subprocess.run([sys.executable, str(ROOT / ".dev/scripts/run_preset.py"), "server-1x2", "--mode", "teleport",
+    bad = subprocess.run([sys.executable, str(SCRIPTS / "run_preset.py"), "server-1x2", "--mode", "teleport",
                           "--check"], capture_output=True, text=True)
     assert bad.returncode != 0 and "invalid choice" in bad.stderr
-    off = subprocess.run([sys.executable, str(ROOT / ".dev/scripts/run_preset.py"), "server-1x2", "--no-lmp", "--check"],
+    off = subprocess.run([sys.executable, str(SCRIPTS / "run_preset.py"), "server-1x2", "--no-lmp", "--check"],
                          capture_output=True, text=True)
     assert off.returncode == 0, off.stderr
 
 
 def test_run_sh_defaults_to_adaptive_and_maps_no_lmp_to_server():
-    script = (ROOT / ".dev/scripts/run.sh").read_text()
+    script = (ROOT / "run.sh").read_text()
     assert "lmp_mode=adaptive" in script
     assert "no-lmp|--no-lmp)" in script and "lmp_mode=server" in script
 

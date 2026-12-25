@@ -39,8 +39,9 @@ run() {
     "$@"
 }
 
-project_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-. "$project_root/.dev/scripts/development.sh"
+project_root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH= cd -- "$project_root/../.." && pwd)
+. "$project_root/scripts/development.sh"
 
 python_cmd=""
 preset_lines=""
@@ -61,7 +62,7 @@ if ! python_cmd=$(find_python); then
     python_cmd=""
 fi
 if [[ -n $python_cmd ]]; then
-    if ! preset_lines=$("$python_cmd" "$project_root/.dev/scripts/run_preset.py" --list); then
+    if ! preset_lines=$("$python_cmd" "$project_root/scripts/run_preset.py" --list); then
         preset_lines=""
     fi
 fi
@@ -179,7 +180,7 @@ case "$1" in
         step "Starting preset --$preset_name ($preset)"
         log "${GRAY}\$ run_preset.py --$preset_name --build-preset $preset --mode $lmp_mode${spatial:+ $spatial}${RESET}"
         cd "$project_root"
-        exec "$python_cmd" "$project_root/.dev/scripts/run_preset.py" "$preset_name" \
+        exec "$python_cmd" "$project_root/scripts/run_preset.py" "$preset_name" \
             --root "$project_root" --build-preset "$preset" --mode "$lmp_mode" ${spatial:+"$spatial"}
         ;;
 esac

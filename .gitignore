@@ -38,6 +38,7 @@ build/
 
 # local scratch
 /.tmp/
+/examples/netplay/.tmp/
 
 # gpui
 /common/vendor/gpui-dotnet/

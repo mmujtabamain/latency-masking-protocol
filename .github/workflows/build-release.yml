@@ -79,7 +79,7 @@ jobs:
             *.zip) unzip -q "common/c3/$C3_ARCHIVE" -d common/c3 ;;
             *.tar.gz) tar -xzf "common/c3/$C3_ARCHIVE" -C common/c3 ;;
           esac
-          compiler=$(find common/c3 -type f -name "c3c$EXE_SUFFIX" -print)
+          compiler=$(find "$PWD/common/c3" -type f -name "c3c$EXE_SUFFIX" -print)
           "$compiler" --version
           echo "C3_COMPILER=$compiler" >> "$GITHUB_ENV"
 
@@ -93,8 +93,9 @@ jobs:
             libvulkan1 libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev \
             imagemagick mesa-vulkan-drivers openbox picom x11-utils xauth xdotool xvfb
 
-      - name: Build executables
+      - name: Build example executables
         run: |
+          cd examples/netplay
           mkdir -p build/release/test build/release/obj/{server,client,test}
           release_flags=(-O3)
           if [[ $RUNNER_OS == Windows ]]; then
@@ -135,13 +136,14 @@ jobs:
 
       - name: Run unit tests
         run: |
+          cd examples/netplay
           test_flags=()
           if [[ $RUNNER_OS == Windows ]]; then
             test_flags+=(--wincrt=dynamic -z /manifest:embed -z "/manifestdependency:$WINDOWS_COMMON_CONTROLS")
           fi
           "$C3_COMPILER" test "${test_flags[@]}" --suppress-run \
             --build-dir build/release/obj/test --output-dir build/release/test
-          cp "common/native/prebuilt/$PLATFORM/$HOST_LIBRARY" build/release/test/
+          cp "../../common/native/prebuilt/$PLATFORM/$HOST_LIBRARY" build/release/test/
           unset GPUI_DOTNET_LIB
           cd build/release/test
           if ! "./testrun$EXE_SUFFIX" --test-quiet > test.log 2>&1; then
@@ -160,7 +162,7 @@ jobs:
           bundle="latency-masking-protocol-$RELEASE_TAG-$PLATFORM"
           stage="build/packages/$bundle"
           mkdir -p "$stage"
-          cp "build/release/server$EXE_SUFFIX" "build/release/client$EXE_SUFFIX" "$stage/"
+          cp "examples/netplay/build/release/server$EXE_SUFFIX" "examples/netplay/build/release/client$EXE_SUFFIX" "$stage/"
           cp "common/native/prebuilt/$PLATFORM/$HOST_LIBRARY" LICENSE "$stage/"
           cp common/vendor/enet/LICENSE "$stage/ENET-LICENSE"
           cp common/vendor/gpui-dotnet/LICENSE "$stage/GPUI-NET-LICENSE"
@@ -183,7 +185,7 @@ jobs:
       - name: Smoke-test the extracted archive
         env:
           ARCHIVE: ${{ steps.package.outputs.archive }}
-        run: bash tools/run-release-smoke.sh "$ARCHIVE" verification
+        run: bash examples/netplay/tools/run-release-smoke.sh "$ARCHIVE" verification
 
       - uses: actions/upload-artifact@v4
         if: always()
