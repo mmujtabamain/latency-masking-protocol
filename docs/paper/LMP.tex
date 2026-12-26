@@ -1,0 +1,212 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{tikz}
+\definecolor{send}{HTML}{2359AD}
+\definecolor{reply}{HTML}{BB4C12}
+\definecolor{peer}{HTML}{7638A6}
+\definecolor{ink}{HTML}{22374E}
+\tikzset{diagram/.style={x=1mm,y=1mm,font=\small,>=stealth,line width=.8pt,text=ink},
+device/.style={draw=ink,fill=ink!4,rounded corners=2pt,minimum width=25mm,minimum height=8mm}}
+\usepackage{hyperref}
+\hypersetup{hidelinks,pdftitle={Latency Masking Protocol: Early Remote Motion in Server-Authoritative Systems},pdfauthor={}}
+\setlength{\textwidth}{158mm}
+\setlength{\oddsidemargin}{0.5mm}
+\setlength{\textheight}{239mm}
+\setlength{\topmargin}{-12mm}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setcounter{tocdepth}{1}
+\renewcommand{\contentsname}{Table of Contents}
+\renewcommand{\arraystretch}{1.22}
+\pagestyle{plain}
+\newcommand{\topic}[1]{\par\textbf{#1.}\enspace}
+\begin{document}
+\setcounter{page}{0}
+\tableofcontents
+\clearpage
+{\Large\bfseries Latency Masking Protocol\\[4pt]
+Early Remote Motion in Server-Authoritative Systems\par}
+\section{Abstract}
+A remote observer in a multiplayer application can wait several network and simulation intervals to see a movement that has already begun. The Latency Masking Protocol (LMP) allows a publisher to send a provisional copy of an operation to an authorized observer while the server processes the original. We compare this design with authoritative snapshots and server-relayed previews using scripted movement over impaired loopback connections. With 80 and 90\,ms server legs and a 3\,ms peer path, adaptive LMP reduced median time to first visible motion from 220.8\,ms to 6.6\,ms. Median confirmation remained near 184\,ms. A relayed preview reached 173.2\,ms in the same setting and outperformed adaptive LMP when the peer path failed. A nine-client experiment showed that limited route capacity restricted the share of observers who benefited. These measurements describe a rendering proxy on one host across two seeds. They identify conditions under which direct delivery helps and the bandwidth cost of extending that benefit to more observers.
+
+\textbf{Keywords}\quad Network latency, speculative delivery, peer selection, interpolation.
+\subsection*{Two paths through the same network}
+Imagine two laptops connected to the same home router. A message between them can travel thousands of kilometres if the application sends every update through an overseas server. The local network offers a shorter route for a preview.
+
+\begin{center}
+\begin{tikzpicture}[diagram]
+\draw[ink!45,dashed,rounded corners=4pt,fill=ink!2] (0,0) rectangle (148,38);
+\node[anchor=west,font=\footnotesize\scshape] at (2,33) {Home network};
+\foreach \x/\id in {17/1,131/2}{
+\draw[ink,rounded corners=1pt,fill=send!8] (\x-9,15) rectangle (\x+9,26);
+\draw[ink,fill=ink!15] (\x-9,15)--(\x-12,13)--(\x+12,13)--(\x+9,15)--cycle;
+\node at (\x,20.5) {$C_{\id}$};}
+\node[device] at (74,21) {Router};
+\foreach \y in {51,56,61}{
+\draw[ink,fill=ink!6] (63,\y) rectangle (85,\y+4);
+\fill[send] (66,\y+2) circle (.7);
+\draw[ink] (78,\y+2)--(83,\y+2);}
+\node[anchor=west] at (88,58) {Remote server $S$};
+\draw[send,->] (26,23)--(61,23);
+\draw[send,->] (70,25)--node[pos=.73,left]{\color{send}Submit}(70,51);
+\draw[reply,->] (78,51)--node[pos=.27,right]{\color{reply}Confirm}(78,25);
+\draw[reply,->] (87,23)--(122,23);
+\draw[peer,->,dashed] (26,19)--(61,19);
+\draw[peer,->,dashed] (87,19)--(122,19);
+\node[peer] at (74,11) {Local preview};
+\end{tikzpicture}
+\par\small Figure 1. The router carries both paths. Only the solid path leaves the home.
+\end{center}
+
+\topic{A file transfer analogy}Suppose one laptop sends a large file over the LAN while a server forwards the expected checksum. The receiver can have the bytes before it can check them. A matching checksum establishes agreement with the supplied value, not the safety of the file. LMP makes a similar distinction between receiving an action and accepting its outcome. Here the server can also change or reject the action.
+\newpage
+\section{Introduction}
+Consider two players moving boxes in a shared world. The first player presses a key and immediately sees their own box move. The second player sees the box remain still until a server update arrives. Both clients can eventually agree on the position, yet the delay changes how quickly the second player can react. This paper examines that observer's first indication of motion.
+
+The central design decision is to separate the moment an observer can draw an action from the moment it can rely on the result. LMP sends an early copy along an eligible route and retains a server-controlled record of the outcome. We evaluate the contribution of early forwarding, the additional contribution of a shorter path, and the cost of maintaining direct connections.
+
+\section{Problem Statement and Motivation}
+Let $t_0$ denote the onset of a scripted movement, $t_v$ the first display sample showing movement, and $t_c$ the first authoritative snapshot showing it. We measure
+\[
+ T_v=t_v-t_0,\qquad T_c=t_c-t_0,\qquad L=t_c-t_v.
+\]
+A positive lead $L$ means the observer saw motion before confirmation. A useful system should lower $T_v$ while keeping the server in control of the final position. It must also handle a lost preview, an invalid move and a late duplicate. Counting only successful previews would hide the cost of unavailable routes, so the evaluation also tracks the fraction of all observed onsets with $L>0$.
+
+\section{Related Work}
+Fiedler describes how buffering snapshots lets a receiver interpolate through irregular packet arrivals \cite{fiedler}. That buffer improves continuity at the price of additional delay. Gambetta distinguishes prediction of a player's own input from interpolation of remote entities \cite{gambetta}. The distinction matters at movement onset because a stationary history gives the observer little evidence about when another player will start moving.
+
+Lee et al.\ explore a different form of speculation in Outatime, where a cloud gaming system prepares frames for possible future inputs \cite{lee}. LMP forwards an operation the publisher has already issued. The uncertainty concerns how the server will resolve that operation. This choice reduces the information a preview must carry but requires the receiving application to reconcile its provisional state.
+
+\section{Existing Approach}
+In the server-only baseline, the publisher submits input to the server. The server advances the simulation and distributes a snapshot. The observer buffers snapshots and interpolates remote positions. A second rendering mode draws the newest snapshot immediately. A third baseline forwards a preview through the server before the corresponding snapshot arrives. This relay retains both network legs and isolates the benefit of bypassing the snapshot schedule.
+\newpage
+\section{Proposed Methodology}
+\topic{Parallel delivery}The publisher identifies an operation by its session, stream and sequence number. It submits the operation upstream even when it has a direct route. With a valid grant, it can also send a preview to an interested subscriber. Both copies identify the same operation, allowing the receiver to recognize a later authoritative outcome.
+
+\begin{center}
+\begin{tikzpicture}[diagram]
+\foreach \x/\role in {18/Client 1,76/Server,134/Client 2}{
+\draw[ink!40,dashed,line width=.45pt] (\x,5)--(\x,67);
+\node[device] at (\x,67) {\role};
+\node[device] at (\x,5) {\role};}
+\draw[peer,dashed,->] (18,51)--(134,51);
+\draw[send,->] (18,36)--(76,36);
+\draw[reply,->] (76,21)--(134,21);
+\node[fill=white] at (76,55) {\textcolor{peer}{1. Send a direct preview}};
+\node[font=\footnotesize] at (47,40) {\textcolor{send}{2. Submit the same move}};
+\node[font=\footnotesize] at (105,25) {\textcolor{reply}{3. Return the server verdict}};
+\node[draw=ink!60,fill=white,rounded corners=1pt,font=\footnotesize,inner sep=3pt] at (134,15) {Verifies the preview};
+\end{tikzpicture}
+\par\small Figure 2. Client 1 sends the preview and element in parallel. The server verdict settles the move.
+\end{center}
+
+\topic{Reconciliation}The receiver keeps a confirmed base and a set of pending operations. A snapshot can specify a watermark $w$, the last sequence it covers in an ordered stream. After replacing the base, the receiver discards pending entries through $w$ and reapplies the remaining entries in order. A preview arriving at or below $w$ is stale. If the server rejects an operation, the receiver removes its provisional effect. If the server changes the result, the authoritative value replaces the preview.
+
+For example, suppose an observer has drawn steps 41 and 42 when a snapshot covering step 41 arrives. The observer starts from the position in that snapshot and reapplies only step 42. Replaying both would count step 41 twice. A lost preview for step 41 requires no special recovery once the snapshot covers it.
+
+\topic{Route selection}For publisher $i$, observer $j$ and server $S$, the adaptive policy estimates the potential saving as
+\[
+ \widehat{\Delta}=Q_i+\frac12 RTT_{iS}+W_S+\frac12 RTT_{Sj}
+                    -\frac12 RTT_{ij},
+\]
+where $Q_i$ represents upstream queuing and $W_S$ the server wait. Half a round trip approximates one-way delay and can be inaccurate on asymmetric links. The policy probes a candidate three times, 100\,ms apart. It admits a route above 10\,ms estimated saving and retains it above 5\,ms. Two low evaluations trigger demotion. Separate thresholds reduce repeated switching near the admission boundary.
+
+\topic{Resource limits}The default policy allows four incoming and four outgoing routes, eight physical links and two concurrent probes. A cooldown limits repeated attempts after a route is dropped. A subscriber whose slots are full may have to decline a faster publisher.
+\newpage
+\section{Implementation and Experimental Setup}
+The C3 protocol core accepts bytes and monotonic timestamps and produces outgoing messages. The Netplay example supplies ENet connections, movement logic and headless bots. We analyze the archived evaluation at revision \texttt{879d8b21f60b} \cite{data}.
+
+\topic{Environment}A server and bots ran in separate processes on one host. A shared monotonic clock allowed direct timestamp comparisons. The socket layer injected delay, jitter and loss below ENet so transport measurements included the impairment. Across 100 trials the injector recorded 4,799 configured drops and no discards due to queue overflow or oversized datagrams.
+
+\topic{Workload}The principal comparison used two bots, an 80\,ms publisher-to-server delay, a 90\,ms server-to-observer delay and a 3\,ms peer delay. Modes shared scripted inputs, membership and server rate for seeds 1 and 2. Standard trials lasted 20 seconds with five seconds of warm-up excluded. After at least 200\,ms at rest, a remote box's first movement on a 4\,ms display sample marked visibility. This measures render submission. Physical screen presentation and human reaction time were outside the experiment.
+
+\section{Results and Analysis}
+\begin{center}
+\small Table 1. Two clients with interpolation. Times are in milliseconds.\\[5pt]
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\hline
+Mode & Median $T_v$ & p95 $T_v$ & Median $T_c$ & Early & Peer B/s\\ \hline
+Server only &220.8&236.2&183.7&0/40&0\\
+Server relay &173.2&175.5&183.7&40/40&0\\
+Full mesh &6.6&8.1&184.1&40/40&2,914\\
+Bounded random &5.7&7.8&184.0&40/40&2,914\\
+Adaptive LMP &6.6&8.3&184.1&40/40&2,600\\ \hline
+\end{tabular*}
+\end{center}
+All modes recorded all 40 onsets. The adaptive preview arrived at a median of 3.8\,ms. Its median visible time of 6.6\,ms is consistent with waiting for a display sample. Confirmation differed by only 0.4\,ms between adaptive and server-only delivery.
+
+The difference between pooled visibility medians was 214.2\,ms, or 97.0\% of the server-only median. The archived analysis also computed a difference within each seed and took the median of those differences. That paired estimate was 213.9\,ms against server-only delivery and 166.7\,ms against the relay. The calculations aggregate observations in different orders.
+
+\begin{center}\small
+\begin{tabular}{@{}lcl@{}}
+Server only &\makebox[90mm][l]{\rule{88.32mm}{2.5mm}}&220.8\\
+Server relay &\makebox[90mm][l]{\rule{69.28mm}{2.5mm}}&173.2\\
+Adaptive LMP &\makebox[90mm][l]{\rule{2.64mm}{2.5mm}}&6.6\\
+\end{tabular}
+\par Figure 3. Median first visibility in milliseconds on the fast peer path (Table 1).
+\end{center}
+\newpage
+\topic{Separating rendering from routing}With interpolation disabled, server-only visibility improved to 188.0\,ms. The relay reached 172.9\,ms and adaptive LMP reached 5.9\,ms. The gap between relay and direct delivery persisted when both drew the latest state. Conversely, on unimpaired loopback the interpolated relay and adaptive medians were 3.4 and 3.2\,ms. Here the relay delivered nearly the entire benefit without peer traffic.
+
+\topic{Adverse conditions}The slow-peer case used 10\,ms server legs and a 150\,ms direct link. The other cases used 40\,ms server legs and a nominal 3\,ms peer link. The outage dropped all peer datagrams from the midpoint onward.
+
+\begin{center}
+\small Table 2. First visibility in milliseconds (median / p95) and early observations.\\[4pt]
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\hline
+Condition & Relay & Adaptive LMP & Adaptive early\\ \hline
+Slow peer &23.8 / 25.5&82.8 / 87.0&0/40\\
+Peer outage &84.2 / 86.7&118.3 / 135.6&12/40\\
+5\% direct loss &85.7 / 91.3&8.3 / 23.6&116/118\\
+5\% server loss &86.0 / 102.0&7.7 / 11.7&117/117\\
+30\,ms server jitter &113.7 / 133.2&8.1 / 157.6&100/118\\ \hline
+\end{tabular*}
+\end{center}
+The slow peer produced no early adaptive observations. The observer fell back to snapshots even though a relay could have forwarded the action earlier. During the outage the median arrival time among received adaptive previews was only 4.0\,ms. That statistic alone would obscure how rarely motion appeared early. Under server jitter, adaptive delivery had the lower median but its p95 exceeded the relay's by 24.4\,ms.
+
+\topic{Recovery time}A separate extended trial raised direct delay from 5 to 200\,ms in steps and then lowered it again. Across two bots and two seeds, routes disappeared 3.2--7.2 seconds after the increase to 200\,ms and returned 15.2--19.2 seconds after the return to 5\,ms. Routes were sampled once per second. The cooldown and renewed probing delayed reuse of a recovered link.
+
+\section{Comparison with Existing Approaches}
+With two clients, each publisher has only one possible peer. Full mesh and adaptive selection tied on median visibility, and bounded random was 0.9\,ms faster. These trials support direct delivery on a short path but cannot establish a latency advantage for adaptive selection over other direct policies. Adaptive mode sent about 11\% fewer peer bytes per second than full mesh. It averaged 0.8 corrections per bot, compared with zero for the relay.
+\newpage
+\topic{Scaling to nine clients}Each observer now had eight possible publishers. The experiment varied incoming and outgoing limits together, with 40\,ms server legs and 3\,ms peer links. Each observation represents one movement onset at one observer.
+\begin{center}
+\small Table 3. Route capacity, visibility and outgoing peer traffic.\\[4pt]
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrr@{}}
+\hline
+Limit & Early observations & Median (ms) & p95 (ms) & Peer B/s per bot\\ \hline
+1&153/1,396&120.0&136.5&2,184\\
+2&307/1,399&119.5&136.7&4,372\\
+4&682/1,392&116.3&136.3&10,036\\
+8&1,314/1,399&6.6&116.9&19,138\\ \hline
+\end{tabular*}
+\end{center}
+With four slots, 49.0\% of observations were early. With eight slots, 93.9\% were early. This shift helps explain why the median fell sharply while the 95th percentile stayed above 100\,ms. Reaching every possible partner nearly doubled peer traffic relative to four slots.
+
+\topic{Validity}The archived tests include rejection, transformed inputs, reordered messages and missing previews. These functional checks complement the timing trials. Two seeds on a single host provide limited evidence about variability across networks. The trusted LAN setup also leaves hostile peers and NAT traversal untested.
+
+\section{Conclusion}
+In the principal experiment, an observer saw motion in a median of 6.6\,ms while the server took about 184\,ms to confirm it. The benefit depended on access to a faster path. The relay performed similarly on unimpaired loopback and gave earlier feedback during a direct outage. The nine-bot results show why route coverage and tail latency should accompany any median latency claim. A follow-up experiment should compare relay fallback with snapshot fallback across independent hosts and measure actual frame presentation.
+
+\clearpage
+\section*{End Note}
+\addcontentsline{toc}{section}{End Note}
+\subsection*{Current Scope and Limitations}
+The current implementation is a proof of concept for remote movement synchronization in casual multiplayer games. Development remains ongoing. The evaluation establishes how quickly an observer can see movement under controlled network conditions. It leaves two questions open: how accurately provisional trajectories follow server-confirmed movement, and how disruptive corrections appear during play.
+
+\subsection*{Future Work}
+Further development will focus on prediction accuracy and recovery under changing network conditions. For the initial Minecraft use case, future trials should measure the distance between provisional and confirmed positions, the frequency of corrections, and the time required for the displayed position to converge after a correction. These measures would help determine whether the approach is suitable for more demanding play.
+
+Subsequent studies could extend the evaluation to games with different movement rules and update rates. Collaborative editing offers a further test of generality because the receiver must preserve the ordering of concurrent edits. Evaluation in that setting would require application-specific measures of correctness alongside latency.
+
+\clearpage
+\phantomsection
+\addcontentsline{toc}{section}{References}
+\setlength{\itemsep}{10pt}
+\begin{thebibliography}{9}
+\setlength{\itemsep}{14pt}
+\bibitem{fiedler} G. Fiedler, \emph{Snapshot Interpolation}, Gaffer On Games, Nov. 2014. \url{https://gafferongames.com/post/snapshot_interpolation/}
+\bibitem{gambetta} G. Gambetta, \emph{Fast-Paced Multiplayer (Part III): Entity Interpolation}. \url{https://www.gabrielgambetta.com/entity-interpolation.html}
+\bibitem{lee} K. Lee et al., \emph{Outatime: Using Speculation to Enable Low-Latency Continuous Interaction for Cloud Gaming}, Microsoft Research, \href{https://www.microsoft.com/en-us/research/publication/outatime-using-speculation-to-enable-low-latency-continuous-interaction-for-cloud-gaming/}{\underline{MSR-TR-2014-115}}, Aug. 2014.
+\bibitem{data} Latency Masking Protocol, \emph{LMP Stage 2 evaluation report}, revision \texttt{879d8b21f60b}. Repository files \path{docs/eval/report.md}, \path{docs/eval/config.json} and \path{docs/eval/results.jsonl}.
+\end{thebibliography}
+\end{document}
