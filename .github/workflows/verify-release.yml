@@ -93,7 +93,7 @@ jobs:
       - name: Smoke-test the extracted archive
         env:
           ARCHIVE_EXTENSION: ${{ matrix.extension }}
-        run: bash tools/run-release-smoke.sh "$BUNDLE.$ARCHIVE_EXTENSION" verification
+        run: bash examples/netplay/tools/run-release-smoke.sh "$BUNDLE.$ARCHIVE_EXTENSION" verification
 
       - uses: actions/upload-artifact@v4
         if: always()

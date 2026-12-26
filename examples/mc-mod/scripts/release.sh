@@ -11,7 +11,7 @@ cd_repo_root
 require git curl jq
 
 # config
-REPO="__GITHUB_OWNER__/__GITHUB_REPO__"
+REPO="mmujtabamain/latency-masking-protocol"
 MC_VERSION="26.4.1"
 STAGING="${MC_VERSION}-staging"
 MAIN="${MC_VERSION}-main"

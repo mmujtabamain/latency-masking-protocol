@@ -3,6 +3,7 @@ module server;
 import enet;
 import gpui;
 import lmp;
+import lmp_full;
 import netview;
 import shared;
 import std::core::mem;
@@ -11,58 +12,21 @@ import std::time;
 import std::time::clock;
 
 lmp::ServerCore* g_core;
+lmp_full::ServerDiscovery g_server_full;
 bool g_relay_enabled = true;
 long g_last_timing;
 long g_last_service;
 
-// The generic ordered list (LIST_STREAM): accepts every entry and keeps the most recent ones as
-// its baseline. It exercises SPECULATIVE delivery end to end over ENet.
-const int LIST_KEEP = 256;
-char[24][LIST_KEEP] g_list;
-int[LIST_KEEP] g_list_length;
-int g_list_count;
-
-fn Decision list_decide(void* context, ulong stream, OpId id, char[] payload, char[] scratch)
-{
-	if (payload.len > 24) return { .outcome = Outcome.REJECTED, .reason = lmp::REJECT_TOO_LARGE };
-	int index = g_list_count % LIST_KEEP;
-	if (payload.len) g_list[index][:payload.len] = payload[..];
-	g_list_length[index] = (int)payload.len;
-	g_list_count++;
-	return { .outcome = Outcome.ACCEPTED };
-}
-
-// Baseline: total committed count u32, then the retained tail as (length u8, bytes).
-fn int list_baseline(void* context, ulong stream, char[] out)
-{
-	int first = g_list_count > LIST_KEEP ? g_list_count - LIST_KEEP : 0;
-	int at = 4;
-	out[0] = (char)(g_list_count >> 24);
-	out[1] = (char)(g_list_count >> 16);
-	out[2] = (char)(g_list_count >> 8);
-	out[3] = (char)g_list_count;
-	for (int i = first; i < g_list_count; i++)
-	{
-		int index = i % LIST_KEEP;
-		int length = g_list_length[index];
-		if ((usz)(at + 1 + length) > out.len) break;
-		out[at++] = (char)length;
-		if (length) out[at:length] = g_list[index][:length];
-		at += length;
-	}
-	return at;
-}
-
 fn bool start_protocol(ulong run)
 {
 	g_core = mem::new(lmp::ServerCore);
-	g_core.init(lmp::default_config(), run, { .decide = &list_decide, .baseline = &list_baseline });
+	g_core.init(lmp::default_config(), run, {});
+	g_server_full.init(g_core);
 	ulong[1 + shared::CELLS] movement_groups;
 	movement_groups[0] = shared::GLOBAL_GROUP;
 	for (int i = 0; i < shared::CELLS; i++) movement_groups[i + 1] = shared::CELL_GROUP_BASE + (ulong)i;
-	ulong[1] list_groups = { shared::LIST_GROUP };
-	return g_core.register_stream(shared::MOVEMENT_STREAM, Policy.COVERED, movement_groups[..], 16) &&
-		g_core.register_stream(shared::LIST_STREAM, Policy.SPECULATIVE, list_groups[..], 24);
+	// One movement element per input sequence: a single direction code.
+	return g_core.register_stream(shared::MOVEMENT_STREAM, movement_groups[..], shared::INPUT_HISTORY, 1);
 }
 
 fn void stop_protocol()
@@ -71,6 +35,7 @@ fn void stop_protocol()
 	g_core.free();
 	mem::free(g_core);
 	g_core = null;
+	g_server_full = {};
 }
 
 shared::Impairments g_impair;
@@ -82,6 +47,7 @@ netview::Snapshot g_net_live;
 netview::Snapshot g_net;
 long g_last_capture;
 long g_input_batches;           // movement input batches received (window counter)
+ulong[shared::MAX_CLIENTS] g_reported_coverage; // last sequence sent to the core as coverage per ENet slot
 const long CAPTURE_INTERVAL = 100 * lmp::MS;
 bool g_clear_feed;              // GUI request, handled on the ENet thread
 
@@ -177,6 +143,7 @@ fn void drop_player(enet::Host* host, int slot, long now)
 	Player* player = &g_players[slot];
 	if (player.box.id) g_trace.event(now, "leave", "\"id\":%d", player.box.id);
 	g_core.on_disconnect(slot, now);
+	g_reported_coverage[slot] = 0;
 	*player = {};
 }
 
@@ -195,6 +162,7 @@ fn void handle_event(enet::Host* host, int kind, enet::Event* event, Clock now)
 				return;
 			}
 			join_player(event.slot, now);
+			g_reported_coverage[event.slot] = 0;
 			uint ipv4;
 			int port;
 			(void)host.address(event.slot, &ipv4, &port);
@@ -238,17 +206,22 @@ fn void handle_event(enet::Host* host, int kind, enet::Event* event, Clock now)
 	}
 }
 
-// Server-relayed preview mode: forward the batch as soon as it arrives, as direction codes.
+// Server-relayed preview mode: forward the direction codes as soon as the batch arrives, one
+// element per sequence (newest header, count codes covering newest - count + 1 .. newest).
 fn void relay_inputs(int slot, char[] bytes)
 {
 	MoveInput[shared::INPUT_HISTORY] inputs;
 	long sequence;
 	int count = shared::decode_inputs(bytes, inputs[..], &sequence);
 	if (!count) return;
-	char[shared::INPUT_HISTORY] codes;
-	for (int i = 0; i < count; i++) codes[i] = (char)shared::direction_code(inputs[i]);
 	int core_slot = g_core.slot_of_conn(slot);
-	if (core_slot >= 0) g_core.relay(core_slot, shared::MOVEMENT_STREAM, (ulong)sequence, 1, codes[:count]);
+	if (core_slot < 0) return;
+	for (int i = 0; i < count; i++)
+	{
+		char[1] code = { (char)shared::direction_code(inputs[i]) };
+		ulong element_sequence = (ulong)(sequence - count + 1 + i);
+		(void)g_core.relay(core_slot, shared::MOVEMENT_STREAM, element_sequence, code[..]);
+	}
 }
 
 fn void flush_protocol(enet::Host* host)
@@ -309,6 +282,18 @@ fn int serve(void* argument)
 			WorldState state = advance_world(next);
 			state.tick = ++tick;
 			if (g_spatial) update_spatial(shared::clock_us(next));
+			// The applied input sequence is the movement stream's coverage watermark; relaying it
+			// lets subscribers drop covered previews and render from the authoritative snapshot.
+			foreach (slot, &player : g_players)
+			{
+				if (!player.box.id || !player.session) continue;
+				ulong coverage = (ulong)player.box.coverage;
+				if (coverage <= g_reported_coverage[slot]) continue;
+				int core_slot = g_core.slot_of_conn((int)slot);
+				if (core_slot < 0 || !g_core.sessions[core_slot].hello) continue;
+				lmp::Status status = g_core.coverage(core_slot, shared::MOVEMENT_STREAM, coverage);
+				if (status == lmp::Status.OK || status == lmp::Status.INVALID) g_reported_coverage[slot] = coverage;
+			}
 			if (tick % shared::SNAPSHOT_TICKS == 0) publish(host, state, next);
 			next = next + shared::TICK;
 		}

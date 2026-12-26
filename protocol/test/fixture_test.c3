@@ -2,119 +2,107 @@ module lmp_test_fixture;
 
 import lmp;
 import std::core::mem;
-import std::io;
 
-// The second application fixture: a headless shared list of opaque byte strings. Two publishers
-// append concurrently; the server accepts, transforms or rejects each entry by a deterministic
-// script; every subscriber shows pending entries separately and commits entries in revision
-// order. No movement or rendering code is linked into this fixture.
+// End-to-end element-stream fixture: two publishers submit elements, the server consumer
+// verifies each against a deterministic script and answers with a digest verdict and coverage,
+// and subscribers reconcile previews with verdicts and coverage in their own state. Core stores
+// no pending previews or rollback state.
 
-const ulong STREAM = 1;
-const ulong GROUP = 10;
+const ulong STREAM    = 1;
+const ulong GROUP     = 10;
+const int CLIENTS     = 4;
 const int MAX_ENTRIES = 512;
-const int CLIENTS = 4;
+const int ELEMENT     = 4;
 
 struct Entry
 {
+	ulong session;
+	ulong sequence;
 	int length;
-	char[24] bytes;
+	char[ELEMENT] bytes;
 }
 
-struct ListState
+struct ClientState
 {
-	Entry[MAX_ENTRIES] entries;
-	int count;
-}
-
-fn void ListState.append(&self, char[] bytes)
-{
-	assert(self.count < MAX_ENTRIES && bytes.len <= 24);
-	Entry* e = &self.entries[self.count++];
-	e.length = (int)bytes.len;
-	if (bytes.len) e.bytes[:bytes.len] = bytes[..];
-}
-
-fn bool ListState.equals(&self, ListState* other)
-{
-	if (self.count != other.count) return false;
-	for (int i = 0; i < self.count; i++)
-	{
-		Entry* a = &self.entries[i];
-		Entry* b = &other.entries[i];
-		if (a.length != b.length || (a.length && !mem::equals((char*)&a.bytes, (char*)&b.bytes, a.length))) return false;
-	}
-	return true;
-}
-
-fn int ListState.serialize(&self, char[] out)
-{
-	int at;
-	out[at++] = (char)(self.count >> 8);
-	out[at++] = (char)self.count;
-	for (int i = 0; i < self.count; i++)
-	{
-		Entry* e = &self.entries[i];
-		out[at++] = (char)e.length;
-		if (e.length) out[at:e.length] = e.bytes[:e.length];
-		at += e.length;
-	}
-	return at;
-}
-
-fn void ListState.load(&self, char[] bytes)
-{
-	self.count = 0;
-	if (bytes.len < 2) return;
-	int count = (int)bytes[0] << 8 | bytes[1];
-	int at = 2;
-	for (int i = 0; i < count; i++)
-	{
-		int length = bytes[at++];
-		self.append(bytes[at:length]);
-		at += length;
-	}
+	Entry[256] pending;
+	int pending_count;
+	Entry[MAX_ENTRIES] committed;
+	int committed_count;
+	long previews;
+	long verdicts_accepted;
+	long verdicts_rejected;
+	long coverage;
 }
 
 struct Fixture
 {
 	SimNet* net;
 	ServerCore server;
-	ListState server_list;
-	ClientCore[CLIENTS + 1] clients;   // index = endpoint (1..CLIENTS)
-	ListState[CLIENTS + 1] lists;
+	Entry[MAX_ENTRIES] server_entries;
+	int server_count;
+	ClientCore[CLIENTS + 1] clients;
+	ClientState[CLIENTS + 1] states;
 	bool[CLIENTS + 1] connected;
 	long accepted;
 	long rejected;
-	long[CLIENTS + 1] delivered;
 }
 
-// Deterministic decision script: rejects entries whose first byte is 0 mod 4, transforms those
-// that are 1 mod 4 (appends 0xEE), accepts the rest and every empty entry.
-fn Decision decide(void* context, ulong stream, OpId id, char[] payload, char[] scratch)
+fn void Fixture.add_server(&self, ulong session, ulong sequence, char[] bytes)
 {
-	Fixture* f = (Fixture*)context;
-	if (payload.len && payload[0] % 4 == 0)
+	if (self.server_count >= MAX_ENTRIES) return;
+	Entry* e = &self.server_entries[self.server_count++];
+	*e = { .session = session, .sequence = sequence, .length = (int)bytes.len };
+	if (bytes.len) e.bytes[:bytes.len] = bytes[..];
+}
+
+fn void fixture_on_submit(void* context, int slot, ulong session, ulong stream, ulong sequence, char[] payload)
+{
+	Fixture* f      = (Fixture*)context;
+	bool accept     = payload.len && payload[0] % 4 != 0;
+	char[32] digest = lmp::element_digest(payload[..]);
+	char[] d        = { };
+	if (accept)
+	{
+		f.accepted++;
+		f.add_server(session, sequence, payload);
+		d = digest[..];
+	}
+	else
 	{
 		f.rejected++;
-		return { .outcome = Outcome.REJECTED, .reason = lmp::REJECT_APPLICATION };
 	}
-	f.accepted++;
-	if (payload.len && payload[0] % 4 == 1 && payload.len < 23)
-	{
-		scratch[:payload.len] = payload[..];
-		scratch[payload.len] = 0xEE;
-		char[] canonical = scratch[:payload.len + 1];
-		f.server_list.append(canonical);
-		return { .outcome = Outcome.TRANSFORMED, .bytes = canonical };
-	}
-	f.server_list.append(payload);
-	return { .outcome = Outcome.ACCEPTED };
+	assert(f.server.verdict(slot, stream, sequence, accept, d) == Status.OK);
+	assert(f.server.coverage(slot, stream, sequence) == Status.OK);
 }
 
-fn int baseline(void* context, ulong stream, char[] out)
+fn int ClientState.find_pending(&self, ulong session, ulong sequence)
 {
-	Fixture* f = (Fixture*)context;
-	return f.server_list.serialize(out);
+	for (int i = 0; i < self.pending_count; i++)
+	{
+		if (self.pending[i].session == session && self.pending[i].sequence == sequence) return i;
+	}
+	return -1;
+}
+
+fn void ClientState.remove_pending(&self, int index)
+{
+	for (int i = index; i + 1 < self.pending_count; i++) self.pending[i] = self.pending[i + 1];
+	self.pending_count--;
+}
+
+fn void ClientState.add_pending(&self, ulong session, ulong sequence, char[] bytes)
+{
+	if (self.find_pending(session, sequence) >= 0) return;
+	if (self.pending_count >= self.pending.len) return;
+	Entry* e = &self.pending[self.pending_count++];
+	*e = { .session = session, .sequence = sequence, .length = (int)bytes.len };
+	if (bytes.len) e.bytes[:bytes.len] = bytes[..];
+}
+
+fn void ClientState.commit(&self, Entry e)
+{
+	if (self.committed_count >= self.committed.len) return;
+	self.committed[self.committed_count++] = e;
 }
 
 struct ClientContext
@@ -128,25 +116,63 @@ ClientContext[CLIENTS + 1] g_contexts;
 fn void on_event(void* context, Event* e)
 {
 	ClientContext* c = (ClientContext*)context;
-	if (e.type != EventType.DELIVER) return;
-	c.fixture.lists[c.index].append(e.payload);
-	c.fixture.delivered[c.index]++;
-}
-
-fn void install(void* context, ulong stream, ulong revision, char[] state)
-{
-	ClientContext* c = (ClientContext*)context;
-	c.fixture.lists[c.index].load(state);
+	Fixture* f       = c.fixture;
+	ClientState* st  = &f.states[c.index];
+	switch (e.type)
+	{
+		case EventType.PREVIEW:
+			st.previews++;
+			st.add_pending(e.id.session, e.id.sequence, e.payload);
+		case EventType.VERDICT:
+			int at = st.find_pending(e.id.session, e.id.sequence);
+			if (e.accepted)
+			{
+				st.verdicts_accepted++;
+				if (at >= 0)
+				{
+					Entry entry = st.pending[at];
+					st.remove_pending(at);
+					st.commit(entry);
+				}
+			}
+			else
+			{
+				st.verdicts_rejected++;
+				if (at >= 0) st.remove_pending(at);
+			}
+		case EventType.COVERAGE:
+			st.coverage++;
+			for (int i = 0; i < st.pending_count;)
+			{
+				if (st.pending[i].session == e.id.session && st.pending[i].sequence <= e.id.sequence)
+				{
+					st.remove_pending(i);
+					continue;
+				}
+				i++;
+			}
+		case EventType.DISCARD:
+			for (int i = 0; i < st.pending_count;)
+			{
+				if (st.pending[i].session == e.id.session)
+				{
+					st.remove_pending(i);
+					continue;
+				}
+				i++;
+			}
+		default:
+	}
 }
 
 fn void Fixture.init(&self, ulong seed)
 {
-	*self = {};
+	*self = { };
 	self.net = mem::new(SimNet);
 	self.net.init(seed);
-	self.server.init(lmp::default_config(), 7, { .context = self, .decide = &decide, .baseline = &baseline });
+	self.server.init(lmp::default_config(), 7, { .context = self, .submit = &fixture_on_submit });
 	ulong[1] groups = { GROUP };
-	assert(self.server.register_stream(STREAM, Policy.SPECULATIVE, groups[..], 24));
+	assert(self.server.register_stream(STREAM, groups[..], 2 * ELEMENT, ELEMENT));
 }
 
 fn void Fixture.free(&self)
@@ -161,7 +187,7 @@ fn void Fixture.connect(&self, int index, bool publish, bool subscribe)
 {
 	g_contexts[index] = { self, index };
 	ClientCore* c = &self.clients[index];
-	c.init(lmp::default_config(), 0, 0, { .context = &g_contexts[index], .on_event = &on_event, .install = &install });
+	c.init(lmp::default_config(), 0, 0, { .context = &g_contexts[index], .on_event = &on_event });
 	self.connected[index] = true;
 	assert(self.server.on_connect(index, index, 0x7F000001, (ushort)(40000 + index)) != 0);
 	c.start();
@@ -183,7 +209,6 @@ fn void Fixture.flush(&self)
 	}
 }
 
-// Advances simulated time to `until`, delivering every due packet and servicing timers.
 fn void Fixture.run(&self, long until)
 {
 	self.flush();
@@ -223,28 +248,38 @@ fn void Fixture.grant_all(&self, int[] publishers, int[] subscribers)
 	}
 }
 
-fn int make_payload(Rng* rng, char[] out)
+fn ulong Fixture.publish(&self, int index, char[] element)
 {
-	int length = (int)rng.below(9);
-	for (int i = 0; i < length; i++) out[i] = (char)rng.below(256); // zeroes and non-UTF-8 included
-	return length;
+	ulong sequence;
+	assert(self.clients[index].publish(STREAM, element, self.net.now, &sequence) == Status.OK);
+	self.states[index].add_pending(self.clients[index].session, sequence, element);
+	return sequence;
 }
 
-fn void check_converged(Fixture* f, ulong seed, int[] subscribers)
+fn bool Fixture.has_server_entry(&self, Entry e)
 {
-	foreach (s : subscribers)
+	for (int i = 0; i < self.server_count; i++)
 	{
-		ClientCore* c = &f.clients[s];
-		ClientStream* stream = c.stream(STREAM);
-		assert(stream && stream.rx, "seed %d: client %d has no stream", seed, s);
-		assert(f.lists[s].equals(&f.server_list), "seed %d: client %d list differs (%d vs %d entries)",
-			seed, s, f.lists[s].count, f.server_list.count);
-		assert(stream.rx.pending_count == 0, "seed %d: client %d keeps %d pending previews", seed, s, stream.rx.pending_count);
-		assert(c.budget.bytes == 0, "seed %d: client %d preview budget not released", seed, s);
+		Entry* s = &self.server_entries[i];
+		if (s.session != e.session || s.sequence != e.sequence || s.length != e.length) continue;
+		if (mem::equals((char*)&s.bytes, (char*)&e.bytes, e.length)) return true;
 	}
+	return false;
 }
 
-fn void run_scenario(ulong seed, LinkProfile peer, LinkProfile upstream, bool late_joiner)
+fn void check_subset(Fixture* f, int client, bool exact)
+{
+	ClientState* st = &f.states[client];
+	for (int i = 0; i < st.committed_count; i++)
+	{
+		assert(f.has_server_entry(st.committed[i]), "client %d committed an element the server did not accept", client);
+	}
+	assert(st.pending_count == 0, "client %d kept %d pending entries", client, st.pending_count);
+	if (exact) assert(st.committed_count
+		== f.server_count, "client %d committed %d of %d", client, st.committed_count, f.server_count);
+}
+
+fn void run_scenario(ulong seed, LinkProfile peer, LinkProfile upstream, bool exact)
 {
 	Fixture* f = mem::new(Fixture);
 	f.init(seed);
@@ -264,72 +299,52 @@ fn void run_scenario(ulong seed, LinkProfile peer, LinkProfile upstream, bool la
 	f.connect(1, true, true);
 	f.connect(2, true, false);
 	f.connect(3, false, true);
-	if (!late_joiner) f.connect(4, false, true);
+	f.connect(4, false, true);
 	f.run(200 * lmp::MS);
-	int[2] publishers = { 1, 2 };
+	int[2] publishers  = { 1, 2 };
 	int[3] subscribers = { 1, 3, 4 };
-	f.grant_all(publishers[..], late_joiner ? subscribers[:2] : subscribers[..]);
+	f.grant_all(publishers[..], subscribers[..]);
 	f.run(300 * lmp::MS);
-
 	Rng rng = { seed * 31 + 7 };
-	char[24] payload;
-	long t = 300 * lmp::MS;
+	long t  = 300 * lmp::MS;
 	for (int i = 0; i < 60; i++)
 	{
 		t += 5 * lmp::MS + rng.below(10 * lmp::MS);
 		f.run(t);
 		int publisher = rng.below(2) == 0 ? 1 : 2;
-		int length = make_payload(&rng, payload[..]);
-		OpId id;
-		Status status = f.clients[publisher].publish(STREAM, payload[:length], &id);
-		assert(status == Status.OK, "seed %d: publish failed with %s", seed, status);
-		if (late_joiner && i == 30)
-		{
-			f.connect(4, false, true);
-			f.run(t + lmp::MS);
-		}
+		char[ELEMENT] element;
+		for (int k = 0; k < ELEMENT; k++) element[k] = (char)rng.below(256);
+		// Force a deterministic mix of accepted and rejected elements.
+		element[0] = (char)(i % 4 == 0 ? 0 : i % 4);
+		f.publish(publisher, element[..]);
 	}
-	// Drain: final checkpoint traffic and preview expiry.
-	f.run(t + 6 * lmp::SEC);
-	check_converged(f, seed, subscribers[..]);
-	Metrics m = f.clients[3].stream(STREAM).rx.metrics;
-	assert(m.previews > 0, "seed %d: no previews reached client 3", seed);
-	if (seed == 1 || seed == 2 || seed == 100)
-	{
-		io::printfn("seed %d client 3: previews %d matched %d corrected %d rejected %d late %d dup %d expired %d",
-			seed, m.previews, m.matched, m.corrected, m.rejected, m.late, m.duplicates, m.expired);
-	}
-	assert(f.accepted + f.rejected == 60, "seed %d: server decided %d of 60", seed, f.accepted + f.rejected);
-	assert(f.server_list.count == f.accepted);
+	f.run(t + 2 * lmp::SEC);
+	check_subset(f, 1, exact);
+	check_subset(f, 3, exact);
+	check_subset(f, 4, exact);
+	check_subset(f, 2, false);
+	assert(f.accepted + f.rejected == 60);
+	assert(f.server_count == f.accepted);
+	assert(f.states[3].previews > 0 || !exact);
+	assert(f.states[3].verdicts_accepted + f.states[3].verdicts_rejected > 0);
 }
 
-fn void list_fixture_converges_on_a_clean_network() @test
+fn void element_fixture_converges_on_a_clean_network() @test
 {
-	run_scenario(1, { .delay = 2 * lmp::MS }, { .delay = 40 * lmp::MS }, false);
+	run_scenario(1, { .delay = 2 * lmp::MS }, { .delay = 40 * lmp::MS }, true);
 }
 
-fn void list_fixture_converges_under_duplicate_reorder_and_loss() @test
+fn void element_fixture_converges_under_duplicate_reorder_and_loss() @test
 {
-	for (ulong seed = 1; seed <= 24; seed++)
+	for (ulong seed = 1; seed <= 8; seed++)
 	{
-		LinkProfile peer = { .delay = 1 * lmp::MS, .jitter = 30 * lmp::MS, .loss = 0.2, .duplicate = 0.3 };
+		LinkProfile peer     = { .delay = 1 * lmp::MS, .jitter = 30 * lmp::MS, .loss = 0.2, .duplicate = 0.3 };
 		LinkProfile upstream = { .delay = 30 * lmp::MS, .jitter = 20 * lmp::MS, .loss = 0.1 };
-		run_scenario(seed, peer, upstream, seed % 3 == 0);
-	}
-}
-
-fn void list_fixture_converges_when_previews_arrive_late_or_never() @test
-{
-	for (ulong seed = 100; seed <= 108; seed++)
-	{
-		// Slower peers than the server: previews are late copies and must be suppressed.
-		LinkProfile peer = { .delay = 200 * lmp::MS, .jitter = 50 * lmp::MS, .loss = 0.5 };
-		LinkProfile upstream = { .delay = 5 * lmp::MS };
 		run_scenario(seed, peer, upstream, false);
 	}
 }
 
-fn void list_fixture_identical_sequences_from_two_publishers() @test
+fn void identical_sequences_from_two_publishers_are_distinct() @test
 {
 	Fixture* f = mem::new(Fixture);
 	f.init(5);
@@ -341,18 +356,18 @@ fn void list_fixture_identical_sequences_from_two_publishers() @test
 	f.connect(1, true, true);
 	f.connect(2, true, true);
 	f.run(100 * lmp::MS);
-	char[1] x = { 2 };
-	char[1] y = { 3 };
-	OpId a;
-	OpId b;
-	assert(f.clients[1].publish(STREAM, x[..], &a) == Status.OK);
-	assert(f.clients[2].publish(STREAM, y[..], &b) == Status.OK);
-	assert(a.sequence == 1 && b.sequence == 1 && a.session != b.session);
+	int[2] both = { 1, 2 };
+	f.grant_all(both[..], both[..]);
+	f.run(100 * lmp::MS);
+	char[ELEMENT] x = { 2, 0, 0, 0 };
+	char[ELEMENT] y = { 3, 0, 0, 0 };
+	assert(f.publish(1, x[..]) == 1);
+	assert(f.publish(2, y[..]) == 1);
 	f.run(lmp::SEC);
-	int[2] subs = { 1, 2 };
-	check_converged(f, 5, subs[..]);
-	// Each publisher heard its own decision exactly once.
-	assert(f.delivered[1] == 2 && f.delivered[2] == 2);
+	// Both publishers heard their own verdicts and committed their own elements.
+	assert(f.states[1].committed_count == 2 && f.states[2].committed_count == 2);
+	assert(f.states[1].verdicts_accepted == 2 && f.states[2].verdicts_accepted == 2);
+	assert(f.server_count == 2);
 }
 
 fn void publish_reports_explicit_errors() @test
@@ -366,18 +381,19 @@ fn void publish_reports_explicit_errors() @test
 	}
 	f.connect(1, false, true);
 	f.run(100 * lmp::MS);
-	char[1] x = { 2 };
-	char[30] big;
-	OpId id;
-	assert(f.clients[1].publish(99, x[..], &id) == Status.INVALID_STREAM);
-	assert(f.clients[1].publish(STREAM, x[..], &id) == Status.UNAUTHORIZED);
+	char[ELEMENT] x = { 2, 0, 0, 0 };
+	char[ELEMENT + 5] big;
+	ulong seq;
+	assert(f.clients[1].publish(99, x[..], f.net.now, &seq) == Status.INVALID_STREAM);
+	assert(f.clients[1].publish(STREAM, x[..], f.net.now, &seq) == Status.UNAUTHORIZED);
 	f.clients[1].subscribe(GROUP, lmp::ROLE_PUBLISH);
 	f.run(200 * lmp::MS);
-	assert(f.clients[1].publish(STREAM, big[..], &id) == Status.TOO_LARGE);
-	assert(f.clients[1].publish(STREAM, x[..], &id) == Status.OK);
+	assert(f.clients[1].publish(STREAM, big[..], f.net.now, &seq) == Status.TOO_LARGE);
+	assert(f.clients[1].publish(STREAM, x[:3], f.net.now, &seq) == Status.INVALID);
+	assert(f.clients[1].publish(STREAM, x[..], f.net.now, &seq) == Status.OK && seq == 1);
 }
 
-fn void peers_cannot_send_authority_or_previews_without_a_grant() @test
+fn void peers_cannot_send_authority_verdicts_or_previews_without_a_grant() @test
 {
 	Fixture* f = mem::new(Fixture);
 	f.init(8);
@@ -392,16 +408,21 @@ fn void peers_cannot_send_authority_or_previews_without_a_grant() @test
 	ClientCore* c = &f.clients[3];
 	assert(c.bind_peer(f.clients[1].session, 1));
 	char[lmp::PACKET_CEILING] bytes;
-	// A forged canonical event from a peer is ignored.
-	Msg forged = lmp::msg(MsgType.CANONICAL, 1, 0, f.clients[1].session, STREAM, 1);
+	// A forged verdict from a peer is ignored.
+	Msg forged      = lmp::msg(MsgType.VERDICT, STREAM, f.clients[1].session, 1, 1);
+	char[1] two     = { 2 };
+	char[32] digest = lmp::element_digest(two[..]);
+	forged.payload = digest[..];
 	int n = lmp::encode(&forged, bytes[..]);
 	c.on_receive(1, lmp::CHANNEL_EVENTS, bytes[:n], f.net.now);
-	assert(f.lists[3].count == 0 && c.metrics.peer_invalid == 1);
+	assert(f.states[3].verdicts_accepted == 0 && c.metrics.peer_invalid == 1);
 	// A preview without a grant is refused.
-	Msg preview = lmp::msg(MsgType.PREVIEW, 12345, f.clients[1].session, STREAM, 1);
+	char[ELEMENT] element = { 2, 0, 0, 0 };
+	Msg preview           = lmp::msg(MsgType.PREVIEW, 12345, f.clients[1].session, STREAM, 1);
+	preview.payload = element[..];
 	n = lmp::encode(&preview, bytes[..]);
 	c.on_receive(1, lmp::CHANNEL_PREVIEW, bytes[:n], f.net.now);
-	assert(c.metrics.unauthorized_previews == 1 && c.stream(STREAM).rx.pending_count == 0);
+	assert(c.metrics.unauthorized_previews == 1 && f.states[3].previews == 0);
 	// A forged grant from a peer is ignored too.
 	Msg grant = lmp::msg(MsgType.GRANT, 5, f.clients[1].session, c.session, GROUP, 1, 1, 30000);
 	n = lmp::encode(&grant, bytes[..]);

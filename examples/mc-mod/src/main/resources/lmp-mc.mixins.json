@@ -1,0 +1,17 @@
+{
+  "required": true,
+  "package": "com.mmujtabamain.lmpmc.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "ServerSwingMixin",
+    "ConnectionAccessor",
+    "ConnectionCaptureMixin",
+    "ServerCommonPacketListenerImplAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "overwrites": {
+    "requireAnnotations": true
+  }
+}

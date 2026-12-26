@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local-only Fabric server and two offline clients. Requires JDK 25.
+# Local-only Fabric server and two offline clients, tiled side by side. Requires JDK 25.
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p run/server run/demo
@@ -11,11 +11,13 @@ fi
 props=run/server/server.properties
 if [[ ! -f "$props" ]]; then
     printf '%s\n' server-ip=127.0.0.1 online-mode=false enforce-secure-profile=false \
-        view-distance=5 simulation-distance=4 gamemode=creative level-type=minecraft:flat > "$props"
+        white-list=false view-distance=5 simulation-distance=4 gamemode=creative \
+        level-type=minecraft:flat > "$props"
 fi
 if ! grep -qx 'server-ip=127.0.0.1' "$props" || ! grep -qx 'online-mode=false' "$props" ||
-   ! grep -qx 'enforce-secure-profile=false' "$props" || grep '^server-port=' "$props" | grep -qv '^server-port=25565$'; then
-    echo "Use server-ip=127.0.0.1, server-port=25565, online-mode=false and enforce-secure-profile=false in $props." >&2
+   ! grep -qx 'enforce-secure-profile=false' "$props" || ! grep -qx 'white-list=false' "$props" ||
+   grep '^server-port=' "$props" | grep -qv '^server-port=25565$'; then
+    echo "Use server-ip=127.0.0.1, server-port=25565, online-mode=false, enforce-secure-profile=false and white-list=false in $props." >&2
     exit 2
 fi
 if (exec 3<>/dev/tcp/127.0.0.1/25565) 2>/dev/null; then
@@ -23,23 +25,42 @@ if (exec 3<>/dev/tcp/127.0.0.1/25565) 2>/dev/null; then
     exit 1
 fi
 
+# The two demo clips are operators so /lmp-config server works from either client;
+# offline UUIDs are UUID.nameUUIDFromBytes("OfflinePlayer:" + name) for the fixed usernames.
+cat > run/server/ops.json <<'OPS'
+[
+  {
+    "uuid": "10920508-d5d8-3eed-93d2-92f193afe7d7",
+    "name": "Alice",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  },
+  {
+    "uuid": "faa5dca3-c3d4-354b-ae1b-dde9e5a14b3b",
+    "name": "Bob",
+    "level": 4,
+    "bypassesPlayerLimit": false
+  }
+]
+OPS
+
 flags=(--console=plain -PtileDemo)
 trace=
 for arg in "$@"; do
     case "$arg" in
         --cached) flags+=(--offline -x downloadAssets) ;;
-        --trace) trace=1; flags+=(-PlmpTrace) ;; # log every operation's path (Trace.java)
+        --trace) trace=1 ;; # pack server and client diagnostics logs on exit
         *) echo "Usage: ./run_demo.sh [--cached] [--trace]" >&2; exit 2 ;;
     esac
 done
-echo 'Preparing Minecraft and the Fabric mod…'
-./gradlew "${flags[@]}" clientClasses configureClientLaunch
+echo 'Preparing the native core, Minecraft and the Fabric mod…'
+./gradlew "${flags[@]}" buildNative clientClasses configureClientLaunch
 pids=()
 cleanup() {
     for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
     if [[ -n "$trace" ]]; then
         tar -czf run/demo/lmp-trace.tar.gz -C run/demo runServer.log runClientAlice.log runClientBob.log 2>/dev/null || true
-        echo "Trace logs: $PWD/run/demo/lmp-trace.tar.gz"
+        echo "Diagnostics logs: $PWD/run/demo/lmp-trace.tar.gz"
     fi
 }
 trap cleanup EXIT
@@ -51,10 +72,15 @@ launch() {
     pids+=("$!")
 }
 launch runServer
-until grep -q 'LMP server core ready' run/demo/runServer.log; do
+until grep -q 'Done (' run/demo/runServer.log; do
     if ! kill -0 "${pids[0]}" 2>/dev/null; then tail -40 run/demo/runServer.log; exit 1; fi
     sleep 1
 done
+if grep -q 'LMP server preview disabled' run/demo/runServer.log; then
+    echo 'The native LMP core failed to load on the server; see run/demo/runServer.log.' >&2
+    grep 'LMP native' run/demo/runServer.log | tail -5 >&2 || true
+    exit 1
+fi
 launch runClientAlice
 launch runClientBob
 echo 'Press Ctrl+C to stop the demo.'

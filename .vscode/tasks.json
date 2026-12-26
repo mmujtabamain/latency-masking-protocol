@@ -2,12 +2,12 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Build (debug)",
+      "label": "Build scale (debug)",
       "type": "shell",
       "command": "/bin/sh",
       "args": [
         "-c",
-        "mkdir -p build/debug && common/c3/c3c build server -O0 -g -q --build-dir build/debug/obj/server --output-dir build/debug && common/c3/c3c build client -O0 -g -q --build-dir build/debug/obj/client --output-dir build/debug"
+        "mkdir -p build/scale && common/c3/c3c build scale -O0 -g -q --build-dir build/scale/obj --output-dir build/scale"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -19,12 +19,12 @@
       "problemMatcher": []
     },
     {
-      "label": "Build (release)",
+      "label": "Build scale (release)",
       "type": "shell",
       "command": "/bin/sh",
       "args": [
         "-c",
-        "mkdir -p build/release && common/c3/c3c build server -O3 -q --build-dir build/release/obj/server --output-dir build/release && common/c3/c3c build client -O3 -q --build-dir build/release/obj/client --output-dir build/release"
+        "mkdir -p build/scale && common/c3/c3c build scale -O3 -q --build-dir build/scale/obj --output-dir build/scale"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -33,53 +33,9 @@
       "problemMatcher": []
     },
     {
-      "label": "Run Server (debug)",
+      "label": "Test protocol",
       "type": "shell",
-      "command": "./run.sh",
-      "args": ["server", "debug"],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": []
-    },
-    {
-      "label": "Run Client (debug)",
-      "type": "shell",
-      "command": "./run.sh",
-      "args": ["client", "debug"],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": []
-    },
-    {
-      "label": "Run Server (release)",
-      "type": "shell",
-      "command": "./run.sh",
-      "args": ["server", "release"],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": []
-    },
-    {
-      "label": "Run Client (release)",
-      "type": "shell",
-      "command": "./run.sh",
-      "args": ["client", "release"],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": []
-    },
-    {
-      "label": "Test",
-      "type": "shell",
-      "command": "/bin/sh",
-      "args": [
-        "-c",
-        "mkdir -p build/debug && exec common/c3/c3c test --build-dir build/debug/test-obj --output-dir build/debug"
-      ],
+      "command": "./tools/test_protocol.sh",
       "options": {
         "cwd": "${workspaceFolder}"
       },

@@ -1,0 +1,17 @@
+{
+  "text.autoconfig.lmp-mc.title": "LMP MC",
+  "text.autoconfig.lmp-mc.option.lmp": "Enable LMP previews",
+  "text.autoconfig.lmp-mc.option.lmp.@Tooltip": "Turn direct peer previews on or off live without rejoining. Off leaves the server authoritative.",
+  "text.autoconfig.lmp-mc.option.showHud": "Show top-bar HUD",
+  "text.autoconfig.lmp-mc.option.showHud.@Tooltip": "Show a top bar with the server processing delay, active delays, link/route counts and preview stats.",
+  "text.autoconfig.lmp-mc.option.showServerHitboxes": "Show server hitboxes",
+  "text.autoconfig.lmp-mc.option.showServerHitboxes.@Tooltip": "Draw cyan boxes at each remote player's server-confirmed position.",
+  "text.autoconfig.lmp-mc.option.sendingDelayMs": "Sending delay (ms)",
+  "text.autoconfig.lmp-mc.option.sendingDelayMs.@Tooltip": "Hold everything this client sends to the game/server connection for 0-2000 ms.",
+  "text.autoconfig.lmp-mc.option.receivingDelayMs": "Receiving delay (ms)",
+  "text.autoconfig.lmp-mc.option.receivingDelayMs.@Tooltip": "Hold everything this client receives from the game/server connection for 0-2000 ms.",
+  "text.autoconfig.lmp-mc.option.peerSendingDelayMs": "Peer sending delay (ms)",
+  "text.autoconfig.lmp-mc.option.peerSendingDelayMs.@Tooltip": "Hold everything this client sends over direct peer links for 0-2000 ms.",
+  "text.autoconfig.lmp-mc.option.peerReceivingDelayMs": "Peer receiving delay (ms)",
+  "text.autoconfig.lmp-mc.option.peerReceivingDelayMs.@Tooltip": "Hold everything this client receives over direct peer links for 0-2000 ms."
+}

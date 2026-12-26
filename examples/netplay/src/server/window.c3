@@ -535,7 +535,7 @@ fn gpui::Element render_counters(netview::Snapshot* net)
 		.child(row("Inputs", string::tformat("%.0f/s", net.rates.inputs)))
 		.child(row("Routes", string::tformat("%d active · %d transfers", net.grant_count, m.transfers)));
 	if (m.relayed) box = box.child(row("Relayed", string::tformat("%.0f/s", net.rates.relayed)));
-	if (m.submissions) box = box.child(row("List ops", string::tformat("%.0f/s", net.rates.submissions)));
+	if (m.coverage) box = box.child(row("Coverage", string::tformat("%d updates", m.coverage)));
 	if (m.rejected || m.invalid) box = box.child(row("Rejected / invalid", string::tformat("%d / %d", m.rejected, m.invalid), WARN));
 	return box;
 }

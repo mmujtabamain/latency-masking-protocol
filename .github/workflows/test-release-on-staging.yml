@@ -8,9 +8,7 @@ on:
       - '.github/workflows/build-release.yml'
       - 'common/native/**'
       - 'common/bindings/gpui/abi/abi.c3'
-      - 'tools/run-release-smoke.sh'
-      - 'tools/smoke_release.py'
-      - 'tools/winshot/winshot-*'
+      - 'examples/netplay/**'
 
 permissions:
   contents: read

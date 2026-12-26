@@ -38,6 +38,7 @@ build/
 
 # local scratch
 /.tmp/
+/examples/netplay/.tmp/
 
 # gpui
 /common/vendor/gpui-dotnet/
@@ -51,3 +52,6 @@ build/
 __pycache__/
 *.py[cod]
 .venv/
+
+# minecraft logs
+logs/

@@ -1,6 +1,7 @@
 module scale;
 
 import lmp;
+import lmp_full;
 import std::io;
 import std::time;
 import std::time::clock;
@@ -77,7 +78,7 @@ fn void run(int n, Shape shape, int requested, ulong seed)
 	long build_us = (long)(clock::now() - built) / 1000;
 	long memberships;
 	for (int s = 0; s < n; s++) memberships += index.of(s).len();
-	SampleStats stats;
+	lmp_full::SampleStats stats;
 	int[lmp::MAX_LIST / 2] out;
 	ulong[lmp::MAX_LIST / 2] groups;
 	int[] none = {};
@@ -92,7 +93,7 @@ fn void run(int n, Shape shape, int requested, ulong seed)
 	for (int s = 0; s < n; s += stride)
 	{
 		long before = stats.draws;
-		int k = lmp::sample(&index, &rng, s, requested, requested, none, null, null, out[..], groups[..], &stats);
+		int k = lmp_full::sample(&index, &rng, s, requested, requested, none, null, null, out[..], groups[..], &stats);
 		if (stats.draws - before == 0 && k == 0) continue; // not a publisher
 		requests++;
 		found += k;

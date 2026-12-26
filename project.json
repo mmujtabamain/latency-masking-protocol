@@ -11,37 +11,16 @@
   "authors": [],
   // Version using semantic versioning.
   "version": "0.1.0",
-  // Sources compiled for all targets.
-  "sources": ["common/bindings/**", "examples/netplay/src/shared/**", "protocol/src/**"],
-  "c-include-dirs": ["common/vendor/enet/include"],
-  "c-sources": [
-    "common/bindings/enet/bridge.c", "common/bindings/enet/platform.c",
-    "common/vendor/enet/callbacks.c", "common/vendor/enet/compress.c", "common/vendor/enet/host.c",
-    "common/vendor/enet/list.c", "common/vendor/enet/packet.c", "common/vendor/enet/peer.c", "common/vendor/enet/protocol.c"
-  ],
+  // Sources compiled for all targets: the transport-independent LMP core only.
+  "sources": ["protocol/src/**"],
   // Test sources compiled for all targets.
-  "test-sources": [
-    "protocol/test/**", "common/test/**", "examples/netplay/test/**",
-    "examples/netplay/src/game/**", "examples/netplay/src/server/commands.c3"
-  ],
+  "test-sources": ["protocol/test/**"],
   // Build location, relative to project file.
   "build-dir": "build",
   // Output location, relative to project file.
   "output": "build",
   // Targets.
   "targets": {
-    "server": {
-      "type": "executable",
-      "sources": ["examples/netplay/src/server/**"]
-    },
-    "bot": {
-      "type": "executable",
-      "sources": ["examples/netplay/src/bot/**", "examples/netplay/src/game/**"]
-    },
-    "client": {
-      "type": "executable",
-      "sources": ["examples/netplay/src/client/**", "examples/netplay/src/game/**"]
-    },
     "scale": {
       "type": "executable",
       "sources": ["tools/scale/**"]

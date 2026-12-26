@@ -23,8 +23,8 @@ if ! cmp -s "$scratch/style_ops.c3" "$style_ops"; then
 fi
 rm -rf "$scratch"
 
-"$root/common/c3/c3fmt" --check "$root/protocol" "$root/common/bindings" "$root/common/test" "$root/examples" "$root/tools/scale" "$root/tools/bench"
+"$root/common/c3/c3fmt" --check "$root/protocol" "$root/common/bindings" "$root/common/test" "$root/examples" "$root/tools/scale"
 python3 "$root/tools/check_semantics.py"
-"$root/common/c3/c3c" test
+(cd "$root/examples/netplay" && "$root/common/c3/c3c" test)
 
 echo "ABI and protocol checks passed"
