@@ -1,0 +1,149 @@
+% Compile with LuaLaTeX twice. Requires Aptos installed or Microsoft Word for Mac.
+\documentclass[11pt,letterpaper]{article}
+\usepackage{fontspec}
+\usepackage{graphicx}
+\IfFileExists{/Applications/Microsoft Word.app/Contents/Resources/DFonts/Aptos.ttf}{
+\setmainfont{Aptos}[Path={/Applications/Microsoft Word.app/Contents/Resources/DFonts/},Extension=.ttf,UprightFont=*,BoldFont=*-Bold,ItalicFont=*-Italic,BoldItalicFont=*-Bold-Italic]
+}{\setmainfont{Aptos}}
+\setmonofont{lmmono10-regular.otf}[Scale=.91]
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Latency Masking Protocol | User Manual},pdfauthor={}}
+\setlength{\textwidth}{468bp}
+\setlength{\oddsidemargin}{0pt}
+\setlength{\textheight}{648bp}
+\setlength{\topmargin}{-37pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\renewcommand{\arraystretch}{1.14}
+\pagestyle{plain}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{0pt}{-10pt}{6pt}{\fontsize{18}{22}\selectfont\bfseries}}
+\renewcommand\subsection{\@startsection{subsection}{2}{0pt}{-9pt}{3pt}{\fontsize{14}{17}\selectfont\bfseries}}
+\renewcommand\@seccntformat[1]{\csname the#1\endcsname.\enspace}
+\renewcommand*\l@subsection{\@dottedtocline{2}{1.6em}{2.5em}}
+\makeatother
+\renewcommand\thesubsection{\arabic{section}.\arabic{subsection}}
+\newcommand{\chaptertitle}[1]{\clearpage\stepcounter{section}\section*{#1}\addcontentsline{toc}{section}{#1}}
+\newcommand{\step}[1]{\subsection*{\refstepcounter{subsection}\thesubsection.\enspace #1}\addcontentsline{toc}{subsection}{\protect\numberline{\thesubsection.}#1}}
+\newenvironment{cmds}{\par\begingroup\small\setlength{\parskip}{0pt}}{\endgroup\par}
+\begin{document}
+{\setlength{\parskip}{5pt}\tableofcontents}
+\chaptertitle{Introduction and setup}
+\step{Purpose and scope}
+This guide opens two graphical demonstrations of the Latency Masking Protocol (LMP) on one computer. Netplay shows two players as numbered squares. Minecraft shows the same idea in a shared world with two local players, Alice and Bob. The screenshots show the applications running on an Apple Silicon Mac.
+
+\step{Prepare the computer}
+Use a desktop session with internet access for the initial downloads. Choose your operating system below. Run each command on its own line.
+
+\textbf{Windows 11 (x64).} Use Ubuntu under WSL 2 for the project's Linux setup scripts. In an administrator PowerShell window, install Ubuntu and restart Windows if prompted.
+\begin{cmds}\begin{verbatim}
+wsl --install -d Ubuntu-24.04
+\end{verbatim}\end{cmds}
+Open Ubuntu, create your Linux username and password, then follow the Linux steps below. Work in your Linux home folder. Use \href{https://learn.microsoft.com/en-us/windows/wsl/tutorials/gui-apps}{\underline{WSL graphical application support}} with an up-to-date GPU driver. Both demos require graphics acceleration. The WSL graphics path has not been verified for these demos.
+
+\textbf{Linux (Ubuntu 24.04, x86-64).} Open a terminal and install the build tools, windowing libraries and graphics drivers. On a native Linux desktop use an X11 session for Netplay window placement.
+\begin{cmds}\begin{verbatim}
+sudo apt-get update
+sudo apt-get install git curl tar unzip python3 build-essential clang
+sudo apt-get install cmake pkg-config libasound2-dev libfontconfig-dev
+sudo apt-get install libssl-dev libstdc++-14-dev libvulkan1 libwayland-dev
+sudo apt-get install libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev
+sudo apt-get install mesa-vulkan-drivers x11-utils xdotool
+\end{verbatim}\end{cmds}
+
+\textbf{macOS (Apple Silicon).} For Xcode tools, run \texttt{xcode-select --install} if needed. Check that \texttt{git --version} and \texttt{python3 --version} work in Terminal.
+
+\step{Clone the repository}
+Open a terminal in your home folder. Clone the project with Git, enter the repository and install the local C3 toolchain. The repository includes ENet.
+\begin{cmds}\begin{verbatim}
+git clone https://github.com/mmujtabamain/latency-masking-protocol.git
+cd latency-masking-protocol
+./setup.sh
+\end{verbatim}\end{cmds}
+Start each demo from this repository folder. Netplay requires Rust for its windowing library. Minecraft requires a Java Development Kit (JDK) version 25.
+\chaptertitle{Netplay}
+\step{Build the graphical application}
+Install \href{https://rustup.rs/}{\underline{Rustup}} for your operating system and reopen the terminal if necessary. From the repository root, build the GPUI windowing library, then prepare the Netplay server and clients. The first build downloads and compiles the native dependencies.
+\begin{cmds}\begin{verbatim}
+rustup toolchain install 1.98.0 --profile minimal
+RUSTUP_TOOLCHAIN=1.98.0 ./common/native/build_host.sh
+cd examples/netplay
+./setup.sh
+\end{verbatim}\end{cmds}
+\step{Open the server and two clients}
+From \texttt{examples/netplay}, run the following preset. Leave the terminal open while the clients connect to the local server.
+\begin{cmds}\begin{verbatim}
+./run.sh --server-1x2
+\end{verbatim}\end{cmds}
+\begin{center}
+\includegraphics[width=.491\linewidth]{screenshots/server.png}\hfill
+\begin{minipage}[b]{.491\linewidth}
+\includegraphics[width=\linewidth]{screenshots/client1.png}\par
+\includegraphics[width=\linewidth]{screenshots/client2.png}
+\end{minipage}
+\par{\small Figure 1. The Netplay server on the left and both connected clients on the right.}
+\end{center}
+\step{Check the player views}
+The server should report two players. Each client shows a white border around its own square. Click the upper client and hold W, A, S or D. Watch player 1 move in the lower client and the server window. Click the lower client to control player 2.
+
+Close both clients or press Ctrl+C in the launcher terminal to stop the demo. Run \texttt{cd ../..} to return to the repository root.
+\chaptertitle{Minecraft}
+\step{Prepare the local world}
+Install a full JDK 25 for the operating system running the launcher. On Windows with WSL, install the Linux JDK inside Ubuntu. Verify that both commands report version 25.
+\begin{cmds}\begin{verbatim}
+java -version
+javac -version
+\end{verbatim}\end{cmds}
+From the repository root, create the local server folder.
+\begin{cmds}\begin{verbatim}
+cd examples/mc-mod
+mkdir -p run/server
+\end{verbatim}\end{cmds}
+Read the \href{https://aka.ms/MinecraftEULA}{\underline{Minecraft End User License Agreement}}. If you accept it, create or edit the plain text file \texttt{run/server/eula.txt} and save the line \texttt{eula=true}. The launcher checks this file before it starts.
+
+\step{Launch Alice and Bob}
+From \texttt{examples/mc-mod}, run the launcher below. Allow time for Gradle to download game assets and build the Fabric mod on the first launch.
+\begin{cmds}\begin{verbatim}
+./run_demo.sh
+\end{verbatim}\end{cmds}
+The launcher starts a local server on \texttt{127.0.0.1:25565}. Wait for both windows to enter the world. Each player should see the other player's name when facing them.
+\begin{center}
+\includegraphics[width=.49\linewidth]{screenshots/minecraft1.png}\hfill
+\includegraphics[width=.49\linewidth]{screenshots/minecraft2.png}
+\par{\small Figure 2. Bob sees Alice on the left. Alice sees Bob on the right.}
+\end{center}
+The screenshots show the settings on the following page. On a fresh installation, the server position outlines are off and the simulated delay is zero.
+\clearpage
+\step{Configure the Minecraft clients}
+In each window, press T to open chat. Enter one command at a time and press Enter. Repeat the list in the other window. Client settings apply immediately and persist across launches.
+\begin{cmds}\begin{verbatim}
+/lmp-config client lmp true
+/lmp-config client showHud true
+/lmp-config client showServerHitboxes true
+/lmp-config client sendingDelayMs 0
+/lmp-config client receivingDelayMs 0
+/lmp-config client peerSendingDelayMs 0
+/lmp-config client peerReceivingDelayMs 0
+\end{verbatim}\end{cmds}
+\begin{tabular}{|p{151pt}|p{290pt}|}\hline
+\textbf{Setting}&\textbf{What to look for}\\\hline
+LMP enabled&The top bar shows LMP on for the current player.\\\hline
+HUD enabled&The bar shows server delay, links and routes.\\\hline
+Server hitboxes enabled&The outline marks the other player's last server-confirmed position.\\\hline
+All four client delays at zero&Neither client adds artificial delay to the server connection or the direct peer link.\\\hline
+\end{tabular}
+
+\step{Set the shared server delay}
+In either player's chat, enter the following command once. Both local demo players have operator permission. The value applies to the whole server.
+\begin{cmds}\begin{verbatim}
+/lmp-config server processingDelayMs 1000
+\end{verbatim}\end{cmds}
+Check that both top bars show \texttt{srv 1000ms}. This adds one second of server processing delay. Face the two players toward each other, then move one sideways with A or D. In the other window, watch the player model move ahead of its server outline when a direct preview arrives. The outline catches up as server updates arrive.
+
+\step{Finish the session}
+To restore normal server timing, enter the following command in either window before closing the game.
+\begin{cmds}\begin{verbatim}
+/lmp-config server processingDelayMs 0
+\end{verbatim}\end{cmds}
+To hide outlines, use \texttt{/lmp-config client showServerHitboxes false} in each client. Press Ctrl+C in the launcher terminal to stop both clients and the local server.
+\end{document}
